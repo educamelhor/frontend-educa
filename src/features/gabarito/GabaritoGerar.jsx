@@ -161,12 +161,26 @@ export default function GabaritoGerar() {
     setDataAplicacao(a.data_aplicacao ? String(a.data_aplicacao).slice(0, 10) : "");
     setAvaliacaoSalva(a);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    showToast("Avaliação carregada! Defina o Destino e gere a impressão.");
+    if (a.status === "notas_importadas") {
+      showToast("Avaliação carregada para reimpressão (notas já exportadas ao Diário).");
+    } else {
+      showToast("Avaliação carregada! Você pode editar os dados e/ou gerar novas impressões.");
+    }
   }
+
+  // Regras de bloqueio:
+  // 1) Se notas já foram exportadas ao Diário -> bloqueio total de edição (apenas reimpressão)
+  // 2) Se já existem lotes/respostas escaneados -> protege geometria das bolhas OMR, mas libera metadados (Bimestre, Título, Data, Nota Total, Disciplinas)
+  const notasExportadas = avaliacaoSalva?.status === "notas_importadas";
+  const possuiVinculosOMR = Boolean(avaliacaoSalva) && (
+    (Number(avaliacaoSalva.total_arquivos_lotes) || 0) > 0 ||
+    (Number(avaliacaoSalva.total_respostas) || 0) > 0
+  );
+  const geometriaBloqueada = notasExportadas || possuiVinculosOMR;
 
   // ─── Helpers Formato Misto (Múltipla Escolha × Certo/Errado) ───
   function handleChangeFormato(novoFormato) {
-    if (avaliacaoSalva) return;
+    if (geometriaBloqueada) return;
     setFormatoQuestoes(novoFormato);
     if (novoFormato === "certo_errado") {
       setNumAlternativas("2");
@@ -186,14 +200,14 @@ export default function GabaritoGerar() {
   }
 
   function toggleQuestaoCe(qNum) {
-    if (avaliacaoSalva) return;
+    if (geometriaBloqueada) return;
     setQuestoesCe((prev) =>
       prev.includes(qNum) ? prev.filter((n) => n !== qNum).sort((a, b) => a - b) : [...prev, qNum].sort((a, b) => a - b)
     );
   }
 
   function aplicarFaixaTipo(marcarComoCE) {
-    if (avaliacaoSalva) return;
+    if (geometriaBloqueada) return;
     const total = Math.max(1, Number(numQuestoes) || 10);
     const d = Math.max(1, Math.min(total, Number(faixaCeDe) || 1));
     const a = Math.max(1, Math.min(total, Number(faixaCeAte) || total));
@@ -341,22 +355,75 @@ export default function GabaritoGerar() {
     }
     setGerando(false);
   }
-  // ─── Atualizar Disciplinas (para avaliação já salva) ───
-  async function handleAtualizarDisciplinas() {
+  // ─── Salvar Alterações Completas de uma Avaliação Carregada (antes da exportação) ───
+  async function handleSalvarEdicaoAvaliacao() {
     if (!avaliacaoSalva) return;
+    if (notasExportadas) {
+      showToast("As notas já foram exportadas ao Diário; não é permitido editar.", "error");
+      return;
+    }
+    if (!titulo.trim()) { showToast("Informe o título da avaliação.", "error"); return; }
+    if (!tipo) { showToast("Selecione o tipo de avaliação.", "error"); return; }
+    if (!bimestre) { showToast("Selecione o Bimestre da avaliação.", "error"); return; }
+    if (!dataAplicacao) { showToast("Informe a data de aplicação da prova.", "error"); return; }
+
+    if (!geometriaBloqueada && formatoQuestoes === "mista") {
+      if (questoesCeValidas.length === 0) {
+        showToast("Na Prova Mista, defina ao menos 1 questão como Certo/Errado.", "error");
+        return;
+      }
+      if (questoesCeValidas.length >= nQ) {
+        showToast("Todas as questões estão como C/E. Mantenha ao menos 1 Múltipla Escolha ou mude o formato para 'Certo / Errado'.", "error");
+        return;
+      }
+    }
+
+    const faixaErr = validarFaixas();
+    if (faixaErr !== true) { showToast(faixaErr, "error"); return; }
+
+    setGerando(true);
+    try {
+      const payload = {
+        titulo: titulo.trim(),
+        tipo,
+        bimestre,
+        nota_total: Number(String(notaTotal).replace(",", ".")) || 10,
+        modelo,
+        data_aplicacao: dataAplicacao,
+        disciplinas_config: discConfig.length > 0 ? discConfig : null,
+        penalidade_ce: formatoQuestoes !== "multipla_escolha" && penalidadeCe ? 1 : 0,
+      };
+
+      if (!geometriaBloqueada) {
+        payload.num_questoes = Number(numQuestoes);
+        payload.num_alternativas = formatoQuestoes === "certo_errado" ? 2 : Number(numAlternativas);
+        payload.formato_questoes = formatoQuestoes;
+        payload.questoes_ce = formatoQuestoes === "mista" ? questoesCeValidas : null;
+      }
+
+      const resp = await api.put(`/gabarito-avaliacoes/${avaliacaoSalva.id}`, payload);
+      setAvaliacaoSalva(resp.data);
+      await carregarAvaliacoes();
+      showToast("Avaliação atualizada com sucesso!");
+    } catch (err) {
+      showToast(err?.response?.data?.error || "Erro ao salvar alterações da avaliação.", "error");
+    }
+    setGerando(false);
+  }
+
+  // ─── Atualizar Disciplinas (atalho rápido no card de disciplinas) ───
+  async function handleAtualizarDisciplinas() {
+    if (!avaliacaoSalva || notasExportadas) return;
     const faixaErr = validarFaixas();
     if (faixaErr !== true) { showToast(faixaErr, "error"); return; }
     
     setGerando(true);
     try {
-      await api.put(`/gabarito-avaliacoes/${avaliacaoSalva.id}`, {
+      const resp = await api.put(`/gabarito-avaliacoes/${avaliacaoSalva.id}`, {
         disciplinas_config: discConfig.length > 0 ? discConfig : null
       });
-      // Atualiza o estado da avaliação salva para refletir a nova config
-      setAvaliacaoSalva((prev) => ({
-        ...prev,
-        disciplinas_config: discConfig.length > 0 ? discConfig : null
-      }));
+      setAvaliacaoSalva(resp.data);
+      await carregarAvaliacoes();
       showToast("Disciplinas atualizadas com sucesso!");
     } catch (err) {
       showToast(err?.response?.data?.error || "Erro ao atualizar disciplinas.", "error");
@@ -368,6 +435,7 @@ export default function GabaritoGerar() {
   async function handleSalvarEGerar() {
     if (!titulo.trim()) { showToast("Informe o título da avaliação.", "error"); return; }
     if (!tipo) { showToast("Selecione o tipo de avaliação.", "error"); return; }
+    if (!bimestre) { showToast("Selecione o Bimestre da avaliação.", "error"); return; }
     if (!dataAplicacao) { showToast("Informe a data de aplicação da prova.", "error"); return; }
 
     if (formatoQuestoes === "mista") {
@@ -492,7 +560,7 @@ export default function GabaritoGerar() {
                   value={titulo}
                   onChange={(e) => setTitulo(e.target.value.slice(0, 120))}
                   maxLength={120}
-                  disabled={!!avaliacaoSalva}
+                  disabled={notasExportadas}
                 />
               </div>
 
@@ -502,7 +570,7 @@ export default function GabaritoGerar() {
                   className="gab-select"
                   value={tipo}
                   onChange={(e) => setTipo(e.target.value)}
-                  disabled={!!avaliacaoSalva}
+                  disabled={notasExportadas}
                 >
                   <option value="">Selecione o tipo</option>
                   {TIPOS_AVALIACAO.map((t) => (
@@ -513,14 +581,15 @@ export default function GabaritoGerar() {
 
               <div className="gab-grid-2">
                 <div className="gab-form-group">
-                  <label className="gab-label">Bimestre</label>
+                  <label className="gab-label">Bimestre *</label>
                   <select
                     className="gab-select"
                     value={bimestre}
                     onChange={(e) => setBimestre(e.target.value)}
-                    disabled={!!avaliacaoSalva}
+                    disabled={notasExportadas}
+                    style={avaliacaoSalva && !bimestre ? { borderColor: "rgba(245,158,11,0.65)", boxShadow: "0 0 0 2px rgba(245,158,11,0.15)" } : undefined}
                   >
-                    <option value="">Selecione (opcional)</option>
+                    <option value="">Selecione o bimestre *</option>
                     {BIMESTRES.map((b) => (
                       <option key={b} value={b}>{b}</option>
                     ))}
@@ -534,7 +603,7 @@ export default function GabaritoGerar() {
                     placeholder="10"
                     value={notaTotal}
                     onChange={(e) => setNotaTotal(e.target.value.replace(/[^0-9.,]/g, ""))}
-                    disabled={!!avaliacaoSalva}
+                    disabled={notasExportadas}
                   />
                 </div>
               </div>
@@ -542,7 +611,7 @@ export default function GabaritoGerar() {
               {/* DATA DA PROVA BIMESTRAL */}
               <div className="gab-form-group">
                 <label className="gab-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  📅 Data de Aplicação
+                  📅 Data de Aplicação *
                   <span style={{ fontSize: '0.7rem', fontWeight: 400, color: 'var(--gab-text-muted)', marginLeft: 4 }}>
                     (Prova Bimestral Padronizada)
                   </span>
@@ -553,7 +622,7 @@ export default function GabaritoGerar() {
                   type="date"
                   value={dataAplicacao}
                   onChange={(e) => setDataAplicacao(e.target.value)}
-                  disabled={!!avaliacaoSalva}
+                  disabled={notasExportadas}
                 />
                 {dataAplicacao && (
                   <p style={{ fontSize: '0.72rem', color: 'var(--gab-cyan-light)', margin: '4px 0 0', display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -561,6 +630,16 @@ export default function GabaritoGerar() {
                   </p>
                 )}
               </div>
+
+              {possuiVinculosOMR && !notasExportadas && (
+                <div style={{
+                  padding: "9px 12px", borderRadius: 9, fontSize: "0.73rem", lineHeight: 1.4,
+                  background: "rgba(6, 182, 212, 0.06)", border: "1px solid rgba(6, 182, 212, 0.25)",
+                  color: "var(--gab-text-secondary)",
+                }}>
+                  🛡️ <strong>Estrutura óptica protegida:</strong> como já existem {avaliacaoSalva.total_respostas || avaliacaoSalva.total_arquivos_lotes} gabarito(s) vinculado(s), o nº de questões/alternativas está fixado, mas <strong>Bimestre, Título, Tipo, Data, Nota Total e Disciplinas</strong> podem ser editados normalmente.
+                </div>
+              )}
 
               {/* FORMATO DAS QUESTÕES: Múltipla Escolha | Certo/Errado | Mista */}
               <div className="gab-form-group">
@@ -572,13 +651,13 @@ export default function GabaritoGerar() {
                       <button
                         key={fmt.id}
                         type="button"
-                        disabled={!!avaliacaoSalva}
+                        disabled={geometriaBloqueada}
                         onClick={() => handleChangeFormato(fmt.id)}
                         style={{
                           display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 3,
                           padding: "10px 12px", borderRadius: 10, textAlign: "left",
-                          cursor: avaliacaoSalva ? "not-allowed" : "pointer",
-                          opacity: avaliacaoSalva && !ativo ? 0.45 : 1,
+                          cursor: geometriaBloqueada ? "not-allowed" : "pointer",
+                          opacity: geometriaBloqueada && !ativo ? 0.45 : 1,
                           border: ativo ? "1.5px solid var(--gab-cyan)" : "1px solid var(--gab-border)",
                           background: ativo ? "rgba(6, 182, 212, 0.09)" : "rgba(255,255,255,0.02)",
                           transition: "all 0.2s", fontFamily: "var(--gab-font-body)",
@@ -611,7 +690,7 @@ export default function GabaritoGerar() {
                     min={5}
                     max={100}
                     value={numQuestoes}
-                    disabled={!!avaliacaoSalva}
+                    disabled={geometriaBloqueada}
                     onChange={(e) => setNumQuestoes(e.target.value.replace(/\D/, ""))}
                   />
                 </div>
@@ -635,7 +714,7 @@ export default function GabaritoGerar() {
                     <select
                       className="gab-select"
                       value={numAlternativas}
-                      disabled={!!avaliacaoSalva}
+                      disabled={geometriaBloqueada}
                       onChange={(e) => setNumAlternativas(e.target.value)}
                     >
                       {formatoQuestoes !== "mista" && <option value="2">2 (A-B)</option>}
@@ -682,7 +761,7 @@ export default function GabaritoGerar() {
                   </div>
 
                   {/* Barra de intervalo rápido */}
-                  {!avaliacaoSalva && (
+                  {!geometriaBloqueada && (
                     <div style={{
                       display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8,
                       padding: "8px 10px", borderRadius: 8,
@@ -748,13 +827,13 @@ export default function GabaritoGerar() {
                         <button
                           key={qNum}
                           type="button"
-                          disabled={!!avaliacaoSalva}
+                          disabled={geometriaBloqueada}
                           onClick={() => toggleQuestaoCe(qNum)}
                           title={`Questão ${qNum}: ${isCE ? "Certo / Errado (clique p/ mudar para Múltipla Escolha)" : "Múltipla Escolha (clique p/ mudar para Certo / Errado)"}`}
                           style={{
                             display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
                             padding: "5px 4px", borderRadius: 8,
-                            cursor: avaliacaoSalva ? "default" : "pointer",
+                            cursor: geometriaBloqueada ? "default" : "pointer",
                             border: isCE ? "1.5px solid rgba(245,158,11,0.55)" : "1px solid rgba(6,182,212,0.3)",
                             background: isCE ? "rgba(245,158,11,0.14)" : "rgba(6,182,212,0.07)",
                             transition: "all 0.15s",
@@ -778,7 +857,7 @@ export default function GabaritoGerar() {
                 <label style={{
                   display: "flex", alignItems: "flex-start", gap: 10,
                   padding: "11px 14px", borderRadius: 10,
-                  cursor: avaliacaoSalva ? "not-allowed" : "pointer",
+                  cursor: notasExportadas ? "not-allowed" : "pointer",
                   background: penalidadeCe ? "rgba(245,158,11,0.08)" : "rgba(255,255,255,0.02)",
                   border: penalidadeCe ? "1px solid rgba(245,158,11,0.35)" : "1px solid var(--gab-border)",
                   transition: "all 0.2s",
@@ -786,7 +865,7 @@ export default function GabaritoGerar() {
                   <input
                     type="checkbox"
                     checked={penalidadeCe}
-                    disabled={!!avaliacaoSalva}
+                    disabled={notasExportadas}
                     onChange={(e) => setPenalidadeCe(e.target.checked)}
                     style={{ marginTop: 3, accentColor: "#f59e0b" }}
                   />
@@ -1279,21 +1358,42 @@ export default function GabaritoGerar() {
               </div>
             </div>
 
-            {/* Banner de avaliação salva */}
+            {/* Banner de avaliação carregada / salva */}
             {avaliacaoSalva && (
               <div style={{
                 padding: "12px 16px", borderRadius: 10, marginBottom: 14,
-                background: "rgba(16, 185, 129, 0.08)", border: "1px solid rgba(16, 185, 129, 0.3)",
+                background: notasExportadas
+                  ? "rgba(245, 158, 11, 0.08)"
+                  : !bimestre
+                    ? "rgba(245, 158, 11, 0.1)"
+                    : "rgba(16, 185, 129, 0.08)",
+                border: notasExportadas
+                  ? "1px solid rgba(245, 158, 11, 0.35)"
+                  : !bimestre
+                    ? "1px solid rgba(245, 158, 11, 0.45)"
+                    : "1px solid rgba(16, 185, 129, 0.3)",
                 display: "flex", alignItems: "center", gap: 10,
-                fontSize: "0.8rem", color: "var(--gab-green)",
+                fontSize: "0.8rem",
+                color: notasExportadas || !bimestre ? "#fbbf24" : "var(--gab-green)",
               }}>
-                <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                <span>
-                  <strong>Avaliação salva</strong> (ID: {avaliacaoSalva.id}) — 
-                  Use o botão abaixo para gerar novas impressões.
-                </span>
+                {notasExportadas ? (
+                  <span>
+                    🔒 <strong>Avaliação #{avaliacaoSalva.id} (Notas Exportadas ao Diário)</strong> — Edição bloqueada. Selecione o destino caso deseje reimprimir folhas.
+                  </span>
+                ) : !bimestre ? (
+                  <span>
+                    ⚠️ <strong>Avaliação #{avaliacaoSalva.id} sem Bimestre!</strong> Selecione o <strong>Bimestre</strong> à esquerda e clique em <strong>Salvar Alterações da Avaliação</strong> para liberar a exportação das notas.
+                  </span>
+                ) : (
+                  <>
+                    <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    <span>
+                      <strong>Avaliação #{avaliacaoSalva.id} carregada</strong> — Edite os campos à esquerda e salve, ou gere novas impressões abaixo.
+                    </span>
+                  </>
+                )}
               </div>
             )}
 
@@ -1302,7 +1402,7 @@ export default function GabaritoGerar() {
               <button
                 className="gab-btn gab-btn-primary gab-btn-lg gab-w-full"
                 onClick={handleSalvarEGerar}
-                disabled={gerando || !titulo.trim() || !tipo}
+                disabled={gerando || !titulo.trim() || !tipo || !bimestre}
               >
                 {gerando ? (
                   <>
@@ -1320,6 +1420,30 @@ export default function GabaritoGerar() {
               </button>
             ) : (
               <div className="gab-flex gab-flex-col gab-gap-10">
+                {!notasExportadas && (
+                  <button
+                    type="button"
+                    className="gab-btn gab-btn-lg gab-w-full"
+                    onClick={handleSalvarEdicaoAvaliacao}
+                    disabled={gerando || !titulo.trim() || !tipo || !bimestre}
+                    style={{
+                      background: "linear-gradient(135deg, #10b981, #059669)",
+                      color: "#fff",
+                      border: "none",
+                      fontWeight: 700,
+                      boxShadow: "0 4px 16px rgba(16,185,129,0.28)",
+                    }}
+                  >
+                    {gerando ? (
+                      <>
+                        <div className="gab-spinner" />
+                        Salvando alterações...
+                      </>
+                    ) : (
+                      <>💾 Salvar Alterações da Avaliação</>
+                    )}
+                  </button>
+                )}
                 <button
                   className="gab-btn gab-btn-primary gab-btn-lg gab-w-full"
                   onClick={handleGerarImpressao}
@@ -1394,6 +1518,7 @@ export default function GabaritoGerar() {
                     <th style={{ padding: "12px 14px", borderBottom: "1px solid var(--gab-border)", fontWeight: 600 }}>ID</th>
                     <th style={{ padding: "12px 14px", borderBottom: "1px solid var(--gab-border)", fontWeight: 600 }}>Data</th>
                     <th style={{ padding: "12px 14px", borderBottom: "1px solid var(--gab-border)", fontWeight: 600 }}>Título</th>
+                    <th style={{ padding: "12px 14px", borderBottom: "1px solid var(--gab-border)", fontWeight: 600 }}>Bimestre</th>
                     <th style={{ padding: "12px 14px", borderBottom: "1px solid var(--gab-border)", fontWeight: 600 }}>Tipo</th>
                     <th style={{ padding: "12px 14px", borderBottom: "1px solid var(--gab-border)", fontWeight: 600 }}>Tamanho</th>
                     <th style={{ padding: "12px 14px", borderBottom: "1px solid var(--gab-border)", fontWeight: 600 }}>Ação</th>
@@ -1404,7 +1529,25 @@ export default function GabaritoGerar() {
                     <tr key={a.id} style={{ borderBottom: "1px solid rgba(255,255,255,0.05)", transition: "background 0.2s" }} className="hover:bg-[rgba(255,255,255,0.02)]">
                       <td style={{ padding: "12px 14px", color: "var(--gab-text-muted)" }}>#{a.id}</td>
                       <td style={{ padding: "12px 14px" }}>{new Date(a.created_at).toLocaleDateString("pt-BR")}</td>
-                      <td style={{ padding: "12px 14px", fontWeight: 500, color: "var(--gab-cyan-light)" }}>{a.titulo}</td>
+                      <td style={{ padding: "12px 14px", fontWeight: 500, color: "var(--gab-cyan-light)" }}>
+                        {a.titulo}
+                        {a.status === "notas_importadas" && (
+                          <span style={{
+                            marginLeft: 8, padding: "2px 6px", borderRadius: 5, fontSize: "0.62rem", fontWeight: 700,
+                            background: "rgba(16,185,129,0.12)", border: "1px solid rgba(16,185,129,0.3)", color: "#34d399",
+                          }}>EXPORTADA</span>
+                        )}
+                      </td>
+                      <td style={{ padding: "12px 14px" }}>
+                        {a.bimestre ? (
+                          <span>{a.bimestre}</span>
+                        ) : (
+                          <span style={{
+                            padding: "2px 8px", borderRadius: 6, fontSize: "0.68rem", fontWeight: 700,
+                            background: "rgba(245,158,11,0.14)", border: "1px solid rgba(245,158,11,0.38)", color: "#fbbf24",
+                          }}>⚠️ Sem bimestre</span>
+                        )}
+                      </td>
                       <td style={{ padding: "12px 14px" }}>{TIPOS_AVALIACAO.find((t) => t.id === a.tipo)?.label || a.tipo}</td>
                       <td style={{ padding: "12px 14px" }}>
                         <span>{a.num_questoes} Qts</span>
@@ -1429,7 +1572,7 @@ export default function GabaritoGerar() {
                             onClick={() => carregarParaReimpressao(a)}
                             style={{ fontSize: "0.75rem", padding: "6px 12px" }}
                           >
-                            Carregar
+                            {a.status === "notas_importadas" ? "Carregar" : "Carregar / Editar"}
                           </button>
                           <button
                             type="button"

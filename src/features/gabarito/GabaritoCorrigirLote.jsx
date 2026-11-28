@@ -238,9 +238,11 @@ export default function GabaritoCorrigirLote() {
     }
     const total = lote.total_arquivos_real || lote.total_arquivos || 0;
     const corrigidos = lote.total_corrigidos_real || lote.total_corrigidos || 0;
+    const anulados = Number(lote.total_anulados) || 0;
+    const ausentes = Number(lote.total_ausentes) || 0;
     const identificados = lote.total_identificados || 0;
     const erros = lote.total_erros || 0;
-    const pendentes = total - corrigidos - identificados - erros;
+    const pendentes = Math.max(0, total - corrigidos - anulados - ausentes - identificados - erros);
     if (pendentes > 0) {
       setAvisoNaoIdentificado({ loteName: lote.turma_nome, pendentes, total });
       return;
@@ -1445,13 +1447,16 @@ export default function GabaritoCorrigirLote() {
                 {lotes.map(lote => {
                   const total = lote.total_arquivos_real || lote.total_arquivos || 0;
                   const corrigidos = lote.total_corrigidos_real || lote.total_corrigidos || 0;
+                  const anulados = Number(lote.total_anulados) || 0;
+                  const ausentes = Number(lote.total_ausentes) || 0;
+                  const resolvidos = corrigidos + anulados + ausentes;
                   const identificados = lote.total_identificados || 0;
-                  const pendentes = total - corrigidos - identificados - (lote.total_erros || 0);
-                  const pct = total > 0 ? Math.round((corrigidos / total) * 100) : 0;
+                  const pendentes = Math.max(0, total - resolvidos - identificados - (lote.total_erros || 0));
+                  const pct = total > 0 ? Math.round((resolvidos / total) * 100) : 0;
                   const pctIdent = total > 0 ? Math.round((identificados / total) * 100) : 0;
                   const isFinalizado = lote.status === "finalizado";
                   // PA4: label especial quando todos identificados mas nenhum corrigido
-                  const todosProntos = identificados === total && total > 0 && corrigidos === 0;
+                  const todosProntos = identificados > 0 && (identificados + anulados + ausentes) === total && corrigidos === 0;
 
                   return (
                     <div key={lote.id} className="gab-lote-card" onClick={() => abrirLote(lote)}>
@@ -1540,6 +1545,8 @@ export default function GabaritoCorrigirLote() {
                           {total} gabaritos
                           {identificados > 0 && <> · <span style={{ color: "var(--gab-cyan-light, #22d3ee)" }}>{identificados} identificados</span></>}
                           {corrigidos > 0 && <> · <span style={{ color: "var(--gab-green-light, #10b981)" }}>{corrigidos} corrigidos</span></>}
+                          {anulados > 0 && <> · <span style={{ color: "#f87171", fontWeight: 600 }}>🚫 {anulados} anulado{anulados > 1 ? "s" : ""}</span></>}
+                          {ausentes > 0 && <> · <span style={{ color: "#94a3b8" }}>{ausentes} ausente{ausentes > 1 ? "s" : ""}</span></>}
                           {pendentes > 0 && <> · <span style={{ color: "var(--gab-amber-light, #f59e0b)" }}>{pendentes} pendentes</span></>}
                         </div>
                         {/* Botão (+) Upload avulso */}
@@ -1709,11 +1716,12 @@ export default function GabaritoCorrigirLote() {
                 </div>
                 <div style={{
                   padding: "10px 14px", borderRadius: 10,
-                  background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)",
+                  background: !importStatus.bimestre ? "rgba(245,158,11,0.08)" : "rgba(255,255,255,0.02)",
+                  border: !importStatus.bimestre ? "1px solid rgba(245,158,11,0.3)" : "1px solid rgba(255,255,255,0.06)",
                 }}>
                   <div style={{ fontSize: "0.65rem", color: "var(--gab-text-muted)", marginBottom: 2 }}>BIMESTRE</div>
-                  <div style={{ fontSize: "1rem", fontWeight: 800, color: "var(--gab-text-primary)" }}>
-                    {importStatus.bimestre || "—"}
+                  <div style={{ fontSize: "1rem", fontWeight: 800, color: !importStatus.bimestre ? "#fbbf24" : "var(--gab-text-primary)" }}>
+                    {importStatus.bimestre || "⚠️ Não definido"}
                   </div>
                 </div>
               </div>
@@ -1810,6 +1818,24 @@ export default function GabaritoCorrigirLote() {
                     </div>
                     <div style={{ fontSize: "0.72rem", color: "var(--gab-text-muted)", marginTop: 2 }}>
                       Finalize a correção de todos os lotes ({importStatus.lotesFinalizados}/{importStatus.totalLotes}) para habilitar a importação.
+                    </div>
+                  </div>
+                </div>
+              ) : !importStatus.bimestre ? (
+                <div style={{
+                  display: "flex", alignItems: "center", gap: 10, padding: "12px 16px",
+                  borderRadius: 10, background: "rgba(245,158,11,0.08)",
+                  border: "1px solid rgba(245,158,11,0.3)",
+                }}>
+                  <span style={{ fontSize: "1.2rem" }}>⚠️</span>
+                  <div>
+                    <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "#fbbf24" }}>
+                      Bimestre não informado nesta avaliação
+                    </div>
+                    <div style={{ fontSize: "0.73rem", color: "var(--gab-text-muted)", marginTop: 2, lineHeight: 1.45 }}>
+                      Acesse a aba <strong style={{ color: "var(--gab-text-primary)" }}>Gerar / Imprimir</strong>, clique em{" "}
+                      <strong style={{ color: "#22d3ee" }}>Carregar / Editar</strong> na avaliação #{avaliacaoAtiva?.id}, selecione o{" "}
+                      <strong style={{ color: "var(--gab-text-primary)" }}>Bimestre</strong> e salve as alterações para liberar a importação.
                     </div>
                   </div>
                 </div>

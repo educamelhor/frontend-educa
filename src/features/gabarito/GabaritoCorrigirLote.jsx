@@ -458,6 +458,43 @@ export default function GabaritoCorrigirLote() {
 
   // ─── Estado: progresso do processamento QR automático ───
   const [qrAutoProgress, setQrAutoProgress] = useState(null); // { total, processados, identificados, erros, fase }
+  const [reprocessandoOmr, setReprocessandoOmr] = useState(false);
+
+  // ─── Reprocessar leitura óptica (OMR v4.0 + OCR) em folhas sem aluno ou com erro ───
+  async function reprocessarLoteOMR(lote, modo = "nao_identificados") {
+    if (!lote || reprocessandoOmr) return;
+    setReprocessandoOmr(true);
+    setQrAutoProgress({ total: modalAlunosData.length || 1, processados: 0, identificados: 0, erros: 0, fase: "processando" });
+    try {
+      const resp = await api.post(`/api/gabarito-lotes/${lote.id}/reprocessar-omr`, { modo }, { timeout: 300000 });
+      const d = resp.data || {};
+      const respAt = await api.get(`/api/gabarito-lotes/${lote.id}/arquivos`);
+      setModalAlunosData(respAt.data || []);
+      carregarLotes(avaliacaoAtiva.id);
+
+      setQrAutoProgress({
+        total: d.processados || 0,
+        processados: d.processados || 0,
+        identificados: d.identificados || 0,
+        erros: (d.sem_identificacao || 0) + (d.erros || 0),
+        fase: "concluido",
+      });
+
+      if ((d.processados || 0) === 0) {
+        showToast(d.message || "Todos os gabaritos deste lote já estão identificados.", "success");
+      } else {
+        const ocrTxt = d.recuperados_ocr > 0 ? ` (${d.recuperados_ocr} via OCR de cabeçalho)` : "";
+        const pendTxt = d.sem_identificacao > 0 ? ` · ${d.sem_identificacao} aguardando vínculo manual` : "";
+        showToast(`✅ Reprocessamento concluído: ${d.identificados || 0} identificado(s)${ocrTxt}${pendTxt}`, "success");
+      }
+      setTimeout(() => setQrAutoProgress(null), 4500);
+    } catch (err) {
+      console.error("Erro ao reprocessar OMR:", err);
+      showToast(err.response?.data?.error || "Erro ao reprocessar leitura óptica.", "error");
+      setQrAutoProgress(null);
+    }
+    setReprocessandoOmr(false);
+  }
 
   // ─── Abrir lote (turma) — modal de visualização (coordenador) ───
   // Agora dispara automaticamente o processamento QR para arquivos pendentes
@@ -512,34 +549,36 @@ export default function GabaritoCorrigirLote() {
           const listaAtualizada = respAtualizada.data || [];
           setModalAlunosData(listaAtualizada);
 
-          // Contar resultado real (comparar antes/depois)
-          const identificadosAgora = listaAtualizada.filter(a => a.status === "identificado" || a.status === "corrigido").length;
-          const identificadosAntes = arquivosAtuais.filter(a => a.status === "identificado" || a.status === "corrigido").length;
-          const novosIdentificados = identificadosAgora - identificadosAntes;
+          // Contar resultado real (alunos com código identificado vs aguardando vínculo)
+          const identificadosAgora = listaAtualizada.filter(a => Boolean(a.codigo_aluno) && !pareceNomeArquivo(a.nome_aluno)).length;
+          const identificadosAntes = arquivosAtuais.filter(a => Boolean(a.codigo_aluno) && !pareceNomeArquivo(a.nome_aluno)).length;
+          const novosIdentificados = Math.max(0, identificadosAgora - identificadosAntes);
+          const semIdAgora = listaAtualizada.filter(a => a.status !== "ausente" && a.status !== "anulado" && (!a.codigo_aluno || pareceNomeArquivo(a.nome_aluno))).length;
           const errosAgora = listaAtualizada.filter(a => a.status === "erro").length;
-          const novosErros = errosAgora - arquivosAtuais.filter(a => a.status === "erro").length;
+          const novosErros = Math.max(0, errosAgora - arquivosAtuais.filter(a => a.status === "erro").length);
           const aindaPendentes = listaAtualizada.filter(a => a.status === "pendente").length;
 
           // Usar dados do backend se disponíveis, senão calcular do resultado real
-          const identFinal = qrOk ? (qrData?.identificados || novosIdentificados) : novosIdentificados;
-          const errosFinal = qrOk ? (qrData?.erros || novosErros) : novosErros;
+          const identFinal = qrOk ? (qrData?.identificados ?? novosIdentificados) : novosIdentificados;
+          const naoIdentFinal = qrOk ? ((qrData?.sem_identificacao || 0) + (qrData?.erros || 0)) : (semIdAgora || novosErros);
+          const viaOcr = qrOk ? (qrData?.recuperados_ocr || 0) : 0;
 
           setQrAutoProgress({
             total: pendentes.length,
             processados: qrOk ? (qrData?.processados || pendentes.length) : (novosIdentificados + novosErros),
             identificados: identFinal,
-            erros: errosFinal,
+            erros: naoIdentFinal,
             fase: "concluido",
           });
 
           // Toast baseado no resultado REAL
           if (identFinal > 0) {
             showToast(
-              `✅ ${identFinal} aluno(s) identificado(s)!${errosFinal > 0 ? ` (${errosFinal} não identificado${errosFinal > 1 ? "s" : ""})` : ""}${aindaPendentes > 0 ? ` · ${aindaPendentes} ainda pendente(s)` : ""}`,
+              `✅ ${identFinal} aluno(s) identificado(s)${viaOcr > 0 ? ` (${viaOcr} via OCR)` : ""}!${naoIdentFinal > 0 ? ` (${naoIdentFinal} sem QR — vincule manualmente)` : ""}${aindaPendentes > 0 ? ` · ${aindaPendentes} ainda pendente(s)` : ""}`,
               "success"
             );
-          } else if (errosFinal > 0) {
-            showToast(`⚠️ ${errosFinal} arquivo(s) com falha na leitura. Verifique a qualidade do escaneamento.`, "error");
+          } else if (naoIdentFinal > 0) {
+            showToast(`⚠️ ${naoIdentFinal} folha(s) sem QR legível. Use "Vincular aluno" ou reescaneie.`, "error");
           } else if (aindaPendentes > 0 && !qrOk) {
             showToast("⏳ Processamento ainda em andamento. Reabra o modal em alguns segundos.", "success");
           }
@@ -2560,18 +2599,37 @@ export default function GabaritoCorrigirLote() {
                     {(() => {
                       const total = modalAlunosData.length;
                       const corr = modalAlunosData.filter(a => a.status === "corrigido").length;
-                      const ident = modalAlunosData.filter(a => a.status === "identificado").length;
+                      const ident = modalAlunosData.filter(a => a.status === "identificado" && a.codigo_aluno && !pareceNomeArquivo(a.nome_aluno)).length;
+                      const semQr = modalAlunosData.filter(a => a.status !== "ausente" && a.status !== "anulado" && (!a.codigo_aluno || pareceNomeArquivo(a.nome_aluno) || a.status === "erro")).length;
                       const pend = modalAlunosData.filter(a => a.status === "pendente").length;
                       const anul = modalAlunosData.filter(a => a.status === "anulado").length;
                       const parts = [`${total} gabarito${total !== 1 ? "s" : ""}`];
                       if (ident > 0) parts.push(`${ident} identificado${ident !== 1 ? "s" : ""}`);
                       if (corr > 0) parts.push(`${corr} corrigido${corr !== 1 ? "s" : ""}`);
+                      if (semQr > 0) parts.push(`⚠️ ${semQr} sem aluno`);
                       if (pend > 0) parts.push(`${pend} pendente${pend !== 1 ? "s" : ""}`);
                       if (anul > 0) parts.push(`${anul} anulado${anul !== 1 ? "s" : ""}`);
                       return parts.join(" · ");
                     })()}
                   </div>
                 </div>
+                {avaliacaoAtiva?.status !== "notas_importadas" &&
+                  modalAlunosData.some(a => a.status === "erro" || a.status === "pendente" || (!a.codigo_aluno && a.status !== "ausente" && a.status !== "anulado") || pareceNomeArquivo(a.nome_aluno)) && (
+                  <button
+                    onClick={() => reprocessarLoteOMR(modalAlunosLote, "nao_identificados")}
+                    disabled={reprocessandoOmr}
+                    title="Reprocessar leitura óptica avançada (QR multi-engine + OCR de cabeçalho) nos gabaritos não identificados"
+                    style={{
+                      padding: "7px 12px", borderRadius: 9, fontSize: "0.72rem", fontWeight: 700,
+                      background: "linear-gradient(135deg, rgba(6,182,212,0.16), rgba(139,92,246,0.14))",
+                      border: "1px solid rgba(6,182,212,0.35)", color: "#22d3ee",
+                      cursor: reprocessandoOmr ? "wait" : "pointer", whiteSpace: "nowrap",
+                      opacity: reprocessandoOmr ? 0.6 : 1, transition: "all 0.2s",
+                    }}
+                  >
+                    {reprocessandoOmr ? "⏳ Reprocessando..." : "🔄 Reprocessar QR / OMR"}
+                  </button>
+                )}
                 <button
                   onClick={fecharModalAlunos}
                   style={{ background: "none", border: "none", color: "var(--gab-text-muted)", cursor: "pointer", padding: 4 }}
@@ -2602,10 +2660,10 @@ export default function GabaritoCorrigirLote() {
                         🔍 Identificando alunos automaticamente...
                       </div>
                       <div style={{ fontSize: "0.65rem", color: "var(--gab-text-muted)", marginTop: 1 }}>
-                        {/* PA7: estimativa de tempo baseada na quantidade de arquivos */}
-                        Lendo QR Code de {qrAutoProgress.total} gabarito(s)
-                        {qrAutoProgress.total > 5
-                          ? ` — estimativa: ~${Math.ceil(qrAutoProgress.total * 7 / 60)} min`
+                        {/* PA7: estimativa de tempo baseada no processamento paralelo 4x */}
+                        Lendo QR Code + bolhas de {qrAutoProgress.total} gabarito(s) em paralelo
+                        {qrAutoProgress.total > 12
+                          ? ` — estimativa: ~${Math.max(15, Math.ceil(qrAutoProgress.total * 1.2))} seg`
                           : " — aguarde alguns segundos"}
                       </div>
                     </div>

@@ -567,8 +567,8 @@ export default function GabaritoCorrigirProfessor() {
   }
 
   // ─── Corrigir gabarito de um aluno (painel direito) ───
-  // Usa a rota server-side que faz tudo: crop → bolhas → comparação → salvar
-  async function corrigirArquivo(arq) {
+  // Usa a rota server-side que faz tudo: passe único OMR v4.0 → comparação → salvar
+  async function corrigirArquivo(arq, relerOmr = false) {
     const av = avaliacoes.find(a => a.id === avaliacaoAberta);
     if (!av) return;
 
@@ -577,7 +577,7 @@ export default function GabaritoCorrigirProfessor() {
     setLoadingCorrecao(true);
 
     try {
-      const resp = await api.post(`/api/gabarito-lotes/arquivos/${arq.id}/corrigir`);
+      const resp = await api.post(`/api/gabarito-lotes/arquivos/${arq.id}/corrigir`, relerOmr ? { reler_omr: true } : {});
       const data = resp.data;
 
       if (!data.success) throw new Error("Correção falhou");
@@ -589,8 +589,23 @@ export default function GabaritoCorrigirProfessor() {
       const notaTotal = data.notaTotal || av.nota_total || 10;
       const acertosPorDisciplina = data.acertosPorDisciplina || null;
 
-      setCorrecao({ resultado, acertos, totalQuestoes, nota, notaTotal, acertosPorDisciplina, tem_ajuste_pendente: data.tem_ajuste_pendente || false });
-      showToast(`Correção concluída! ${acertos}/${totalQuestoes} acertos`, "success");
+      setCorrecao({
+        resultado,
+        acertos,
+        totalQuestoes,
+        nota,
+        notaTotal,
+        acertosPorDisciplina,
+        tem_ajuste_pendente: data.tem_ajuste_pendente || false,
+        avisos_omr: data.avisos_omr || [],
+        confianca_omr: data.confianca_omr ?? null,
+      });
+      showToast(
+        relerOmr
+          ? `🔄 Leitura óptica atualizada! ${acertos}/${totalQuestoes} acertos`
+          : `Correção concluída! ${acertos}/${totalQuestoes} acertos`,
+        "success"
+      );
 
       // Carregar ajustes manuais existentes para este arquivo
       carregarAjustes(arq.id);
@@ -664,6 +679,8 @@ export default function GabaritoCorrigirProfessor() {
         notaTotal: data.notaTotal || av.nota_total || 10,
         acertosPorDisciplina: data.acertosPorDisciplina || null,
         tem_ajuste_pendente: data.tem_ajuste_pendente || false,
+        avisos_omr: data.avisos_omr || [],
+        confianca_omr: data.confianca_omr ?? null,
       });
 
       // Carregar ajustes manuais existentes
@@ -1343,6 +1360,18 @@ export default function GabaritoCorrigirProfessor() {
                     ) : (
                       <>
                         <button
+                          onClick={() => corrigirArquivo(arquivoSelecionado, true)}
+                          style={{
+                            padding: "6px 12px", borderRadius: 8, fontSize: "0.72rem", fontWeight: 700,
+                            background: "rgba(6,182,212,0.1)", color: "#22d3ee",
+                            border: "1px solid rgba(6,182,212,0.28)",
+                            cursor: "pointer", transition: "all 0.2s", display: "flex", alignItems: "center", gap: 4,
+                          }}
+                          title="Executar nova leitura óptica das bolhas (OMR v4.0) nesta folha"
+                        >
+                          🔄 Re-ler Bolhas
+                        </button>
+                        <button
                           onClick={() => abrirAnularModalProf(arquivoSelecionado)}
                           style={{
                             padding: "6px 14px", borderRadius: 8, fontSize: "0.72rem", fontWeight: 700,
@@ -1379,6 +1408,35 @@ export default function GabaritoCorrigirProfessor() {
               <div className="gab-card" style={{ padding: 0, animation: "gab-slide-up 0.5s ease-out", overflow: "hidden" }}>
                 <div style={{ padding: "18px 24px 12px" }}>
                   <div className="gab-card-title">Detalhamento Questão a Questão</div>
+                  {(() => {
+                    const avisosRelevantes = (correcao.avisos_omr || []).filter(
+                      a => ["marcacao_leve", "possivel_rasura", "multiplas_marcacoes"].includes(a.tipo)
+                    );
+                    if (avisosRelevantes.length === 0) return null;
+                    const labelTipo = {
+                      marcacao_leve: "marcação leve",
+                      possivel_rasura: "possível rasura",
+                      multiplas_marcacoes: "dupla marcação",
+                    };
+                    return (
+                      <div style={{
+                        marginTop: 10, padding: "9px 14px", borderRadius: 9,
+                        background: "rgba(245,158,11,0.08)", border: "1px solid rgba(245,158,11,0.28)",
+                        fontSize: "0.73rem", color: "#fcd34d", lineHeight: 1.45,
+                      }}>
+                        🔎 <strong>Atenção óptica ({avisosRelevantes.length}):</strong>{" "}
+                        {avisosRelevantes.map((av, idx) => (
+                          <span key={av.questao}>
+                            {idx > 0 ? ", " : ""}
+                            <strong>Q{String(av.questao).padStart(2, "0")}</strong> ({labelTipo[av.tipo] || av.tipo})
+                          </span>
+                        ))}{" "}
+                        <span style={{ color: "var(--gab-text-muted)" }}>
+                          — amplie o gabarito acima com a lupa ou clique no nº da questão se precisar ajustar.
+                        </span>
+                      </div>
+                    );
+                  })()}
                 </div>
                 <div className="gab-table-wrap" style={{ border: "none", borderRadius: 0, overflowX: "auto" }}>
                   <table className="gab-table">
@@ -1387,6 +1445,14 @@ export default function GabaritoCorrigirProfessor() {
                         <th style={{ width: 120 }}></th>
                         {correcao.resultado.map(q => {
                           const temAjuste = ajustesManuais.find(a => a.questao_numero === q.numero);
+                          const avisoQ = (correcao.avisos_omr || []).find(
+                            a => a.questao === q.numero && ["marcacao_leve", "possivel_rasura", "multiplas_marcacoes"].includes(a.tipo)
+                          );
+                          const avisoLabelMap = {
+                            marcacao_leve: "Marcação leve/parcial detectada — confira na imagem",
+                            possivel_rasura: `Possível rasura detectada (${(avisoQ?.alternativas || []).join("/")})`,
+                            multiplas_marcacoes: `Múltiplas marcações (${(avisoQ?.alternativas || []).join(", ")})`,
+                          };
                           return (
                             <th
                               key={q.numero}
@@ -1394,14 +1460,32 @@ export default function GabaritoCorrigirProfessor() {
                               style={{
                                 cursor: "pointer", position: "relative",
                                 transition: "all 0.15s",
-                                background: temAjuste ? "rgba(245,158,11,0.08)" : "inherit",
-                                borderBottom: temAjuste ? "2px solid var(--gab-amber-light, #f59e0b)" : undefined,
+                                background: temAjuste
+                                  ? "rgba(245,158,11,0.08)"
+                                  : avisoQ
+                                  ? "rgba(251,191,36,0.10)"
+                                  : "inherit",
+                                borderBottom: temAjuste
+                                  ? "2px solid var(--gab-amber-light, #f59e0b)"
+                                  : avisoQ
+                                  ? "2px dashed #fbbf24"
+                                  : undefined,
                               }}
-                              title={temAjuste ? `✏️ Ajuste ${temAjuste.status}: ${temAjuste.tipo_ajuste}` : "Clique para ajustar esta questão"}
+                              title={
+                                temAjuste
+                                  ? `✏️ Ajuste ${temAjuste.status}: ${temAjuste.tipo_ajuste}`
+                                  : avisoQ
+                                  ? `⚠️ ${avisoLabelMap[avisoQ.tipo] || avisoQ.tipo}`
+                                  : "Clique para ajustar esta questão"
+                              }
                             >
                               <span style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 2 }}>
                                 {String(q.numero).padStart(2, "0")}
-                                {temAjuste && <span style={{ fontSize: "0.55rem" }}>✏️</span>}
+                                {temAjuste ? (
+                                  <span style={{ fontSize: "0.55rem" }}>✏️</span>
+                                ) : avisoQ ? (
+                                  <span style={{ fontSize: "0.58rem", color: "#fbbf24" }}>⚠️</span>
+                                ) : null}
                               </span>
                             </th>
                           );

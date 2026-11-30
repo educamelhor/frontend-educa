@@ -132,9 +132,9 @@ export default function Login() {
   const navigate = useNavigate();
 
   // ── Controle do Portal, Carrossel Orbital 3D e Modal ──
-  const CARROSSEL_ORDEM = ["escola", "cre", "plataforma"];
-  // null = estado inicial com os 3 cards lado a lado; ao passar o mouse sobre qualquer card, inicia o giro 3D!
-  const [hoveredCard, setHoveredCard] = useState(null);
+  // Ordem orbital com ESCOLA centralizada na dianteira (maior público): CREs (esq) • ESCOLA (centro/frente) • CEO (dir)
+  const CARROSSEL_ORDEM = ["cre", "escola", "plataforma"];
+  const [hoveredCard, setHoveredCard] = useState("escola");
   const hoverLockUntilRef = useRef(0);
   const lockedSideRef = useRef(null); // "left" | "right" | null — trava o lado onde um card de fundo acabou de deslizar sob o cursor
   const mouseAnchorRef = useRef({ x: null, t: 0 });
@@ -1403,7 +1403,7 @@ export default function Login() {
 
             {/* ═══ VERSÃO MOBILE EMPILHADA (< 768px — onde não há hover de mouse) ═══ */}
             <div className="grid grid-cols-1 gap-5 w-full md:hidden">
-              {CARROSSEL_ORDEM.map((chave) => {
+              {["escola", "cre", "plataforma"].map((chave) => {
                 const cfg = PORTAIS_CONFIG[chave];
                 const IconComp = cfg.Icon;
                 return (

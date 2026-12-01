@@ -188,10 +188,17 @@ export default function SolicitacoesConteudos() {
   });
 
   // ─── KPIs ───
+  const reaberturasPendentes = solicitacoesReabertura.filter(s => s.status === "PENDENTE");
   const totalPAP        = solicitacoesPAP.length;
-  const totalReabertura = solicitacoesReabertura.filter(s => s.status === "PENDENTE").length;
-  const disciplinasUnicas   = [...new Set(solicitacoesPAP.map(s => s.disciplina))].length;
-  const professoresUnicos   = [...new Set(solicitacoesPAP.map(s => s.professor_nome).filter(Boolean))].length;
+  const totalReabertura = reaberturasPendentes.length;
+  const disciplinasUnicas = new Set([
+    ...solicitacoesPAP.map(s => s.disciplina),
+    ...reaberturasPendentes.map(s => s.disciplina),
+  ].filter(Boolean)).size;
+  const professoresUnicos = new Set([
+    ...solicitacoesPAP.map(s => s.professor_nome),
+    ...reaberturasPendentes.map(s => s.professor_nome),
+  ].filter(Boolean)).size;
 
   const formatDate = (d) => d ? new Date(d).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
 
@@ -525,9 +532,9 @@ export default function SolicitacoesConteudos() {
                           <div className="flex items-center gap-3 sm:w-56 flex-shrink-0">
                             <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-white font-black text-lg overflow-hidden flex-shrink-0 shadow">
                               {sol.professor_foto ? (
-                                <img src={toPublicUrl(sol.professor_foto)} alt={sol.professor_nome}
+                                <img src={toPublicUrl(sol.professor_foto)} alt={sol.professor_nome || "Professor"}
                                   className="w-full h-full object-cover"
-                                  onError={e => { e.target.style.display="none"; e.target.nextSibling.style.display="flex"; }} />
+                                  onError={e => { e.currentTarget.style.display="none"; if (e.currentTarget.nextSibling) e.currentTarget.nextSibling.style.display="flex"; }} />
                               ) : null}
                               <span style={{ display: sol.professor_foto ? "none" : "flex" }}>
                                 {avatarLetter(sol.professor_nome)}

@@ -23,8 +23,16 @@ const normalizeName = (name) => {
     .replace(/[\u0300-\u036f]/g, "")
     .trim()
     .replace(/\s+/g, " ");
-  if (n === "ED. FISICA" || n === "EDUCACAO FISICA") return "EDUCACAO FISICA";
-  if (n === "PORTUGUES" || n === "LINGUA PORTUGUESA") return "PORTUGUES";
+  if (["ED. FISICA", "ED FISICA", "EDUCACAO FISICA", "EF", "EDF"].includes(n)) return "EDUCACAO FISICA";
+  if (["PORTUGUES", "LINGUA PORTUGUESA", "L. PORTUGUESA", "L PORTUGUESA", "LP", "PORT"].includes(n)) return "PORTUGUES";
+  if (["CIENCIAS", "CIENCIA", "CIENCIAS NATURAIS", "CIENCIAS DA NATUREZA", "CN", "CIE", "CII", "CIENCIAS II"].includes(n)) return "CIENCIAS";
+  if (["ARTE", "ARTES", "ART"].includes(n)) return "ARTES";
+  if (["INGLES", "LEM/INGLES", "LEM INGLES", "LINGUA INGLESA", "LINGUA ESTRANGEIRA INGLES", "ING"].includes(n)) return "INGLES";
+  if (["ESPANHOL", "LEM/ESPANHOL", "LEM ESPANHOL", "LINGUA ESPANHOLA", "ESP"].includes(n)) return "ESPANHOL";
+  if (["HISTORIA", "HIST", "HIS"].includes(n)) return "HISTORIA";
+  if (["GEOGRAFIA", "GEO"].includes(n)) return "GEOGRAFIA";
+  if (["MATEMATICA", "MAT", "MTM"].includes(n)) return "MATEMATICA";
+  if (["ENSINO RELIGIOSO", "ENS RELIGIOSO", "RELIGIAO", "ER", "REL"].includes(n)) return "ENSINO RELIGIOSO";
   if (
     n === "PRATICA ESTUDANTIL" ||
     n === "PD1" ||
@@ -370,19 +378,40 @@ export default function BoletimAnual({
     const targetDisc = todasAsFontes.find((d) => d.id === discId);
     const targetNameNorm = targetDisc ? normalizeName(targetDisc.nome) : null;
 
-    return (
-      notas.find((n) => {
-        const matchId = n.disciplina_id !== undefined && Number(n.disciplina_id) === Number(discId);
-        const matchName = targetNameNorm
-          ? normalizeName(n.disciplina) === targetNameNorm
-          : false;
+    const doBimestre = notas.filter(
+      (n) => Number(n.ano) === ANO_CORRENTE && Number(n.bimestre) === Number(bim)
+    );
 
-        return (
-          (matchId || matchName) &&
-          Number(n.ano) === ANO_CORRENTE &&
-          Number(n.bimestre) === Number(bim)
-        );
-      }) || {}
+    // 1ª prioridade: ID exato da disciplina da turma com nota lançada
+    const exataComNota = doBimestre.find(
+      (n) =>
+        n.disciplina_id !== undefined &&
+        Number(n.disciplina_id) === Number(discId) &&
+        n.nota !== null &&
+        n.nota !== undefined &&
+        n.nota !== ""
+    );
+    if (exataComNota) return exataComNota;
+
+    // 2ª prioridade: nome canônico equivalente com nota lançada (ex.: bimestre anterior em outra escola)
+    if (targetNameNorm) {
+      const equivComNota = doBimestre.find(
+        (n) =>
+          normalizeName(n.disciplina) === targetNameNorm &&
+          n.nota !== null &&
+          n.nota !== undefined &&
+          n.nota !== ""
+      );
+      if (equivComNota) return equivComNota;
+    }
+
+    // 3ª prioridade: registro apenas com faltas (sem nota ainda)
+    return (
+      doBimestre.find(
+        (n) =>
+          (n.disciplina_id !== undefined && Number(n.disciplina_id) === Number(discId)) ||
+          (targetNameNorm && normalizeName(n.disciplina) === targetNameNorm)
+      ) || {}
     );
   };
 

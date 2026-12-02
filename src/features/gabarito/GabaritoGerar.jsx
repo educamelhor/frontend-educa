@@ -75,7 +75,9 @@ export default function GabaritoGerar() {
   // ─── Avaliações Anteriores (Reimpressão) ───
   const [avaliacoesAnteriores, setAvaliacoesAnteriores] = useState([]);
   const [loadingAnteriores, setLoadingAnteriores] = useState(false);
+  const [erroAnteriores, setErroAnteriores] = useState("");
   const [buscaReimpressao, setBuscaReimpressao] = useState("");
+  const [filtroBimestreHist, setFiltroBimestreHist] = useState("");
   const [deleteModal, setDeleteModal] = useState(null); // Estado para o modal premium de exclusão
 
   const showToast = useCallback((msg, type = "success") => {
@@ -125,10 +127,16 @@ export default function GabaritoGerar() {
 
   async function carregarAvaliacoes() {
     setLoadingAnteriores(true);
+    setErroAnteriores("");
     try {
-      const resp = await api.get("/gabarito-avaliacoes?limit=30");
-      setAvaliacoesAnteriores(resp.data || []);
-    } catch { }
+      const resp = await api.get("/gabarito-avaliacoes");
+      setAvaliacoesAnteriores(Array.isArray(resp.data) ? resp.data : []);
+    } catch (err) {
+      console.error("Erro ao carregar histórico de avaliações:", err);
+      setErroAnteriores(
+        err?.response?.data?.error || "Não foi possível carregar o histórico de avaliações."
+      );
+    }
     setLoadingAnteriores(false);
   }
 
@@ -524,11 +532,37 @@ export default function GabaritoGerar() {
   // Disciplinas que já foram usadas
   const discUsadas = new Set(discConfig.map((d) => d.disciplina_id).filter(Boolean));
 
-  // Filtro de avaliações para reimpressão
-  const avaliacoesFiltradas = avaliacoesAnteriores.filter((a) =>
-    (a.titulo || "").toLowerCase().includes(buscaReimpressao.toLowerCase()) ||
-    String(a.id) === buscaReimpressao
-  );
+  // Normalizador sem acentos para busca inteligente em todo o histórico
+  const normTxt = (str) =>
+    String(str || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .trim();
+
+  // Filtro de avaliações para reimpressão (cobre 100% do histórico da escola)
+  const avaliacoesFiltradas = avaliacoesAnteriores.filter((a) => {
+    if (filtroBimestreHist === "__SEM_BIMESTRE__") {
+      if (a.bimestre) return false;
+    } else if (filtroBimestreHist && a.bimestre !== filtroBimestreHist) {
+      return false;
+    }
+
+    const termo = normTxt(buscaReimpressao);
+    if (!termo) return true;
+    const termoSemHash = termo.replace(/^#+/, "");
+    const dataFmt = a.created_at ? new Date(a.created_at).toLocaleDateString("pt-BR") : "";
+    const tipoLabel = TIPOS_AVALIACAO.find((t) => t.id === a.tipo)?.label || a.tipo || "";
+
+    return (
+      String(a.id) === termoSemHash ||
+      String(a.id).includes(termoSemHash) ||
+      normTxt(a.titulo).includes(termo) ||
+      normTxt(a.bimestre).includes(termo) ||
+      normTxt(tipoLabel).includes(termo) ||
+      dataFmt.includes(termo)
+    );
+  });
 
   return (
     <>
@@ -1476,39 +1510,107 @@ export default function GabaritoGerar() {
         </div>
       </div>
 
-      {/* ═══ CARTÃO: Lista de Avaliações (Reimpressão) ═══ */}
+      {/* ═══ CARTÃO: Lista de Avaliações (Reimpressão — Histórico Completo) ═══ */}
       <div className="gab-card" style={{ marginTop: 24 }}>
-        <div className="gab-card-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <div
+          className="gab-card-header"
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 12,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <div className="gab-card-icon blue">
               <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m6.75 12l-3-3m0 0l-3 3m3-3v6m-1.5-15H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
               </svg>
             </div>
-            <div className="gab-card-title">Avaliações Geradas Anteriores (Reimpressão)</div>
+            <div>
+              <div className="gab-card-title">Avaliações Geradas Anteriores (Reimpressão)</div>
+              {!loadingAnteriores && avaliacoesAnteriores.length > 0 && (
+                <div style={{ fontSize: "0.73rem", color: "var(--gab-text-muted)", marginTop: 2 }}>
+                  {avaliacoesFiltradas.length === avaliacoesAnteriores.length
+                    ? `${avaliacoesAnteriores.length} avaliação(ões) no histórico completo`
+                    : `Exibindo ${avaliacoesFiltradas.length} de ${avaliacoesAnteriores.length} avaliações`}
+                </div>
+              )}
+            </div>
           </div>
-          <div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <select
+              className="gab-select"
+              value={filtroBimestreHist}
+              onChange={(e) => setFiltroBimestreHist(e.target.value)}
+              style={{ width: "180px", fontSize: "0.82rem", padding: "8px 10px" }}
+            >
+              <option value="">Todos os bimestres</option>
+              {BIMESTRES.map((b) => (
+                <option key={b} value={b}>{b}</option>
+              ))}
+              <option value="__SEM_BIMESTRE__">⚠️ Sem bimestre</option>
+            </select>
+
             <input
               type="text"
               className="gab-input"
-              placeholder="Buscar por ID ou título..."
+              placeholder="Buscar por #ID, título ou data..."
               value={buscaReimpressao}
               onChange={(e) => setBuscaReimpressao(e.target.value)}
-              style={{ width: "250px", fontSize: "0.85rem", padding: "8px 12px" }}
+              style={{ width: "260px", fontSize: "0.85rem", padding: "8px 12px" }}
             />
+
+            <button
+              type="button"
+              className="gab-btn gab-btn-ghost gab-btn-sm"
+              onClick={carregarAvaliacoes}
+              disabled={loadingAnteriores}
+              title="Atualizar histórico"
+              style={{ padding: "8px 10px" }}
+            >
+              🔄
+            </button>
           </div>
         </div>
 
         <div style={{ padding: 4 }}>
           {loadingAnteriores ? (
             <div style={{ textAlign: "center", padding: 20, color: "var(--gab-text-muted)" }}>
-              Carregando avaliações...
+              Carregando histórico completo de avaliações...
+            </div>
+          ) : erroAnteriores ? (
+            <div style={{
+              textAlign: "center",
+              padding: "18px 20px",
+              borderRadius: 10,
+              background: "rgba(239, 68, 68, 0.08)",
+              border: "1px solid rgba(239, 68, 68, 0.28)",
+              color: "var(--gab-red-light, #f87171)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 12,
+              flexWrap: "wrap",
+              fontSize: "0.84rem",
+            }}>
+              <span>⚠️ {erroAnteriores}</span>
+              <button
+                type="button"
+                className="gab-btn gab-btn-sm gab-btn-ghost"
+                onClick={carregarAvaliacoes}
+                style={{ border: "1px solid rgba(248,113,113,0.4)", color: "#fca5a5" }}
+              >
+                Tentar novamente
+              </button>
             </div>
           ) : avaliacoesFiltradas.length === 0 ? (
             <div style={{ textAlign: "center", padding: 20, color: "var(--gab-text-muted)" }}>
               {avaliacoesAnteriores.length === 0 
                 ? "Nenhuma avaliação gerada ainda."
-                : "Nenhuma avaliação encontrada na busca."}
+                : "Nenhuma avaliação encontrada para o filtro informado."}
             </div>
           ) : (
             <div style={{ overflowX: "auto" }}>
@@ -1528,7 +1630,7 @@ export default function GabaritoGerar() {
                   {avaliacoesFiltradas.map((a) => (
                     <tr key={a.id} style={{ borderBottom: "1px solid rgba(255,255,255,0.05)", transition: "background 0.2s" }} className="hover:bg-[rgba(255,255,255,0.02)]">
                       <td style={{ padding: "12px 14px", color: "var(--gab-text-muted)" }}>#{a.id}</td>
-                      <td style={{ padding: "12px 14px" }}>{new Date(a.created_at).toLocaleDateString("pt-BR")}</td>
+                      <td style={{ padding: "12px 14px" }}>{a.created_at ? new Date(a.created_at).toLocaleDateString("pt-BR") : "—"}</td>
                       <td style={{ padding: "12px 14px", fontWeight: 500, color: "var(--gab-cyan-light)" }}>
                         {a.titulo}
                         {a.status === "notas_importadas" && (

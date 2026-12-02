@@ -509,8 +509,10 @@ export default function GabaritoCorrigirLote() {
       const resp = await api.get(`/api/gabarito-lotes/${lote.id}/arquivos`);
       const arquivosAtuais = resp.data || [];
 
-      // 2. Verificar se existem arquivos pendentes (sem QR processado)
-      const pendentes = arquivosAtuais.filter(a => a.status === "pendente");
+      // 2. Verificar se existem arquivos pendentes ou que falharam por oscilação anterior ('erro')
+      const pendentes = arquivosAtuais.filter(
+        (a) => (a.status === "pendente" || a.status === "erro") && a.arquivo_path
+      );
 
       if (pendentes.length > 0) {
         // Mostrar os arquivos já carregados enquanto processa
@@ -723,10 +725,10 @@ export default function GabaritoCorrigirLote() {
         }
       }
 
-      const disponiveis = (data.alunos || []).filter(al =>
-        !codigosUsados.has(al.codigo) &&
-        !nomesUsados.has(al.estudante.toUpperCase().trim())
-      );
+      const disponiveis = (data.alunos || []).filter(al => {
+        const nomeLimpo = (al.estudante_puro || al.estudante || "").toUpperCase().trim();
+        return !codigosUsados.has(al.codigo) && !nomesUsados.has(nomeLimpo);
+      });
       setAlunosTurmaDisp(disponiveis);
     } catch (err) {
       console.error("Erro ao buscar alunos da turma:", err);
@@ -739,21 +741,22 @@ export default function GabaritoCorrigirLote() {
   async function executarVinculo(aluno) {
     if (!vinculoArquivo) return;
     setVinculandoAluno(true);
+    const nomeOficial = aluno.estudante_puro || aluno.estudante;
 
     try {
       await api.put(`/api/gabarito-lotes/arquivos/${vinculoArquivo.id}/vincular-aluno`, {
         codigo_aluno: aluno.codigo,
-        nome_aluno: aluno.estudante,
+        nome_aluno: nomeOficial,
       });
 
       // Atualizar na lista do modal
       setModalAlunosData(prev => prev.map(a =>
         a.id === vinculoArquivo.id
-          ? { ...a, codigo_aluno: aluno.codigo, nome_aluno: aluno.estudante }
+          ? { ...a, codigo_aluno: aluno.codigo, nome_aluno: nomeOficial }
           : a
       ));
 
-      showToast(`Aluno "${aluno.estudante}" vinculado com sucesso!`, "success");
+      showToast(`Aluno "${nomeOficial}" vinculado com sucesso!`, "success");
       setVinculoArquivo(null);
 
       // Fechar preview de imagem (se estava aberto para este arquivo)

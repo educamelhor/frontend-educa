@@ -166,10 +166,11 @@ export default function ListasImpressao() {
     if (!avaliacaoSelecionada || !turmaNota) return;
     setGerandoNotas(true);
     try {
-      const params = new URLSearchParams({ turma_nome: turmaNota.turma_nome });
+      const params = new URLSearchParams();
+      if (turmaNota.turma_nome) params.set("turma_nome", turmaNota.turma_nome);
       const turmaId = turmaNota.turma_id || "por-nome";
       const response = await api.get(
-        `/api/listas-impressao/notas/${avaliacaoSelecionada.id}/${turmaId}?${params}`,
+        `/api/listas-impressao/notas/${avaliacaoSelecionada.id}/${turmaId}?${params.toString()}`,
         { responseType: "blob" }
       );
       const blob = new Blob([response.data], { type: "application/pdf" });
@@ -178,7 +179,17 @@ export default function ListasImpressao() {
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (err) {
       console.error("Erro ao gerar Lista de Notas:", err);
-      alert("Erro ao gerar o PDF de notas. Verifique se os gabaritos foram corrigidos.");
+      let detalhe = "Erro ao gerar o PDF de notas. Verifique se os gabaritos foram corrigidos.";
+      try {
+        if (err?.response?.data instanceof Blob) {
+          const txt = await err.response.data.text();
+          const parsed = JSON.parse(txt);
+          if (parsed?.error) detalhe = parsed.error;
+        }
+      } catch {
+        // mantém mensagem padrão
+      }
+      alert(detalhe);
     } finally {
       setGerandoNotas(false);
     }
@@ -473,12 +484,16 @@ export default function ListasImpressao() {
                 <p className="text-gray-500">Nenhuma turma com notas para esta avaliação.</p>
               ) : (
                 <div className="flex flex-wrap gap-2">
-                  {turmasNotasDisponiveis.map((t) => {
-                    const sel = turmaNota?.lote_id === t.lote_id;
+                  {turmasNotasDisponiveis.map((t, idx) => {
+                    const itemKey = String(t.lote_id ?? `${t.turma_id || "sem_id"}_${t.turma_nome || idx}`);
+                    const selKey = turmaNota
+                      ? String(turmaNota.lote_id ?? `${turmaNota.turma_id || "sem_id"}_${turmaNota.turma_nome || ""}`)
+                      : null;
+                    const sel = selKey === itemKey;
                     return (
                       <button
-                        key={t.lote_id}
-                        onClick={() => setTurmaNota(t)}
+                        key={itemKey}
+                        onClick={() => setTurmaNota({ ...t, lote_id: itemKey })}
                         className={`px-4 py-2 rounded-lg font-bold text-sm transition-all ${
                           sel
                             ? "bg-teal-600 text-white shadow-lg shadow-teal-300/40 scale-105"

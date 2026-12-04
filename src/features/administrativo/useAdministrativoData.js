@@ -1646,6 +1646,116 @@ export function useAdministrativoData() {
     async (dados) => {
       const usrLogado = getUsuarioLogadoRastreabilidade();
 
+      // Edição de um Lançamento em Lote já existente (atualiza todas as folhas contempladas e sincroniza inclusões/remoções)
+      if (
+        dados?.edicao_em_lote &&
+        dados?.lote_id &&
+        Array.isArray(dados?.servidores_ids) &&
+        dados.servidores_ids.length > 0
+      ) {
+        const loteId = String(dados.lote_id);
+        const hojeStr = new Date().toISOString().slice(0, 10);
+        const tsIso = new Date().toISOString();
+        const idsOriginaisSet = new Set(
+          Array.isArray(dados.ids_originais_lote) ? dados.ids_originais_lote : []
+        );
+        const {
+          edicao_em_lote,
+          ids_originais_lote,
+          lancamento_em_lote,
+          servidores_ids,
+          resumo_lote_categoria,
+          ...restoDados
+        } = dados;
+
+        const itensAtuaisDoLote = ocorrencias.filter(
+          (o) => o.lote_id === loteId || idsOriginaisSet.has(o.id)
+        );
+        const mapaPorServidor = new Map();
+        itensAtuaisDoLote.forEach((o) => {
+          if (!mapaPorServidor.has(o.servidor_id)) {
+            mapaPorServidor.set(o.servidor_id, o);
+          }
+        });
+
+        const servidoresAlvoSet = new Set(servidores_ids);
+        const idsParaRemover = itensAtuaisDoLote
+          .filter((o) => !servidoresAlvoSet.has(o.servidor_id))
+          .map((o) => o.id);
+        const idsManterOuSubstituir = new Set(itensAtuaisDoLote.map((o) => o.id));
+
+        const loteAtualizado = servidores_ids
+          .map((srvId, idx) => {
+            const existente = mapaPorServidor.get(srvId);
+            const srv = servidores.find((s) => s.id === srvId);
+            if (!srv && !existente) return null;
+            return {
+              ...(existente || {}),
+              ...restoDados,
+              id:
+                existente?.id ||
+                `occ-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+              lote_id: loteId,
+              lancamento_em_lote: true,
+              resumo_lote_categoria:
+                resumo_lote_categoria ||
+                existente?.resumo_lote_categoria ||
+                "Lote Coletivo",
+              servidor_id: srvId,
+              servidor_nome:
+                srv?.nome || existente?.servidor_nome || "Servidor(a)",
+              servidor_cargo: srv?.cargo || existente?.servidor_cargo || "",
+              servidor_categoria:
+                srv?.categoria ||
+                existente?.servidor_categoria ||
+                "administrativo",
+              autorizado_por: dados.autorizado_por || usrLogado.resumo,
+              criado_em: existente?.criado_em || hojeStr,
+              atualizado_em: tsIso,
+            };
+          })
+          .filter(Boolean);
+
+        setOcorrencias((prev) => [
+          ...loteAtualizado,
+          ...prev.filter((o) => !idsManterOuSubstituir.has(o.id)),
+        ]);
+
+        if (escolaId && escolaId !== "default") {
+          try {
+            if (idsParaRemover.length > 0) {
+              await Promise.allSettled(
+                idsParaRemover.map((remId) =>
+                  api.delete(
+                    `/api/administrativo/ocorrencias/${encodeURIComponent(
+                      remId
+                    )}?escola_id=${escolaId}`
+                  )
+                )
+              );
+            }
+            if (loteAtualizado.length > 0) {
+              await api.post("/api/administrativo/ocorrencias", {
+                escola_id: Number(escolaId),
+                ocorrencias: loteAtualizado,
+              });
+            }
+          } catch (err) {
+            console.error(
+              "[Administrativo] Erro ao atualizar lançamento em lote no backend:",
+              err
+            );
+          }
+        }
+
+        return {
+          ok: true,
+          lote: true,
+          editado: true,
+          quantidade: loteAtualizado.length,
+        };
+      }
+
       // Suporte a Lançamento em Lote (múltiplos servidores/categorias de uma só vez)
       if (
         dados?.lancamento_em_lote &&
@@ -1778,6 +1888,90 @@ export function useAdministrativoData() {
           );
         } catch (err) {
           console.error("[Administrativo] Erro ao atualizar status da ocorrência no backend:", err);
+        }
+      }
+    },
+    [escolaId]
+  );
+
+  const atualizarStatusLoteOcorrencias = useCallback(
+    async (loteId, novoStatus, idsDoLote = []) => {
+      const idsSet = new Set(Array.isArray(idsDoLote) ? idsDoLote : []);
+      setOcorrencias((prev) =>
+        prev.map((o) =>
+          (loteId && o.lote_id === loteId) || idsSet.has(o.id)
+            ? { ...o, status: novoStatus, atualizado_em: new Date().toISOString() }
+            : o
+        )
+      );
+
+      if (escolaId && escolaId !== "default") {
+        try {
+          await api.patch(
+            `/api/administrativo/ocorrencias/lote/${encodeURIComponent(
+              loteId || "legacy"
+            )}/status`,
+            {
+              escola_id: Number(escolaId),
+              status: novoStatus,
+              ids: Array.from(idsSet),
+            }
+          );
+        } catch {
+          // Fallback individual caso o backend ainda esteja em deploy
+          if (idsSet.size > 0) {
+            await Promise.allSettled(
+              Array.from(idsSet).map((uid) =>
+                api.patch(
+                  `/api/administrativo/ocorrencias/${encodeURIComponent(
+                    uid
+                  )}/status`,
+                  { escola_id: Number(escolaId), status: novoStatus }
+                )
+              )
+            );
+          }
+        }
+      }
+    },
+    [escolaId]
+  );
+
+  const excluirLoteOcorrencias = useCallback(
+    async (loteId, idsDoLote = []) => {
+      const idsSet = new Set(Array.isArray(idsDoLote) ? idsDoLote : []);
+      setOcorrencias((prev) =>
+        prev.filter(
+          (o) => !((loteId && o.lote_id === loteId) || idsSet.has(o.id))
+        )
+      );
+
+      if (escolaId && escolaId !== "default") {
+        try {
+          await api.delete(
+            `/api/administrativo/ocorrencias/lote/${encodeURIComponent(
+              loteId || "legacy"
+            )}?escola_id=${escolaId}`,
+            {
+              data: {
+                escola_id: Number(escolaId),
+                ids: Array.from(idsSet),
+              },
+            }
+          );
+        } catch {
+          // Fallback individual caso o backend ainda esteja em deploy
+          if (idsSet.size > 0) {
+            await Promise.allSettled(
+              Array.from(idsSet).map((uid) =>
+                api.delete(
+                  `/api/administrativo/ocorrencias/${encodeURIComponent(
+                    uid
+                  )}?escola_id=${escolaId}`
+                )
+              )
+            );
+          }
         }
       }
     },
@@ -2104,6 +2298,8 @@ export function useAdministrativoData() {
     salvarOcorrencia,
     excluirOcorrencia,
     atualizarStatusOcorrencia,
+    atualizarStatusLoteOcorrencias,
+    excluirLoteOcorrencias,
     registrarPontoServidor,
     registrarPontoColetivo,
     marcarTodosPresentesNoDia,

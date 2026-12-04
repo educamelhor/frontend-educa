@@ -89,6 +89,8 @@ export default function AdministrativoModule() {
     salvarOcorrencia,
     excluirOcorrencia,
     atualizarStatusOcorrencia,
+    atualizarStatusLoteOcorrencias,
+    excluirLoteOcorrencias,
     registrarPontoServidor,
     registrarPontoColetivo,
     marcarTodosPresentesNoDia,
@@ -106,6 +108,7 @@ export default function AdministrativoModule() {
   // Estado do Modal Global de Ocorrências (acessível de qualquer aba)
   const [modalOccAberto, setModalOccAberto] = useState(false);
   const [occEdicao, setOccEdicao] = useState(null);
+  const [loteEdicao, setLoteEdicao] = useState(null);
   const [srvPreSel, setSrvPreSel] = useState(null);
   const [tipoPreSel, setTipoPreSel] = useState("abono");
   const [dataPreSel, setDataPreSel] = useState(null);
@@ -143,6 +146,7 @@ export default function AdministrativoModule() {
 
   const abrirModalNovaOcorrencia = (servidor = null, tipo = "abono", data = null) => {
     setOccEdicao(null);
+    setLoteEdicao(null);
     setSrvPreSel(servidor);
     setTipoPreSel(tipo);
     setDataPreSel(data);
@@ -151,6 +155,14 @@ export default function AdministrativoModule() {
 
   const abrirModalEditarOcorrencia = (occ) => {
     setOccEdicao(occ);
+    setLoteEdicao(null);
+    setSrvPreSel(null);
+    setModalOccAberto(true);
+  };
+
+  const abrirModalEditarLote = (loteObj) => {
+    setOccEdicao(null);
+    setLoteEdicao(loteObj);
     setSrvPreSel(null);
     setModalOccAberto(true);
   };
@@ -317,8 +329,11 @@ export default function AdministrativoModule() {
           statsPorServidor={statsPorServidor}
           onAbrirModalNovo={abrirModalNovaOcorrencia}
           onAbrirModalEditar={abrirModalEditarOcorrencia}
+          onAbrirModalEditarLote={abrirModalEditarLote}
           onAtualizarStatus={atualizarStatusOcorrencia}
+          onAtualizarStatusLote={atualizarStatusLoteOcorrencias}
           onExcluirOcorrencia={excluirOcorrencia}
+          onExcluirLote={excluirLoteOcorrencias}
         />
       )}
 
@@ -337,11 +352,15 @@ export default function AdministrativoModule() {
       {/* ── Modal Global de Ocorrências Administrativas ── */}
       <ModalOcorrenciaAdmin
         aberto={modalOccAberto}
-        onClose={() => setModalOccAberto(false)}
+        onClose={() => {
+          setModalOccAberto(false);
+          setLoteEdicao(null);
+        }}
         onSave={handleSalvarOcorrencia}
         servidores={servidores}
         statsPorServidor={statsPorServidor}
         registroEdicao={occEdicao}
+        loteEdicao={loteEdicao}
         servidorPreSelecionado={srvPreSel}
         tipoInicial={tipoPreSel}
         dataInicial={dataPreSel}

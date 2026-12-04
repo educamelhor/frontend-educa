@@ -206,6 +206,7 @@ export default function ModalOcorrenciaAdmin({
   servidores = [],
   statsPorServidor = {},
   registroEdicao = null,
+  loteEdicao = null,
   servidorPreSelecionado = null,
   tipoInicial = "abono",
   dataInicial = null,
@@ -275,7 +276,37 @@ export default function ModalOcorrenciaAdmin({
     setFiltroVisaoLote("todos");
     const usrLogado = getUsuarioLogadoRastreabilidade();
 
-    if (registroEdicao) {
+    if (loteEdicao) {
+      const tLote = loteEdicao.tipo || "negociacao";
+      setLancamentoEmLote(true);
+      setServidorId("");
+      setServidoresLoteIds(
+        Array.isArray(loteEdicao.servidores_ids) &&
+          loteEdicao.servidores_ids.length > 0
+          ? loteEdicao.servidores_ids
+          : servidores.filter((s) => s.ativo !== false).map((s) => s.id)
+      );
+      setGrupoLoteAtivo("custom");
+      setTipo(tLote);
+      setSubtipo(
+        loteEdicao.subtipo || SUBTIPOS_POR_TIPO[tLote]?.[0] || "PONTO FACULTATIVO"
+      );
+      setDataInicio(loteEdicao.data_inicio || hojeISO);
+      setDataFim(
+        loteEdicao.data_fim || loteEdicao.data_inicio || hojeISO
+      );
+      setDias(loteEdicao.dias || 1);
+      setMotivo(loteEdicao.motivo || "");
+      setAutorizadoPor(usrLogado.resumo);
+      setStatus(loteEdicao.status || "registrado");
+      setCid(loteEdicao.cid || "");
+      setMedico(loteEdicao.medico || "");
+      setDocumentoRef(loteEdicao.documento_ref || "");
+      setHorasAusencia(loteEdicao.horas_ausencia || "");
+      setDataCompensacao(loteEdicao.data_compensacao || "");
+      setFormaCompensacao(loteEdicao.forma_compensacao || "");
+      setTurnoOcorrencia("");
+    } else if (registroEdicao) {
       const tEd = registroEdicao.tipo || "abono";
       setServidorId(registroEdicao.servidor_id || "");
       setTipo(tEd);
@@ -322,6 +353,7 @@ export default function ModalOcorrenciaAdmin({
   }, [
     aberto,
     registroEdicao,
+    loteEdicao,
     servidorPreSelecionado,
     tipoInicial,
     dataInicial,
@@ -342,20 +374,20 @@ export default function ModalOcorrenciaAdmin({
 
   const handleTrocarTipo = (novoTipo, subtipoForcado = null) => {
     setTipo(novoTipo);
-    if (novoTipo !== "negociacao") {
+    if (novoTipo !== "negociacao" && !loteEdicao) {
       setLancamentoEmLote(false);
       setSubModalLoteAberto(false);
     }
     const novoSub = subtipoForcado || SUBTIPOS_POR_TIPO[novoTipo]?.[0] || "";
     setSubtipo(novoSub);
-    if (!registroEdicao) {
+    if (!registroEdicao && !loteEdicao) {
       setStatus(getStatusPadraoPorTipo(novoTipo, novoSub));
     }
   };
 
   const handleTrocarSubtipo = (novoSub) => {
     setSubtipo(novoSub);
-    if (!registroEdicao) {
+    if (!registroEdicao && !loteEdicao) {
       setStatus(getStatusPadraoPorTipo(tipo, novoSub));
     }
   };
@@ -486,10 +518,14 @@ export default function ModalOcorrenciaAdmin({
     [servidorAtual]
   );
 
+  const isModoLote =
+    Boolean(loteEdicao) ||
+    (lancamentoEmLote && tipo === "negociacao" && !registroEdicao);
+
   // Exclusivamente para ABONO DE PONTO BIMESTRAL LEI 449/1993 e ATESTADO COMPARECIMENTO SERVIDOR
   // quando o servidor cadastrado atua em 2 turnos (40h): exige identificar em qual turno ocorreu.
   const exigeTurnoEspecifico40h = Boolean(
-    !(lancamentoEmLote && tipo === "negociacao" && !registroEdicao) &&
+    !isModoLote &&
       servidorAtual &&
       turnosServidorAtual &&
       !turnosServidorAtual.unicoTurno &&
@@ -524,7 +560,7 @@ export default function ModalOcorrenciaAdmin({
   const handleSubmit = (e) => {
     e.preventDefault();
 
-    if (lancamentoEmLote && tipo === "negociacao" && !registroEdicao) {
+    if (isModoLote) {
       if (servidoresLoteIds.length === 0) {
         const msg =
           "Selecione pelo menos 1 servidor ou categoria no gerenciamento de Lançamento em Lote.";
@@ -588,12 +624,18 @@ export default function ModalOcorrenciaAdmin({
     // preserva a classificação oficial SIGEP para refletir código 40034 nas folhas
     const grupoAtivoObj = GRUPOS_LOTE_RAPIDO.find((g) => g.id === grupoLoteAtivo);
 
-    if (lancamentoEmLote && tipo === "negociacao" && !registroEdicao) {
+    if (isModoLote) {
       onSave({
         id: null,
+        edicao_em_lote: Boolean(loteEdicao),
+        lote_id: loteEdicao?.lote_id || null,
+        ids_originais_lote: loteEdicao?.ids_ocorrencias || [],
         lancamento_em_lote: true,
         servidores_ids: servidoresLoteIds,
-        resumo_lote_categoria: grupoAtivoObj?.label || "Seleção Personalizada",
+        resumo_lote_categoria:
+          grupoLoteAtivo === "custom" && loteEdicao?.resumo_lote_categoria
+            ? loteEdicao.resumo_lote_categoria
+            : grupoAtivoObj?.label || "Seleção Personalizada",
         tipo,
         subtipo,
         data_inicio: dataInicio,
@@ -602,15 +644,20 @@ export default function ModalOcorrenciaAdmin({
         motivo: motivo.trim(),
         autorizado_por: autorizadoPor.trim() || "Direção Escolar",
         status,
-        cid: "",
-        medico: "",
-        documento_ref: "",
-        horas_ausencia: "",
+        cid: tipo === "atestado" || tipo === "licenca" ? cid.trim() : "",
+        medico: tipo === "atestado" || tipo === "licenca" ? medico.trim() : "",
+        documento_ref:
+          tipo === "atestado" || tipo === "licenca" || tipo === "afastamento"
+            ? documentoRef.trim()
+            : "",
+        horas_ausencia: tipo === "ausencia" ? horasAusencia.trim() : "",
         data_compensacao: dataCompensacao,
         forma_compensacao: formaCompensacao.trim(),
       });
       toast.success(
-        `Lançamento em lote confirmado para ${servidoresLoteIds.length} servidor(es)!`
+        loteEdicao
+          ? `Lançamento em lote atualizado para ${servidoresLoteIds.length} servidor(es)!`
+          : `Lançamento em lote confirmado para ${servidoresLoteIds.length} servidor(es)!`
       );
       onClose();
       return;
@@ -670,7 +717,9 @@ export default function ModalOcorrenciaAdmin({
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-lg font-bold tracking-tight">
-                  {registroEdicao
+                  {loteEdicao
+                    ? `Editar Lançamento em Lote (${servidoresLoteIds.length} Servidores)`
+                    : registroEdicao
                     ? "Editar Registro Administrativo"
                     : "Novo Registro / Ocorrência de Servidor"}
                 </h3>
@@ -847,7 +896,7 @@ export default function ModalOcorrenciaAdmin({
           <div className="p-3 rounded-xl bg-emerald-50/75 border border-emerald-300/90">
             <div className="flex items-center justify-between gap-2 mb-1.5">
               <label className="block text-xs font-bold uppercase tracking-wider text-emerald-950">
-                {lancamentoEmLote && tipo === "negociacao" && !registroEdicao
+                {isModoLote
                   ? "2. Servidores & Categorias Contemplados no Lançamento em Lote"
                   : "2. Servidor / Professor / Colaborador"}
               </label>
@@ -858,7 +907,7 @@ export default function ModalOcorrenciaAdmin({
               )}
             </div>
 
-            {lancamentoEmLote && tipo === "negociacao" && !registroEdicao ? (
+            {isModoLote ? (
               <div className="p-4 rounded-2xl bg-gradient-to-br from-emerald-50/95 via-white to-purple-50/70 border border-emerald-400 shadow-sm space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                   <div className="flex items-center gap-2.5">
@@ -1558,10 +1607,12 @@ export default function ModalOcorrenciaAdmin({
 
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div className="text-xs text-slate-500">
-                {lancamentoEmLote && tipo === "negociacao" && !registroEdicao ? (
+                {isModoLote ? (
                   <span className="inline-flex items-center gap-1.5 font-bold text-purple-800 bg-purple-100/80 px-2.5 py-1 rounded-lg border border-purple-200">
                     <UserGroupIcon className="h-4 w-4 text-purple-700" />
-                    Modo Lançamento em Lote Ativo • {servidoresLoteIds.length} servidor(es)
+                    {loteEdicao
+                      ? `Edição de Lote Ativa • ${servidoresLoteIds.length} servidor(es)`
+                      : `Modo Lançamento em Lote Ativo • ${servidoresLoteIds.length} servidor(es)`}
                   </span>
                 ) : null}
               </div>
@@ -1578,17 +1629,18 @@ export default function ModalOcorrenciaAdmin({
                   type="submit"
                   className="px-6 py-2.5 rounded-xl text-white text-sm font-bold shadow-md hover:opacity-95 transition"
                   style={{
-                    background:
-                      lancamentoEmLote && tipo === "negociacao" && !registroEdicao
-                        ? "linear-gradient(135deg, #581c87, #7e22ce)"
-                        : "linear-gradient(135deg, #1e3a8a, #2563eb)",
+                    background: isModoLote
+                      ? "linear-gradient(135deg, #581c87, #7e22ce)"
+                      : "linear-gradient(135deg, #1e3a8a, #2563eb)",
                   }}
                 >
-                  {registroEdicao
+                  {loteEdicao
+                    ? `Salvar Alterações no Lote (${servidoresLoteIds.length})`
+                    : registroEdicao
                     ? "Salvar Alterações"
-                    : lancamentoEmLote && tipo === "negociacao"
-                      ? `Confirmar Lançamento em Lote (${servidoresLoteIds.length})`
-                      : "Confirmar Registro"}
+                    : isModoLote
+                    ? `Confirmar Lançamento em Lote (${servidoresLoteIds.length})`
+                    : "Confirmar Registro"}
                 </button>
               </div>
             </div>
@@ -1597,10 +1649,7 @@ export default function ModalOcorrenciaAdmin({
       </div>
 
       {/* ── SUB-MODAL PREMIUM: GERENCIAMENTO DE LANÇAMENTO EM LOTE POR CATEGORIA (PASSO 16) ── */}
-      {subModalLoteAberto &&
-        lancamentoEmLote &&
-        tipo === "negociacao" &&
-        !registroEdicao && (
+      {subModalLoteAberto && isModoLote && (
           <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4 animate-fadeIn">
             <div className="bg-white rounded-2xl shadow-2xl border border-purple-200 w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
               {/* Header do Sub-Modal */}

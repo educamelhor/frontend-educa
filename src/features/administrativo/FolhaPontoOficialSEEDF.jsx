@@ -846,9 +846,56 @@ export default function FolhaPontoOficialSEEDF({
     return preenchidas;
   }, [ocorrenciasDoMes, isJornadaDupla, turnosCabecalho]);
 
-  // Texto consolidado de Observações (listando ocorrências do mês + observação manual)
+  // Filtra as Mensagens em Lote aplicáveis a este servidor e a este mês de referência
+  const mensagensLoteAplicaveis = useMemo(() => {
+    const lista = Array.isArray(dadosUnidade.mensagensEmLote)
+      ? dadosUnidade.mensagensEmLote
+      : [];
+    return lista.filter((m) => {
+      if (!m || m.ativo === false) return false;
+      if (!String(m.texto || "").trim()) return false;
+      if (m.mes_referencia && m.mes_referencia !== mesReferencia) return false;
+
+      const pub = m.publico_alvo || "todos";
+      if (pub === "todos") return true;
+      if (pub === "professores") return servidor.categoria === "professor";
+      if (pub === "efetivos") {
+        return servidor.vinculo === "efetivo" || servidor.vinculo === "readaptado";
+      }
+      if (pub === "temporarios") {
+        return String(servidor.vinculo || "").toLowerCase().includes("tempor");
+      }
+      if (pub === "apoio_adm") {
+        return [
+          "direcao",
+          "pedagogico",
+          "administrativo",
+          "apoio",
+          "terceirizado",
+          "disciplinar",
+        ].includes(servidor.categoria);
+      }
+      if (pub === "custom") {
+        return (
+          Array.isArray(m.servidores_ids) &&
+          m.servidores_ids.includes(servidor.id)
+        );
+      }
+      return true;
+    });
+  }, [dadosUnidade.mensagensEmLote, mesReferencia, servidor]);
+
+  // Texto consolidado de Observações (listando ocorrências do mês + mensagens em lote + observação manual)
   const textoObservacoesConsolidado = useMemo(() => {
     const partes = [];
+    const textosUnicos = new Set();
+    const adicionarParte = (txt) => {
+      const limpo = String(txt || "").trim();
+      if (!limpo || textosUnicos.has(limpo)) return;
+      textosUnicos.add(limpo);
+      partes.push(limpo);
+    };
+
     ocorrenciasDoMes.forEach((o) => {
       const dIni = String(o.data_inicio || "").slice(8, 10);
       const dFim = String(o.data_fim || o.data_inicio || "").slice(8, 10);
@@ -862,18 +909,20 @@ export default function FolhaPontoOficialSEEDF({
         o.turno_ocorrencia
           ? ` [Turno: ${o.turno_ocorrencia}]`
           : "";
-      partes.push(
+      adicionarParte(
         `${per}: ${o.subtipo}${sufixoTurno}${o.documento_ref ? ` (${o.documento_ref})` : ""}`
       );
     });
-    if (
-      dadosUnidade.observacaoPadraoFolha &&
-      String(dadosUnidade.observacaoPadraoFolha).trim()
-    ) {
-      partes.push(String(dadosUnidade.observacaoPadraoFolha).trim());
+
+    mensagensLoteAplicaveis
+      .filter((m) => !m.destino || m.destino === "observacoes" || m.destino === "ambos")
+      .forEach((m) => adicionarParte(m.texto));
+
+    if (dadosUnidade.observacaoPadraoFolha) {
+      adicionarParte(dadosUnidade.observacaoPadraoFolha);
     }
-    if (observacaoManual && observacaoManual.trim()) {
-      partes.push(observacaoManual.trim());
+    if (observacaoManual) {
+      adicionarParte(observacaoManual);
     }
     return partes.join("  |  ");
   }, [
@@ -881,13 +930,30 @@ export default function FolhaPontoOficialSEEDF({
     mesNum,
     observacaoManual,
     dadosUnidade.observacaoPadraoFolha,
+    mensagensLoteAplicaveis,
     turnosCabecalho,
   ]);
 
-  // Texto do Quadro MENSAGEM no Verso da Folha (PASSO 22 — Item 4)
-  const textoMensagemVerso = String(
-    dadosUnidade.mensagemQuadroVerso || ""
-  ).trim();
+  // Texto do Quadro MENSAGEM no Verso da Folha (PASSO 22 — Item 4 + Mensagens em Lote)
+  const textoMensagemVerso = useMemo(() => {
+    const partes = [];
+    const vistos = new Set();
+    const add = (t) => {
+      const limpo = String(t || "").trim();
+      if (!limpo || vistos.has(limpo)) return;
+      vistos.add(limpo);
+      partes.push(limpo);
+    };
+
+    mensagensLoteAplicaveis
+      .filter((m) => m.destino === "mensagem_verso" || m.destino === "ambos")
+      .forEach((m) => add(m.texto));
+
+    if (dadosUnidade.mensagemQuadroVerso) {
+      add(dadosUnidade.mensagemQuadroVerso);
+    }
+    return partes.join("  |  ");
+  }, [mensagensLoteAplicaveis, dadosUnidade.mensagemQuadroVerso]);
 
   return (
     <div

@@ -1,12 +1,11 @@
 // src/features/administrativo/OcorrenciasTab.jsx
 // ============================================================================
-// Aba 3: CENTRAL DE REGISTROS ADMINISTRATIVOS & GESTÃO DE LANÇAMENTOS EM LOTE
-// - Lista dedicada de Lançamentos em Lote (Feriado, Ponto Facultativo, Recesso,
-//   Dia Letivo Móvel, Paralisação, etc.) com Edição Coletiva, Cancelamento e Exclusão.
-// - Abonos de Ponto (controle dos 5 abonos anuais regulamentares Art. 151 LC 840)
-// - Atestados Médicos & Licenças (período, dias, CID, Médico/CRM, documento)
-// - Ausências, Faltas & Atrasos
-// - Negociações Internas / Acordos com a Direção (controle de reposição)
+// Aba 3: CENTRAL DE REGISTROS ADMINISTRATIVOS & GESTÃO DE LANÇAMENTOS / MENSAGENS EM LOTE
+// - Cabeçalho de Lotes com 2 botões alternadores:
+//   1) Lançamentos em lote (Edição Coletiva, Cancelamento/Reativação e Exclusão)
+//   2) Mensagens em lote (Edição, Criação e Exclusão de mensagens nos quadros
+//      "Observações:" e "MENSAGEM" das Folhas de Frequência SEEDF)
+// - Lista individual de Abonos, Atestados, Licenças, Afastamentos, Faltas e Acordos
 // ============================================================================
 
 import React, { useState, useMemo } from "react";
@@ -20,8 +19,10 @@ import {
   ArrowPathIcon,
   CalendarDaysIcon,
   Square2StackIcon,
+  ChatBubbleBottomCenterTextIcon,
   UserGroupIcon,
   ExclamationTriangleIcon,
+  CheckCircleIcon,
   XMarkIcon,
 } from "@heroicons/react/24/outline";
 import {
@@ -35,6 +36,40 @@ function fmtDataBR(iso) {
   if (parts.length !== 3) return iso;
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
+
+function fmtMesAnoBR(ym) {
+  if (!ym) return "Todos os Meses";
+  const parts = String(ym).slice(0, 7).split("-");
+  if (parts.length !== 2) return ym;
+  return `${parts[1]}/${parts[0]}`;
+}
+
+const OPCOES_DESTINO_MENSAGEM = [
+  {
+    value: "observacoes",
+    label: 'Quadro "Observações:" (Frente)',
+    shortLabel: 'Quadro "Observações:"',
+  },
+  {
+    value: "mensagem_verso",
+    label: 'Quadro "MENSAGEM" (Verso)',
+    shortLabel: 'Quadro "MENSAGEM"',
+  },
+  {
+    value: "ambos",
+    label: "Ambos os Quadros (Frente e Verso)",
+    shortLabel: "Observações + MENSAGEM",
+  },
+];
+
+const OPCOES_PUBLICO_MENSAGEM = [
+  { value: "todos", label: "Todos os Servidores" },
+  { value: "professores", label: "Só Professores / Docentes" },
+  { value: "efetivos", label: "Somente Efetivos" },
+  { value: "temporarios", label: "Somente Contrato Temporário" },
+  { value: "apoio_adm", label: "Direção, Secretaria, Apoio & Terceirizados" },
+  { value: "custom", label: "Seleção Personalizada de Servidores" },
+];
 
 function getStatusBadge(status) {
   const map = {
@@ -89,7 +124,9 @@ function getStatusBadge(status) {
 }
 
 export default function OcorrenciasTab({
+  servidores = [],
   ocorrencias = [],
+  mensagensEmLote = [],
   statsPorServidor = {},
   onAbrirModalNovo,
   onAbrirModalEditar,
@@ -98,17 +135,45 @@ export default function OcorrenciasTab({
   onAtualizarStatusLote,
   onExcluirOcorrencia,
   onExcluirLote,
+  onSalvarMensagemLote,
+  onExcluirMensagemLote,
 }) {
   const [abaTipo, setAbaTipo] = useState("todos"); // todos | lotes | abono | atestado | licenca | afastamento | ausencia | negociacao
+  const [modoPainelLote, setModoPainelLote] = useState("lancamentos"); // "lancamentos" | "mensagens"
   const [busca, setBusca] = useState("");
   const [filtroStatus, setFiltroStatus] = useState("todos");
   const [filtroMes, setFiltroMes] = useState("");
   const [ocultarLinhasDeLoteNaTabela, setOcultarLinhasDeLoteNaTabela] =
     useState(false);
 
-  // Modal de confirmação segura para Cancelar ou Excluir um Lançamento em Lote
-  // { lote: obj, acao: "cancelar" | "excluir" }
+  // Modal de confirmação segura para Cancelar ou Excluir um Lançamento em Lote / Mensagem em Lote
+  // { tipoItem: "lancamento" | "mensagem", item: obj, acao: "cancelar" | "excluir" }
   const [confirmacaoLote, setConfirmacaoLote] = useState(null);
+
+  // Modal Criar / Editar Mensagem em Lote
+  const [modalMensagemAberto, setModalMensagemAberto] = useState(false);
+  const [buscaSrvMsg, setBuscaSrvMsg] = useState("");
+  const [formMensagem, setFormMensagem] = useState({
+    id: null,
+    texto: "",
+    destino: "observacoes",
+    mes_referencia: "",
+    publico_alvo: "todos",
+    servidores_ids: [],
+    ativo: true,
+  });
+
+  const servidoresAtivos = useMemo(
+    () =>
+      [...servidores]
+        .filter((s) => s.ativo !== false)
+        .sort((a, b) =>
+          String(a.nome || "").localeCompare(String(b.nome || ""), "pt-BR", {
+            sensitivity: "base",
+          })
+        ),
+    [servidores]
+  );
 
   // Agrupa todos os Lançamentos em Lote cadastrados (por lote_id ou chave compatível para registros anteriores)
   const lotesAgrupados = useMemo(() => {
@@ -197,11 +262,32 @@ export default function OcorrenciasTab({
     });
   }, [lotesAgrupados, filtroStatus, filtroMes, busca]);
 
+  // Filtra as Mensagens em Lote conforme busca e mês
+  const mensagensFiltradas = useMemo(() => {
+    return mensagensEmLote.filter((msg) => {
+      if (
+        filtroMes &&
+        msg.mes_referencia &&
+        msg.mes_referencia !== filtroMes
+      ) {
+        return false;
+      }
+      if (!busca.trim()) return true;
+      const q = busca.toLowerCase().trim();
+      return (
+        String(msg.texto || "").toLowerCase().includes(q) ||
+        String(msg.resumo_publico || "").toLowerCase().includes(q) ||
+        String(msg.autorizado_por || "").toLowerCase().includes(q)
+      );
+    });
+  }, [mensagensEmLote, filtroMes, busca]);
+
   // Contadores por tipo
   const contadores = useMemo(() => {
     const c = {
       todos: ocorrencias.length,
       lotes: lotesAgrupados.length,
+      mensagens: mensagensEmLote.length,
       abono: 0,
       atestado: 0,
       licenca: 0,
@@ -217,7 +303,7 @@ export default function OcorrenciasTab({
       }
     });
     return c;
-  }, [ocorrencias, lotesAgrupados.length]);
+  }, [ocorrencias, lotesAgrupados.length, mensagensEmLote.length]);
 
   // Filtragem de registros nominais
   const ocorrenciasFiltradas = useMemo(() => {
@@ -263,32 +349,153 @@ export default function OcorrenciasTab({
 
   const exibirPainelLotes =
     abaTipo === "lotes" ||
-    (lotesAgrupados.length > 0 &&
-      (abaTipo === "todos" || abaTipo === "negociacao"));
+    abaTipo === "todos" ||
+    (abaTipo === "negociacao" &&
+      (lotesAgrupados.length > 0 || mensagensEmLote.length > 0));
+
+  const abrirNovaMensagemLote = () => {
+    setBuscaSrvMsg("");
+    setFormMensagem({
+      id: null,
+      texto: "",
+      destino: "observacoes",
+      mes_referencia: filtroMes || "",
+      publico_alvo: "todos",
+      servidores_ids: servidoresAtivos.map((s) => s.id),
+      ativo: true,
+    });
+    setModalMensagemAberto(true);
+  };
+
+  const abrirEditarMensagemLote = (msg) => {
+    setBuscaSrvMsg("");
+    setFormMensagem({
+      id: msg.id,
+      texto: msg.texto || "",
+      destino: msg.destino || "observacoes",
+      mes_referencia: msg.mes_referencia || "",
+      publico_alvo: msg.publico_alvo || "todos",
+      servidores_ids:
+        Array.isArray(msg.servidores_ids) && msg.servidores_ids.length > 0
+          ? msg.servidores_ids
+          : servidoresAtivos.map((s) => s.id),
+      ativo: msg.ativo !== false,
+    });
+    setModalMensagemAberto(true);
+  };
+
+  const handleSalvarFormMensagem = async (e) => {
+    e.preventDefault();
+    if (!String(formMensagem.texto || "").trim()) {
+      toast.error("Digite o texto da mensagem em lote.");
+      return;
+    }
+    if (
+      formMensagem.publico_alvo === "custom" &&
+      (!Array.isArray(formMensagem.servidores_ids) ||
+        formMensagem.servidores_ids.length === 0)
+    ) {
+      toast.error("Selecione pelo menos 1 servidor para a mensagem em lote.");
+      return;
+    }
+
+    const optPublico = OPCOES_PUBLICO_MENSAGEM.find(
+      (p) => p.value === formMensagem.publico_alvo
+    );
+    const resumoPublico =
+      formMensagem.publico_alvo === "custom"
+        ? `${formMensagem.servidores_ids.length} servidor(es) selecionado(s)`
+        : optPublico?.label || "Todos os Servidores";
+
+    await onSalvarMensagemLote?.({
+      ...formMensagem,
+      texto: String(formMensagem.texto).trim(),
+      resumo_publico: resumoPublico,
+    });
+    toast.success(
+      formMensagem.id
+        ? "Mensagem em lote atualizada com sucesso!"
+        : "Mensagem em lote criada com sucesso!"
+    );
+    setModalMensagemAberto(false);
+  };
 
   const handleConfirmarAcaoLote = async () => {
-    if (!confirmacaoLote?.lote) return;
-    const { lote, acao } = confirmacaoLote;
+    if (!confirmacaoLote?.item) return;
+    const { tipoItem, item, acao } = confirmacaoLote;
+
+    if (tipoItem === "mensagem") {
+      await onExcluirMensagemLote?.(item.id);
+      toast.success("Mensagem em lote excluída das folhas de ponto!");
+      setConfirmacaoLote(null);
+      return;
+    }
+
     if (acao === "cancelar") {
       await onAtualizarStatusLote?.(
-        lote.lote_id_real || lote.lote_id,
+        item.lote_id_real || item.lote_id,
         "cancelado",
-        lote.ids_ocorrencias
+        item.ids_ocorrencias
       );
       toast.success(
-        `Lote "${lote.subtipo}" cancelado nas ${lote.ids_ocorrencias.length} folhas de ponto!`
+        `Lote "${item.subtipo}" cancelado nas ${item.ids_ocorrencias.length} folhas de ponto!`
       );
     } else if (acao === "excluir") {
       await onExcluirLote?.(
-        lote.lote_id_real || lote.lote_id,
-        lote.ids_ocorrencias
+        item.lote_id_real || item.lote_id,
+        item.ids_ocorrencias
       );
       toast.success(
-        `Lote "${lote.subtipo}" excluído definitivamente (${lote.ids_ocorrencias.length} registros removidos).`
+        `Lote "${item.subtipo}" excluído definitivamente (${item.ids_ocorrencias.length} registros removidos).`
       );
     }
     setConfirmacaoLote(null);
   };
+
+  const calcularQtdServidoresMensagem = (msg) => {
+    const pub = msg.publico_alvo || "todos";
+    if (pub === "todos") return servidoresAtivos.length;
+    if (pub === "professores") {
+      return servidoresAtivos.filter((s) => s.categoria === "professor").length;
+    }
+    if (pub === "efetivos") {
+      return servidoresAtivos.filter(
+        (s) => s.vinculo === "efetivo" || s.vinculo === "readaptado"
+      ).length;
+    }
+    if (pub === "temporarios") {
+      return servidoresAtivos.filter((s) =>
+        String(s.vinculo || "").toLowerCase().includes("tempor")
+      ).length;
+    }
+    if (pub === "apoio_adm") {
+      return servidoresAtivos.filter((s) =>
+        [
+          "direcao",
+          "pedagogico",
+          "administrativo",
+          "apoio",
+          "terceirizado",
+          "disciplinar",
+        ].includes(s.categoria)
+      ).length;
+    }
+    if (pub === "custom") {
+      return Array.isArray(msg.servidores_ids) ? msg.servidores_ids.length : 0;
+    }
+    return servidoresAtivos.length;
+  };
+
+  const servidoresFiltradosModalMsg = useMemo(() => {
+    const q = buscaSrvMsg.trim().toLowerCase();
+    if (!q) return servidoresAtivos;
+    return servidoresAtivos.filter(
+      (s) =>
+        String(s.nome || "").toLowerCase().includes(q) ||
+        String(s.cargo || "").toLowerCase().includes(q) ||
+        String(s.matricula || "").toLowerCase().includes(q)
+    );
+  }, [servidoresAtivos, buscaSrvMsg]);
 
   return (
     <div className="space-y-6">
@@ -310,7 +517,7 @@ export default function OcorrenciasTab({
             </span>
           </button>
 
-          {/* Sub-Aba Dedicada: Lançamentos em Lote */}
+          {/* Sub-Aba Dedicada: Gestão em Lote */}
           <button
             type="button"
             onClick={() => setAbaTipo("lotes")}
@@ -321,7 +528,7 @@ export default function OcorrenciasTab({
             }`}
           >
             <Square2StackIcon className="h-4 w-4" />
-            <span>Lançamentos em Lote</span>
+            <span>Gestão em Lote</span>
             <span
               className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
                 abaTipo === "lotes"
@@ -329,7 +536,7 @@ export default function OcorrenciasTab({
                   : "bg-purple-200 text-purple-950"
               }`}
             >
-              {contadores.lotes}
+              {contadores.lotes + contadores.mensagens}
             </span>
           </button>
 
@@ -397,7 +604,7 @@ export default function OcorrenciasTab({
             type="text"
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
-            placeholder="Buscar por evento (ex: Feriado, Ponto Facultativo), servidor, motivo, CID ou SEI..."
+            placeholder="Buscar por evento (ex: Feriado, Ponto Facultativo), mensagem, servidor, motivo, CID ou SEI..."
             className="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-300 text-sm outline-none focus:border-blue-500"
           />
         </div>
@@ -427,207 +634,427 @@ export default function OcorrenciasTab({
       </div>
 
       {/* ══════════════════════════════════════════════════════════════════════
-          LISTA DEDICADA DE LANÇAMENTOS EM LOTE CADASTRADOS (EDIÇÃO / CANCELAMENTO / EXCLUSÃO)
+          TABELA UNIFICADA DE LOTE COM OS 2 BOTÕES NO CABEÇALHO:
+          - Botão 1: Lançamentos em lote
+          - Botão 2: Mensagens em lote
          ══════════════════════════════════════════════════════════════════════ */}
       {exibirPainelLotes && (
         <div className="bg-white rounded-2xl border-2 border-purple-200 shadow-sm overflow-hidden">
-          <div className="px-5 py-4 bg-gradient-to-r from-purple-50 via-indigo-50/60 to-white border-b border-purple-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="px-5 py-4 bg-gradient-to-r from-purple-50 via-indigo-50/60 to-white border-b border-purple-200 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="h-10 w-10 rounded-xl bg-purple-700 text-white flex items-center justify-center shadow-sm flex-shrink-0">
-                <Square2StackIcon className="h-5 w-5" />
+                {modoPainelLote === "mensagens" ? (
+                  <ChatBubbleBottomCenterTextIcon className="h-5 w-5" />
+                ) : (
+                  <Square2StackIcon className="h-5 w-5" />
+                )}
               </div>
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
-                    Lançamentos em Lote Cadastrados
+                    {modoPainelLote === "mensagens"
+                      ? "Mensagens em Lote Cadastradas"
+                      : "Lançamentos em Lote Cadastrados"}
                   </h3>
                   <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-purple-100 text-purple-900 border border-purple-300">
-                    {lotesFiltrados.length}{" "}
-                    {lotesFiltrados.length === 1 ? "lote" : "lotes"}
+                    {modoPainelLote === "mensagens"
+                      ? `${mensagensFiltradas.length} ${
+                          mensagensFiltradas.length === 1
+                            ? "mensagem"
+                            : "mensagens"
+                        }`
+                      : `${lotesFiltrados.length} ${
+                          lotesFiltrados.length === 1 ? "lote" : "lotes"
+                        }`}
                   </span>
                 </div>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Edite, cancele ou exclua de uma só vez lançamentos coletivos aplicados em múltiplas folhas de ponto (ex.: Feriado, Ponto Facultativo, Recesso, Dia Letivo Móvel).
+                  {modoPainelLote === "mensagens"
+                    ? 'Gerencie, edite ou exclua mensagens coletivas impressas nos quadros "Observações:" e "MENSAGEM" das folhas de ponto.'
+                    : "Edite, cancele ou exclua de uma só vez lançamentos coletivos aplicados em múltiplas folhas de ponto (ex.: Feriado, Ponto Facultativo, Recesso, Dia Letivo Móvel)."}
                 </p>
               </div>
             </div>
 
-            {abaTipo !== "lotes" && lotesAgrupados.length > 0 && (
-              <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-purple-200 text-xs font-bold text-slate-700 cursor-pointer select-none self-start sm:self-auto">
-                <input
-                  type="checkbox"
-                  checked={ocultarLinhasDeLoteNaTabela}
-                  onChange={(e) =>
-                    setOcultarLinhasDeLoteNaTabela(e.target.checked)
-                  }
-                  className="h-4 w-4 rounded border-purple-400 text-purple-700 focus:ring-purple-500"
-                />
-                <span>Ocultar linhas de lote na tabela individual abaixo</span>
-              </label>
-            )}
+            {/* ── DOIS BOTÕES SOLICITADOS NO CABEÇALHO + CONTROLES AUXILIARES ── */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="inline-flex items-center p-1 rounded-xl bg-purple-100/80 border border-purple-200 gap-1">
+                {/* Botão 1: Lançamentos em lote */}
+                <button
+                  type="button"
+                  onClick={() => setModoPainelLote("lancamentos")}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition ${
+                    modoPainelLote === "lancamentos"
+                      ? "bg-purple-700 text-white shadow-sm"
+                      : "text-purple-900 hover:bg-white/70"
+                  }`}
+                >
+                  <Square2StackIcon className="h-4 w-4" />
+                  <span>Lançamentos em lote</span>
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${
+                      modoPainelLote === "lancamentos"
+                        ? "bg-white/20 text-white"
+                        : "bg-purple-200/80 text-purple-950"
+                    }`}
+                  >
+                    {contadores.lotes}
+                  </span>
+                </button>
+
+                {/* Botão 2: Mensagens em lote */}
+                <button
+                  type="button"
+                  onClick={() => setModoPainelLote("mensagens")}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition ${
+                    modoPainelLote === "mensagens"
+                      ? "bg-purple-700 text-white shadow-sm"
+                      : "text-purple-900 hover:bg-white/70"
+                  }`}
+                >
+                  <ChatBubbleBottomCenterTextIcon className="h-4 w-4" />
+                  <span>Mensagens em lote</span>
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${
+                      modoPainelLote === "mensagens"
+                        ? "bg-white/20 text-white"
+                        : "bg-purple-200/80 text-purple-950"
+                    }`}
+                  >
+                    {contadores.mensagens}
+                  </span>
+                </button>
+              </div>
+
+              {modoPainelLote === "mensagens" && (
+                <button
+                  type="button"
+                  onClick={abrirNovaMensagemLote}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm transition"
+                >
+                  <PlusIcon className="h-4 w-4 stroke-[2.5]" />
+                  <span>Nova Mensagem em Lote</span>
+                </button>
+              )}
+
+              {abaTipo !== "lotes" && lotesAgrupados.length > 0 && (
+                <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-purple-200 text-xs font-bold text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={ocultarLinhasDeLoteNaTabela}
+                    onChange={(e) =>
+                      setOcultarLinhasDeLoteNaTabela(e.target.checked)
+                    }
+                    className="h-4 w-4 rounded border-purple-400 text-purple-700 focus:ring-purple-500"
+                  />
+                  <span>
+                    Ocultar linhas de lote na tabela individual abaixo
+                  </span>
+                </label>
+              )}
+            </div>
           </div>
 
-          {lotesFiltrados.length === 0 ? (
-            <div className="p-8 text-center space-y-2">
-              <Square2StackIcon className="h-10 w-10 text-purple-300 mx-auto" />
-              <div className="text-sm font-bold text-slate-700">
-                Nenhum lançamento em lote encontrado
+          {/* ── CONTEÚDO DO BOTÃO 1: LISTA DE LANÇAMENTOS EM LOTE ── */}
+          {modoPainelLote === "lancamentos" ? (
+            lotesFiltrados.length === 0 ? (
+              <div className="p-8 text-center space-y-2">
+                <Square2StackIcon className="h-10 w-10 text-purple-300 mx-auto" />
+                <div className="text-sm font-bold text-slate-700">
+                  Nenhum lançamento em lote encontrado
+                </div>
+                <p className="text-xs text-slate-500">
+                  Para criar um lançamento coletivo, clique em &ldquo;Novo Registro Administrativo&rdquo; → &ldquo;Negociação &amp; Calendário&rdquo; e marque &ldquo;Lançamento em lote&rdquo;.
+                </p>
               </div>
-              <p className="text-xs text-slate-500">
-                Para criar um lançamento coletivo, clique em &ldquo;Novo Registro Administrativo&rdquo; → &ldquo;Negociação &amp; Calendário&rdquo; e marque &ldquo;Lançamento em lote&rdquo;.
-              </p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-purple-100 text-[11px] font-extrabold uppercase tracking-wider text-purple-950 bg-purple-50/40">
-                    <th className="py-3 px-4">Evento Coletivo (Lote)</th>
-                    <th className="py-3 px-4">Período & Duração</th>
-                    <th className="py-3 px-4">Folhas Contempladas</th>
-                    <th className="py-3 px-4">Justificativa & Autorização</th>
-                    <th className="py-3 px-4">Situação</th>
-                    <th className="py-3 px-4 text-right">
-                      Edição / Cancelamento
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
-                  {lotesFiltrados.map((lote) => {
-                    const isCancelado = lote.statusConsolidado === "cancelado";
-                    return (
-                      <tr
-                        key={lote.lote_id}
-                        className={`transition ${
-                          isCancelado
-                            ? "bg-red-50/30 opacity-75"
-                            : "hover:bg-purple-50/35"
-                        }`}
-                      >
-                        {/* Evento */}
-                        <td className="py-3.5 px-4">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-purple-100 text-purple-900 border border-purple-300">
-                              Lançamento em Lote
-                            </span>
-                          </div>
-                          <div className="text-xs sm:text-sm font-extrabold text-slate-900 mt-1">
-                            {lote.subtipo}
-                          </div>
-                        </td>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-purple-100 text-[11px] font-extrabold uppercase tracking-wider text-purple-950 bg-purple-50/40">
+                      <th className="py-3 px-4">Evento Coletivo (Lote)</th>
+                      <th className="py-3 px-4">Período & Duração</th>
+                      <th className="py-3 px-4">Folhas Contempladas</th>
+                      <th className="py-3 px-4">Justificativa & Autorização</th>
+                      <th className="py-3 px-4">Situação</th>
+                      <th className="py-3 px-4 text-right">
+                        Edição / Cancelamento
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {lotesFiltrados.map((lote) => {
+                      const isCancelado =
+                        lote.statusConsolidado === "cancelado";
+                      return (
+                        <tr
+                          key={lote.lote_id}
+                          className={`transition ${
+                            isCancelado
+                              ? "bg-red-50/30 opacity-75"
+                              : "hover:bg-purple-50/35"
+                          }`}
+                        >
+                          <td className="py-3.5 px-4">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-purple-100 text-purple-900 border border-purple-300">
+                                Lançamento em Lote
+                              </span>
+                            </div>
+                            <div className="text-xs sm:text-sm font-extrabold text-slate-900 mt-1">
+                              {lote.subtipo}
+                            </div>
+                          </td>
 
-                        {/* Período */}
-                        <td className="py-3.5 px-4">
-                          <div className="text-xs font-bold text-slate-800">
-                            {fmtDataBR(lote.data_inicio)}
-                            {lote.data_fim && lote.data_fim !== lote.data_inicio
-                              ? ` a ${fmtDataBR(lote.data_fim)}`
-                              : ""}
-                          </div>
-                          <div className="text-[11px] font-semibold text-purple-700 mt-0.5">
-                            {lote.dias || 1} dia{Number(lote.dias) > 1 ? "s" : ""}
-                          </div>
-                        </td>
+                          <td className="py-3.5 px-4">
+                            <div className="text-xs font-bold text-slate-800">
+                              {fmtDataBR(lote.data_inicio)}
+                              {lote.data_fim &&
+                              lote.data_fim !== lote.data_inicio
+                                ? ` a ${fmtDataBR(lote.data_fim)}`
+                                : ""}
+                            </div>
+                            <div className="text-[11px] font-semibold text-purple-700 mt-0.5">
+                              {lote.dias || 1} dia
+                              {Number(lote.dias) > 1 ? "s" : ""}
+                            </div>
+                          </td>
 
-                        {/* Abrangência */}
-                        <td className="py-3.5 px-4">
-                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 text-xs font-extrabold border border-slate-200">
-                            <UserGroupIcon className="h-3.5 w-3.5 text-purple-700" />
-                            <span>
-                              {lote.servidores_ids.length} servidor
-                              {lote.servidores_ids.length === 1 ? "" : "es"}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-500 mt-1">
-                            {lote.resumo_lote_categoria}
-                          </div>
-                        </td>
+                          <td className="py-3.5 px-4">
+                            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 text-xs font-extrabold border border-slate-200">
+                              <UserGroupIcon className="h-3.5 w-3.5 text-purple-700" />
+                              <span>
+                                {lote.servidores_ids.length} servidor
+                                {lote.servidores_ids.length === 1 ? "" : "es"}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-1">
+                              {lote.resumo_lote_categoria}
+                            </div>
+                          </td>
 
-                        {/* Justificativa */}
-                        <td className="py-3.5 px-4 max-w-xs">
-                          <div className="text-xs text-slate-700 line-clamp-2">
-                            {lote.motivo || "—"}
-                          </div>
-                          <div className="text-[10px] text-slate-400 mt-0.5">
-                            Autorizado por: {lote.autorizado_por}
-                          </div>
-                        </td>
+                          <td className="py-3.5 px-4 max-w-xs">
+                            <div className="text-xs text-slate-700 line-clamp-2">
+                              {lote.motivo || "—"}
+                            </div>
+                            <div className="text-[10px] text-slate-400 mt-0.5">
+                              Autorizado por: {lote.autorizado_por}
+                            </div>
+                          </td>
 
-                        {/* Situação */}
-                        <td className="py-3.5 px-4">
-                          {getStatusBadge(lote.statusConsolidado)}
-                        </td>
+                          <td className="py-3.5 px-4">
+                            {getStatusBadge(lote.statusConsolidado)}
+                          </td>
 
-                        {/* Ações Coletivas do Lote */}
-                        <td className="py-3.5 px-4 text-right">
-                          <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
-                            <button
-                              type="button"
-                              onClick={() => onAbrirModalEditarLote?.(lote)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200 text-xs font-bold transition"
-                              title="Editar este lançamento em lote para todas as folhas contempladas"
-                            >
-                              <PencilSquareIcon className="h-4 w-4" />
-                              <span>Editar Lote</span>
-                            </button>
-
-                            {isCancelado ? (
+                          <td className="py-3.5 px-4 text-right">
+                            <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
                               <button
                                 type="button"
-                                onClick={async () => {
-                                  await onAtualizarStatusLote?.(
-                                    lote.lote_id_real || lote.lote_id,
-                                    "registrado",
-                                    lote.ids_ocorrencias
-                                  );
-                                  toast.success(
-                                    `Lote "${lote.subtipo}" reativado nas ${lote.ids_ocorrencias.length} folhas!`
-                                  );
-                                }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 text-xs font-bold transition"
-                                title="Reativar lançamento em lote"
+                                onClick={() => onAbrirModalEditarLote?.(lote)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200 text-xs font-bold transition"
+                                title="Editar este lançamento em lote para todas as folhas contempladas"
                               >
-                                <ArrowPathIcon className="h-4 w-4" />
-                                <span>Reativar</span>
+                                <PencilSquareIcon className="h-4 w-4" />
+                                <span>Editar Lote</span>
                               </button>
-                            ) : (
+
+                              {isCancelado ? (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await onAtualizarStatusLote?.(
+                                      lote.lote_id_real || lote.lote_id,
+                                      "registrado",
+                                      lote.ids_ocorrencias
+                                    );
+                                    toast.success(
+                                      `Lote "${lote.subtipo}" reativado nas ${lote.ids_ocorrencias.length} folhas!`
+                                    );
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 text-xs font-bold transition"
+                                  title="Reativar lançamento em lote"
+                                >
+                                  <ArrowPathIcon className="h-4 w-4" />
+                                  <span>Reativar</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmacaoLote({
+                                      tipoItem: "lancamento",
+                                      item: lote,
+                                      acao: "cancelar",
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-600 text-amber-800 hover:text-white border border-amber-200 text-xs font-bold transition"
+                                  title="Cancelar este lote (remove da impressão das folhas mantendo histórico)"
+                                >
+                                  <NoSymbolIcon className="h-4 w-4" />
+                                  <span>Cancelar</span>
+                                </button>
+                              )}
+
                               <button
                                 type="button"
                                 onClick={() =>
                                   setConfirmacaoLote({
-                                    lote,
-                                    acao: "cancelar",
+                                    tipoItem: "lancamento",
+                                    item: lote,
+                                    acao: "excluir",
                                   })
                                 }
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-600 text-amber-800 hover:text-white border border-amber-200 text-xs font-bold transition"
-                                title="Cancelar este lote (remove da impressão das folhas mantendo histórico)"
+                                className="p-1.5 rounded-lg bg-red-50 hover:bg-red-600 text-red-600 hover:text-white border border-red-200 transition"
+                                title="Excluir definitivamente este lote de todas as folhas"
                               >
-                                <NoSymbolIcon className="h-4 w-4" />
-                                <span>Cancelar</span>
+                                <TrashIcon className="h-4 w-4" />
                               </button>
-                            )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )
+          ) : (
+            /* ── CONTEÚDO DO BOTÃO 2: LISTA DE MENSAGENS EM LOTE ── */
+            mensagensFiltradas.length === 0 ? (
+              <div className="p-8 text-center space-y-2.5">
+                <ChatBubbleBottomCenterTextIcon className="h-10 w-10 text-purple-300 mx-auto" />
+                <div className="text-sm font-bold text-slate-700">
+                  Nenhuma mensagem em lote cadastrada
+                </div>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  Cadastre avisos institucionais, portarias de dispensa ou orientações de assinatura para constarem automaticamente no quadro de Observações ou MENSAGEM das folhas selecionadas.
+                </p>
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={abrirNovaMensagemLote}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-extrabold shadow-sm transition"
+                  >
+                    <PlusIcon className="h-4 w-4 stroke-[2.5]" />
+                    <span>Criar Primeira Mensagem em Lote</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-purple-100 text-[11px] font-extrabold uppercase tracking-wider text-purple-950 bg-purple-50/40">
+                      <th className="py-3 px-4">Local na Folha</th>
+                      <th className="py-3 px-4">Mês / Vigência</th>
+                      <th className="py-3 px-4">Folhas Contempladas</th>
+                      <th className="py-3 px-4">Texto da Mensagem em Lote</th>
+                      <th className="py-3 px-4 text-right">
+                        Edição / Exclusão
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {mensagensFiltradas.map((msg) => {
+                      const optDest =
+                        OPCOES_DESTINO_MENSAGEM.find(
+                          (d) => d.value === (msg.destino || "observacoes")
+                        ) || OPCOES_DESTINO_MENSAGEM[0];
+                      const qtdFolhas = calcularQtdServidoresMensagem(msg);
+                      const optPub = OPCOES_PUBLICO_MENSAGEM.find(
+                        (p) => p.value === (msg.publico_alvo || "todos")
+                      );
+                      const labelPublico =
+                        msg.resumo_publico ||
+                        optPub?.label ||
+                        "Todos os Servidores";
 
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setConfirmacaoLote({
-                                  lote,
-                                  acao: "excluir",
-                                })
-                              }
-                              className="p-1.5 rounded-lg bg-red-50 hover:bg-red-600 text-red-600 hover:text-white border border-red-200 transition"
-                              title="Excluir definitivamente este lote de todas as folhas"
-                            >
-                              <TrashIcon className="h-4 w-4" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                      return (
+                        <tr
+                          key={msg.id}
+                          className="hover:bg-purple-50/35 transition"
+                        >
+                          {/* Local na Folha */}
+                          <td className="py-3.5 px-4">
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-900 border border-emerald-300">
+                              Mensagem em Lote
+                            </span>
+                            <div className="text-xs font-extrabold text-slate-900 mt-1">
+                              {optDest.shortLabel}
+                            </div>
+                          </td>
+
+                          {/* Mês / Vigência */}
+                          <td className="py-3.5 px-4">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 text-xs font-bold">
+                              <CalendarDaysIcon className="h-3.5 w-3.5" />
+                              <span>{fmtMesAnoBR(msg.mes_referencia)}</span>
+                            </span>
+                          </td>
+
+                          {/* Folhas Contempladas */}
+                          <td className="py-3.5 px-4">
+                            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 text-xs font-extrabold border border-slate-200">
+                              <UserGroupIcon className="h-3.5 w-3.5 text-purple-700" />
+                              <span>
+                                {qtdFolhas} servidor
+                                {qtdFolhas === 1 ? "" : "es"}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-1">
+                              {labelPublico}
+                            </div>
+                          </td>
+
+                          {/* Texto */}
+                          <td className="py-3.5 px-4 max-w-md">
+                            <div className="text-xs text-slate-800 font-medium leading-relaxed">
+                              {msg.texto}
+                            </div>
+                            {msg.autorizado_por && (
+                              <div className="text-[10px] text-slate-400 mt-1">
+                                Registrado por: {msg.autorizado_por}
+                              </div>
+                            )}
+                          </td>
+
+                          {/* Ações: Editar / Excluir */}
+                          <td className="py-3.5 px-4 text-right">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => abrirEditarMensagemLote(msg)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200 text-xs font-bold transition"
+                                title="Editar esta mensagem em lote"
+                              >
+                                <PencilSquareIcon className="h-4 w-4" />
+                                <span>Editar</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setConfirmacaoLote({
+                                    tipoItem: "mensagem",
+                                    item: msg,
+                                    acao: "excluir",
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-600 text-red-600 hover:text-white border border-red-200 text-xs font-bold transition"
+                                title="Excluir definitivamente esta mensagem em lote"
+                              >
+                                <TrashIcon className="h-4 w-4" />
+                                <span>Excluir</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )
           )}
         </div>
       )}
@@ -689,7 +1116,6 @@ export default function OcorrenciasTab({
                         key={occ.id}
                         className="hover:bg-blue-50/30 transition"
                       >
-                        {/* Servidor */}
                         <td className="py-3.5 px-4">
                           <div className="font-bold text-slate-800 text-xs">
                             {occ.servidor_nome}
@@ -702,7 +1128,6 @@ export default function OcorrenciasTab({
                           </div>
                         </td>
 
-                        {/* Tipo & Subtipo */}
                         <td className="py-3.5 px-4">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span
@@ -746,7 +1171,6 @@ export default function OcorrenciasTab({
                           )}
                         </td>
 
-                        {/* Período */}
                         <td className="py-3.5 px-4">
                           <div className="text-xs font-bold text-slate-800">
                             {fmtDataBR(occ.data_inicio)}
@@ -762,7 +1186,6 @@ export default function OcorrenciasTab({
                           </div>
                         </td>
 
-                        {/* Detalhamento */}
                         <td className="py-3.5 px-4 max-w-md">
                           <p className="text-xs text-slate-700 leading-relaxed">
                             {occ.motivo}
@@ -812,7 +1235,6 @@ export default function OcorrenciasTab({
                           )}
                         </td>
 
-                        {/* Situação */}
                         <td className="py-3.5 px-4">
                           <div className="flex flex-col items-start gap-1.5">
                             {getStatusBadge(occ.status)}
@@ -834,7 +1256,6 @@ export default function OcorrenciasTab({
                           </div>
                         </td>
 
-                        {/* Ações */}
                         <td className="py-3.5 px-4 text-right">
                           <div className="inline-flex items-center gap-1">
                             {loteVinculado && (
@@ -882,8 +1303,261 @@ export default function OcorrenciasTab({
         </div>
       )}
 
-      {/* ── MODAL DE CONFIRMAÇÃO PARA CANCELAR OU EXCLUIR LANÇAMENTO EM LOTE ── */}
-      {confirmacaoLote?.lote && (
+      {/* ══════════════════════════════════════════════════════════════════════
+          MODAL: NOVA / EDITAR MENSAGEM EM LOTE NA FOLHA DE PONTO
+         ══════════════════════════════════════════════════════════════════════ */}
+      {modalMensagemAberto && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4 overflow-y-auto animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden my-auto">
+            <div
+              className="px-6 py-4 text-white flex items-center justify-between flex-shrink-0"
+              style={{
+                background:
+                  "linear-gradient(135deg, #3b0764 0%, #581c87 55%, #0284c7 100%)",
+              }}
+            >
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-xl bg-white/15 border border-white/25">
+                  <ChatBubbleBottomCenterTextIcon className="h-6 w-6 text-cyan-200" />
+                </div>
+                <div>
+                  <h4 className="text-base sm:text-lg font-extrabold tracking-tight">
+                    {formMensagem.id
+                      ? "Editar Mensagem em Lote"
+                      : "Nova Mensagem em Lote na Folha de Ponto"}
+                  </h4>
+                  <p className="text-xs text-purple-200">
+                    Texto coletivo impresso automaticamente nas folhas de frequência contempladas
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalMensagemAberto(false)}
+                className="p-1.5 rounded-lg hover:bg-white/15 text-white transition"
+              >
+                <XMarkIcon className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleSalvarFormMensagem}
+              className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1"
+            >
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-xs text-emerald-950 flex items-center gap-2">
+                <CheckCircleIcon className="h-5 w-5 text-emerald-600 flex-shrink-0" />
+                <span>
+                  Os campos em <strong>verde claro</strong> definem onde e em quais folhas de ponto a mensagem sairá impressa.
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="p-3 rounded-xl bg-emerald-50/75 border border-emerald-300">
+                  <label className="block text-xs font-extrabold uppercase text-emerald-950 mb-1">
+                    Local na Folha de Ponto *
+                  </label>
+                  <select
+                    value={formMensagem.destino}
+                    onChange={(e) =>
+                      setFormMensagem((p) => ({
+                        ...p,
+                        destino: e.target.value,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-emerald-400 bg-white px-3 py-2 text-xs font-bold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
+                  >
+                    {OPCOES_DESTINO_MENSAGEM.map((op) => (
+                      <option key={op.value} value={op.value}>
+                        {op.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="p-3 rounded-xl bg-emerald-50/75 border border-emerald-300">
+                  <label className="block text-xs font-extrabold uppercase text-emerald-950 mb-1">
+                    Mês de Referência (Vazio = Todos os Meses)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="month"
+                      value={formMensagem.mes_referencia}
+                      onChange={(e) =>
+                        setFormMensagem((p) => ({
+                          ...p,
+                          mes_referencia: e.target.value,
+                        }))
+                      }
+                      className="w-full rounded-lg border border-emerald-400 bg-white px-3 py-1.5 text-xs font-bold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
+                    />
+                    {formMensagem.mes_referencia && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFormMensagem((p) => ({ ...p, mes_referencia: "" }))
+                        }
+                        className="px-2 py-1.5 rounded-lg bg-white border border-slate-300 text-[10px] font-bold text-slate-600 hover:bg-slate-100 flex-shrink-0"
+                        title="Aplicar em todos os meses"
+                      >
+                        Todos
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Público-Alvo / Servidores */}
+              <div className="p-3.5 rounded-xl bg-emerald-50/75 border border-emerald-300 space-y-3">
+                <label className="block text-xs font-extrabold uppercase text-emerald-950">
+                  Folhas / Servidores Contemplados *
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {OPCOES_PUBLICO_MENSAGEM.map((pub) => {
+                    const ativo = formMensagem.publico_alvo === pub.value;
+                    return (
+                      <button
+                        key={pub.value}
+                        type="button"
+                        onClick={() =>
+                          setFormMensagem((p) => ({
+                            ...p,
+                            publico_alvo: pub.value,
+                          }))
+                        }
+                        className={`px-3 py-2 rounded-xl border text-left text-xs font-bold transition flex items-center justify-between gap-2 ${
+                          ativo
+                            ? "bg-emerald-700 text-white border-emerald-800 shadow-sm"
+                            : "bg-white text-slate-700 border-emerald-200 hover:bg-emerald-100/60"
+                        }`}
+                      >
+                        <span>{pub.label}</span>
+                        {ativo && <CheckCircleIcon className="h-4 w-4 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {formMensagem.publico_alvo === "custom" && (
+                  <div className="p-3 rounded-xl bg-white border border-emerald-300 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <input
+                        type="text"
+                        value={buscaSrvMsg}
+                        onChange={(e) => setBuscaSrvMsg(e.target.value)}
+                        placeholder="Filtrar servidor por nome ou cargo..."
+                        className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg border border-slate-300 text-xs outline-none focus:border-emerald-500"
+                      />
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFormMensagem((p) => ({
+                              ...p,
+                              servidores_ids: servidoresAtivos.map((s) => s.id),
+                            }))
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold"
+                        >
+                          Todos ({servidoresAtivos.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFormMensagem((p) => ({
+                              ...p,
+                              servidores_ids: [],
+                            }))
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 border border-slate-200 text-[11px] font-bold"
+                        >
+                          Limpar
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 border border-slate-100 rounded-lg">
+                      {servidoresFiltradosModalMsg.map((srv) => {
+                        const marcado = formMensagem.servidores_ids.includes(
+                          srv.id
+                        );
+                        return (
+                          <label
+                            key={srv.id}
+                            className="flex items-center gap-2.5 px-2.5 py-1.5 hover:bg-emerald-50/60 cursor-pointer text-xs"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={marcado}
+                              onChange={() =>
+                                setFormMensagem((p) => ({
+                                  ...p,
+                                  servidores_ids: marcado
+                                    ? p.servidores_ids.filter(
+                                        (id) => id !== srv.id
+                                      )
+                                    : [...p.servidores_ids, srv.id],
+                                }))
+                              }
+                              className="h-3.5 w-3.5 rounded border-emerald-400 text-emerald-700"
+                            />
+                            <span className="font-bold text-slate-800 truncate">
+                              {srv.nome}
+                            </span>
+                            <span className="text-[10px] text-slate-400 truncate ml-auto">
+                              {srv.cargo}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Texto da Mensagem */}
+              <div className="p-3.5 rounded-xl bg-emerald-50/75 border border-emerald-300">
+                <label className="block text-xs font-extrabold uppercase text-emerald-950 mb-1">
+                  Texto da Mensagem / Observação em Lote *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={formMensagem.texto}
+                  onChange={(e) =>
+                    setFormMensagem((p) => ({ ...p, texto: e.target.value }))
+                  }
+                  placeholder="Ex: Dispensa de turno da coordenação para participação em curso de formação conforme Portaria / Memorando Circular..."
+                  className="w-full rounded-xl border border-emerald-400 bg-white px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
+                />
+              </div>
+
+              <div className="pt-2 border-t border-slate-200 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setModalMensagemAberto(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50 transition"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs sm:text-sm font-extrabold shadow-md transition inline-flex items-center gap-1.5"
+                >
+                  <CheckCircleIcon className="h-4 w-4 stroke-[2.5]" />
+                  <span>
+                    {formMensagem.id
+                      ? "Salvar Alterações na Mensagem"
+                      : "Salvar Mensagem em Lote"}
+                  </span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── MODAL DE CONFIRMAÇÃO PARA CANCELAR OU EXCLUIR LOTE / MENSAGEM ── */}
+      {confirmacaoLote?.item && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4 animate-fadeIn">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
             <div
@@ -898,7 +1572,9 @@ export default function OcorrenciasTab({
               <div className="flex items-center gap-2.5">
                 <ExclamationTriangleIcon className="h-5 w-5 text-white" />
                 <h4 className="text-sm sm:text-base font-extrabold">
-                  {confirmacaoLote.acao === "excluir"
+                  {confirmacaoLote.tipoItem === "mensagem"
+                    ? "Excluir Mensagem em Lote"
+                    : confirmacaoLote.acao === "excluir"
                     ? "Excluir Lançamento em Lote"
                     : "Cancelar Lançamento em Lote"}
                 </h4>
@@ -913,50 +1589,68 @@ export default function OcorrenciasTab({
             </div>
 
             <div className="p-5 space-y-3">
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
-                <div className="font-extrabold text-slate-900 text-sm">
-                  {confirmacaoLote.lote.subtipo}
-                </div>
-                <div className="text-slate-600">
-                  Período:{" "}
-                  <strong>
-                    {fmtDataBR(confirmacaoLote.lote.data_inicio)}
-                    {confirmacaoLote.lote.data_fim &&
-                    confirmacaoLote.lote.data_fim !==
-                      confirmacaoLote.lote.data_inicio
-                      ? ` a ${fmtDataBR(confirmacaoLote.lote.data_fim)}`
-                      : ""}
-                  </strong>
-                </div>
-                <div className="text-purple-800 font-bold">
-                  Abrangência:{" "}
-                  {confirmacaoLote.lote.ids_ocorrencias.length} folha(s) de
-                  ponto ({confirmacaoLote.lote.resumo_lote_categoria})
-                </div>
-              </div>
+              {confirmacaoLote.tipoItem === "mensagem" ? (
+                <>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
+                    <div className="font-bold text-slate-900 leading-snug">
+                      &ldquo;{confirmacaoLote.item.texto}&rdquo;
+                    </div>
+                    <div className="text-purple-800 font-bold pt-1">
+                      Vigência: {fmtMesAnoBR(confirmacaoLote.item.mes_referencia)}
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Esta mensagem deixará imediatamente de constar na impressão das folhas de ponto da unidade escolar.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
+                    <div className="font-extrabold text-slate-900 text-sm">
+                      {confirmacaoLote.item.subtipo}
+                    </div>
+                    <div className="text-slate-600">
+                      Período:{" "}
+                      <strong>
+                        {fmtDataBR(confirmacaoLote.item.data_inicio)}
+                        {confirmacaoLote.item.data_fim &&
+                        confirmacaoLote.item.data_fim !==
+                          confirmacaoLote.item.data_inicio
+                          ? ` a ${fmtDataBR(confirmacaoLote.item.data_fim)}`
+                          : ""}
+                      </strong>
+                    </div>
+                    <div className="text-purple-800 font-bold">
+                      Abrangência:{" "}
+                      {confirmacaoLote.item.ids_ocorrencias.length} folha(s) de
+                      ponto ({confirmacaoLote.item.resumo_lote_categoria})
+                    </div>
+                  </div>
 
-              <p className="text-xs text-slate-600 leading-relaxed">
-                {confirmacaoLote.acao === "excluir" ? (
-                  <>
-                    Esta ação removerá definitivamente este lançamento das{" "}
-                    <strong>
-                      {confirmacaoLote.lote.ids_ocorrencias.length} folhas de
-                      ponto
-                    </strong>{" "}
-                    e da listagem administrativa.
-                  </>
-                ) : (
-                  <>
-                    Ao cancelar o lote, ele deixará imediatamente de ser
-                    impresso nas{" "}
-                    <strong>
-                      {confirmacaoLote.lote.ids_ocorrencias.length} folhas de
-                      ponto
-                    </strong>
-                    , mantendo o registro no histórico (com opção de reativar).
-                  </>
-                )}
-              </p>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {confirmacaoLote.acao === "excluir" ? (
+                      <>
+                        Esta ação removerá definitivamente este lançamento das{" "}
+                        <strong>
+                          {confirmacaoLote.item.ids_ocorrencias.length} folhas de
+                          ponto
+                        </strong>{" "}
+                        e da listagem administrativa.
+                      </>
+                    ) : (
+                      <>
+                        Ao cancelar o lote, ele deixará imediatamente de ser
+                        impresso nas{" "}
+                        <strong>
+                          {confirmacaoLote.item.ids_ocorrencias.length} folhas de
+                          ponto
+                        </strong>
+                        , mantendo o registro no histórico (com opção de reativar).
+                      </>
+                    )}
+                  </p>
+                </>
+              )}
 
               <div className="pt-2 flex items-center justify-end gap-2.5">
                 <button
@@ -975,7 +1669,9 @@ export default function OcorrenciasTab({
                       : "bg-amber-600 hover:bg-amber-700"
                   }`}
                 >
-                  {confirmacaoLote.acao === "excluir"
+                  {confirmacaoLote.tipoItem === "mensagem"
+                    ? "Confirmar Exclusão da Mensagem"
+                    : confirmacaoLote.acao === "excluir"
                     ? "Confirmar Exclusão do Lote"
                     : "Confirmar Cancelamento do Lote"}
                 </button>

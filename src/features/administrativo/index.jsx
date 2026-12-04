@@ -77,6 +77,7 @@ export default function AdministrativoModule() {
     servidores,
     ocorrencias,
     pontoDiario,
+    mensagensEmLote,
     statsPorServidor,
     loading,
     biometriaAtiva,
@@ -91,6 +92,8 @@ export default function AdministrativoModule() {
     atualizarStatusOcorrencia,
     atualizarStatusLoteOcorrencias,
     excluirLoteOcorrencias,
+    salvarMensagemEmLote,
+    excluirMensagemEmLote,
     registrarPontoServidor,
     registrarPontoColetivo,
     marcarTodosPresentesNoDia,
@@ -325,7 +328,9 @@ export default function AdministrativoModule() {
 
       {activeTab === "ocorrencias" && (
         <OcorrenciasTab
+          servidores={servidores}
           ocorrencias={ocorrencias}
+          mensagensEmLote={mensagensEmLote}
           statsPorServidor={statsPorServidor}
           onAbrirModalNovo={abrirModalNovaOcorrencia}
           onAbrirModalEditar={abrirModalEditarOcorrencia}
@@ -334,6 +339,8 @@ export default function AdministrativoModule() {
           onAtualizarStatusLote={atualizarStatusLoteOcorrencias}
           onExcluirOcorrencia={excluirOcorrencia}
           onExcluirLote={excluirLoteOcorrencias}
+          onSalvarMensagemLote={salvarMensagemEmLote}
+          onExcluirMensagemLote={excluirMensagemEmLote}
         />
       )}
 

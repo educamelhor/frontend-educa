@@ -1083,6 +1083,29 @@ export function useAdministrativoData() {
     }
   });
 
+  // Configuração institucional da unidade (inclui mensagensEmLote, observacaoPadraoFolha e mensagemQuadroVerso)
+  const [configUnidade, setConfigUnidade] = useState(() => {
+    try {
+      const raw = localStorage.getItem(
+        `educa_admin_seedf_unidade_cfg_v1_${escolaId}`
+      );
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  useEffect(() => {
+    const onCfgUpdated = (e) => {
+      if (e?.detail && typeof e.detail === "object") {
+        setConfigUnidade((prev) => ({ ...prev, ...e.detail }));
+      }
+    };
+    window.addEventListener("educa:unidade-cfg-updated", onCfgUpdated);
+    return () =>
+      window.removeEventListener("educa:unidade-cfg-updated", onCfgUpdated);
+  }, []);
+
   // Atualizar cache local automaticamente
   useEffect(() => {
     try {
@@ -1216,6 +1239,7 @@ export function useAdministrativoData() {
           setMemorandos(admData.memorandos);
         }
         if (admData.configUnidade && typeof admData.configUnidade === "object") {
+          setConfigUnidade(admData.configUnidade);
           try {
             const cfgStr = JSON.stringify(admData.configUnidade);
             localStorage.setItem(
@@ -2281,11 +2305,178 @@ export function useAdministrativoData() {
     [escolaId]
   );
 
+  // ── Mensagens em Lote na Folha de Ponto (Quadro "Observações:" e Quadro "MENSAGEM") ──
+  const mensagensEmLote = useMemo(() => {
+    const base = Array.isArray(configUnidade?.mensagensEmLote)
+      ? [...configUnidade.mensagensEmLote]
+      : [];
+    const textosJaPresentes = new Set(
+      base.map((m) => String(m?.texto || "").trim()).filter(Boolean)
+    );
+
+    const obsLegada = String(configUnidade?.observacaoPadraoFolha || "").trim();
+    if (obsLegada && !textosJaPresentes.has(obsLegada)) {
+      base.push({
+        id: "legacy-obs-padrao",
+        _legacyField: "observacaoPadraoFolha",
+        texto: obsLegada,
+        destino: "observacoes",
+        mes_referencia: "",
+        publico_alvo: "todos",
+        resumo_publico: "Todos os Servidores",
+        servidores_ids: [],
+        autorizado_por: "Cabeçalho da Unidade",
+        ativo: true,
+      });
+      textosJaPresentes.add(obsLegada);
+    }
+
+    const versoLegado = String(
+      configUnidade?.mensagemQuadroVerso || ""
+    ).trim();
+    if (versoLegado && !textosJaPresentes.has(versoLegado)) {
+      base.push({
+        id: "legacy-msg-verso",
+        _legacyField: "mensagemQuadroVerso",
+        texto: versoLegado,
+        destino: "mensagem_verso",
+        mes_referencia: "",
+        publico_alvo: "todos",
+        resumo_publico: "Todos os Servidores",
+        servidores_ids: [],
+        autorizado_por: "Cabeçalho da Unidade",
+        ativo: true,
+      });
+    }
+
+    return base;
+  }, [configUnidade]);
+
+  const persistirConfigUnidadeMensagens = useCallback(
+    async (novaListaMensagens) => {
+      const novoCfg = {
+        ...configUnidade,
+        mensagensEmLote: novaListaMensagens,
+        observacaoPadraoFolha: "",
+        mensagemQuadroVerso: "",
+      };
+      setConfigUnidade(novoCfg);
+
+      try {
+        const cfgStr = JSON.stringify(novoCfg);
+        localStorage.setItem(
+          `educa_admin_seedf_unidade_cfg_v1_${escolaId}`,
+          cfgStr
+        );
+        window.dispatchEvent(
+          new CustomEvent("educa:unidade-cfg-updated", { detail: novoCfg })
+        );
+      } catch {}
+
+      if (escolaId && escolaId !== "default") {
+        try {
+          await api.put("/api/administrativo/config-unidade", {
+            escola_id: Number(escolaId),
+            config: novoCfg,
+          });
+        } catch (err) {
+          console.error(
+            "[Administrativo] Erro ao salvar mensagens em lote no backend:",
+            err
+          );
+        }
+      }
+    },
+    [configUnidade, escolaId]
+  );
+
+  const salvarMensagemEmLote = useCallback(
+    async (dadosMsg) => {
+      const usrLogado = getUsuarioLogadoRastreabilidade();
+      const tsIso = new Date().toISOString();
+      const hojeStr = tsIso.slice(0, 10);
+
+      // Materializa itens legados com IDs permanentes antes de editar/inserir
+      const listaMaterializada = mensagensEmLote.map((item, idx) => ({
+        ...item,
+        id: item._legacyField
+          ? dadosMsg.id === item.id
+            ? `msg-lote-${Date.now()}-${idx}`
+            : `msg-lote-mig-${Date.now()}-${idx}`
+          : item.id,
+        _originalId: item.id,
+        _legacyField: undefined,
+      }));
+
+      const itemExistente = dadosMsg.id
+        ? listaMaterializada.find(
+            (x) => x._originalId === dadosMsg.id || x.id === dadosMsg.id
+          )
+        : null;
+
+      let novaLista;
+      if (itemExistente) {
+        const atualizado = {
+          ...itemExistente,
+          ...dadosMsg,
+          id: itemExistente.id,
+          _originalId: undefined,
+          _legacyField: undefined,
+          autorizado_por: dadosMsg.autorizado_por || usrLogado.resumo,
+          atualizado_em: tsIso,
+        };
+        novaLista = listaMaterializada.map((x) =>
+          x.id === itemExistente.id
+            ? atualizado
+            : { ...x, _originalId: undefined, _legacyField: undefined }
+        );
+      } else {
+        const novoItem = {
+          ...dadosMsg,
+          id: `msg-lote-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          ativo: dadosMsg.ativo !== false,
+          autorizado_por: dadosMsg.autorizado_por || usrLogado.resumo,
+          criado_em: hojeStr,
+          atualizado_em: tsIso,
+        };
+        novaLista = [
+          novoItem,
+          ...listaMaterializada.map((x) => ({
+            ...x,
+            _originalId: undefined,
+            _legacyField: undefined,
+          })),
+        ];
+      }
+
+      await persistirConfigUnidadeMensagens(novaLista);
+      return { ok: true };
+    },
+    [mensagensEmLote, persistirConfigUnidadeMensagens]
+  );
+
+  const excluirMensagemEmLote = useCallback(
+    async (msgId) => {
+      const novaLista = mensagensEmLote
+        .filter((item) => item.id !== msgId)
+        .map((item, idx) => ({
+          ...item,
+          id: item._legacyField ? `msg-lote-mig-${Date.now()}-${idx}` : item.id,
+          _legacyField: undefined,
+        }));
+
+      await persistirConfigUnidadeMensagens(novaLista);
+      return { ok: true };
+    },
+    [mensagensEmLote, persistirConfigUnidadeMensagens]
+  );
+
   return {
     servidores,
     ocorrencias,
     pontoDiario,
     memorandos,
+    mensagensEmLote,
     statsPorServidor,
     loading,
     biometriaAtiva,
@@ -2300,6 +2491,8 @@ export function useAdministrativoData() {
     atualizarStatusOcorrencia,
     atualizarStatusLoteOcorrencias,
     excluirLoteOcorrencias,
+    salvarMensagemEmLote,
+    excluirMensagemEmLote,
     registrarPontoServidor,
     registrarPontoColetivo,
     marcarTodosPresentesNoDia,

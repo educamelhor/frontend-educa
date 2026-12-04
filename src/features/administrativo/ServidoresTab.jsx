@@ -476,7 +476,9 @@ export default function ServidoresTab({
       subcargo: subcargo || "",
       funcao_gratificada: srv.funcao_gratificada || "",
       padrao_carreira: srv.padrao_carreira || "25",
-      etapa_titulacao: srv.etapa_titulacao || "PQ5",
+      etapa_titulacao:
+        srv.etapa_titulacao ||
+        (String(srv.carga_horaria || "").startsWith("20") ? "PV5" : "PQ5"),
       categoria: srv.categoria || "administrativo",
       vinculo: srv.vinculo || "efetivo",
       empresa: srv.empresa || "SEEDF",
@@ -1512,16 +1514,31 @@ export default function ServidoresTab({
 
                         <div>
                           <label className="block text-[11px] font-bold uppercase text-emerald-950 mb-1">
-                            Etapa de Titulação (PQ1 a PQ6)
+                            Etapa de Titulação (PQ1–PQ6 / PV1–PV6)
                           </label>
                           <select
                             value={form.etapa_titulacao || "PQ5"}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              const novaEtapa = e.target.value;
+                              const isPV = novaEtapa.startsWith("PV");
+                              const isPQ = novaEtapa.startsWith("PQ");
+                              const updates = { etapa_titulacao: novaEtapa };
+                              if (isPV && form.carga_horaria === "40h") {
+                                updates.carga_horaria = "20h";
+                                if (form.turno === "Integral") {
+                                  updates.turno = "Matutino";
+                                  updates.horario_trabalho = "07:30 às 12:30";
+                                }
+                              } else if (isPQ && form.carga_horaria === "20h") {
+                                updates.carga_horaria = "40h";
+                                updates.turno = "Integral";
+                                updates.horario_trabalho = "07:30 às 17:30";
+                              }
                               setForm({
                                 ...form,
-                                etapa_titulacao: e.target.value,
-                              })
-                            }
+                                ...updates,
+                              });
+                            }}
                             className="w-full rounded-lg border border-emerald-400 bg-emerald-100/60 px-3 py-1.5 text-xs font-bold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
                           >
                             {ETAPAS_TITULACAO_SEEDF.map((et) => (
@@ -1596,7 +1613,17 @@ export default function ServidoresTab({
                   </label>
                   <select
                     value={form.carga_horaria}
-                    onChange={(e) => setForm({ ...form, carga_horaria: e.target.value })}
+                    onChange={(e) => {
+                      const novaCh = e.target.value;
+                      const updates = { carga_horaria: novaCh };
+                      const etapaAtual = String(form.etapa_titulacao || "PQ5");
+                      if (novaCh === "20h" && /^PQ[1-6]$/.test(etapaAtual)) {
+                        updates.etapa_titulacao = etapaAtual.replace("PQ", "PV");
+                      } else if (novaCh === "40h" && /^PV[1-6]$/.test(etapaAtual)) {
+                        updates.etapa_titulacao = etapaAtual.replace("PV", "PQ");
+                      }
+                      setForm({ ...form, ...updates });
+                    }}
                     className="w-full rounded-lg border border-emerald-400 px-3 py-2 text-sm font-semibold text-slate-900 bg-emerald-50/90 focus:ring-2 focus:ring-emerald-500 outline-none"
                   >
                     {CARGAS_HORARIAS.map((ch) => (

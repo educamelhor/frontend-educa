@@ -507,7 +507,10 @@ export default function FolhaPontoOficialSEEDF({
       (c) => c.id === servidor.cargo_catalogo_id
     );
     const padrao = String(servidor.padrao_carreira || "25").padStart(2, "0");
-    const etapa = String(servidor.etapa_titulacao || "PQ5").toUpperCase();
+    const etapaPadraoJornada = Number(chNumero) === 20 ? "PV5" : "PQ5";
+    const etapa = String(
+      servidor.etapa_titulacao || etapaPadraoJornada
+    ).toUpperCase();
     const codigoSigepPadrao = `${padrao}-${etapa}`;
 
     if (itemCat) {

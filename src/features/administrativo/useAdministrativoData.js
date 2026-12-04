@@ -361,19 +361,27 @@ export const FUNCOES_GRATIFICADAS_SEEDF = [
   },
 ];
 
-// Padrões Verticais (01 a 25) e Etapas Horizontais de Titulação (PQ1 a PQ6) para Folha SIGEP
+// Padrões Verticais (01 a 25) e Etapas Horizontais de Titulação (PQ1 a PQ6 — 40h | PV1 a PV6 — 20h) para Folha SIGEP
 export const PADROES_CARREIRA_SEEDF = Array.from({ length: 25 }, (_, i) => {
   const num = String(i + 1).padStart(2, "0");
   return { value: num, label: `Padrão ${num}` };
 });
 
 export const ETAPAS_TITULACAO_SEEDF = [
+  // Professores 40 horas (PQ1 a PQ6)
   { value: "PQ1", label: "PQ1 — Curso Normal (Magistério Médio)" },
   { value: "PQ2", label: "PQ2 — Licenciatura Curta" },
   { value: "PQ3", label: "PQ3 — Licenciatura Plena (Graduação)" },
   { value: "PQ4", label: "PQ4 — Especialização (Pós Lato Sensu)" },
   { value: "PQ5", label: "PQ5 — Mestrado (Stricto Sensu)" },
   { value: "PQ6", label: "PQ6 — Doutorado (Stricto Sensu)" },
+  // Professores 20 horas (PV1 a PV6)
+  { value: "PV1", label: "PV1 — Curso Normal (Magistério Médio)" },
+  { value: "PV2", label: "PV2 — Licenciatura Curta" },
+  { value: "PV3", label: "PV3 — Licenciatura Plena (Graduação)" },
+  { value: "PV4", label: "PV4 — Especialização (Pós Lato Sensu)" },
+  { value: "PV5", label: "PV5 — Mestrado (Stricto Sensu)" },
+  { value: "PV6", label: "PV6 — Doutorado (Stricto Sensu)" },
 ];
 
 // ============================================================================

@@ -12,6 +12,7 @@
 import React, { useMemo } from "react";
 import {
   resolverTurnosFolhaSEEDF,
+  isLancamentoPorTurnoUnicoLei,
   CATALOGO_CARGOS_SEEDF,
   FUNCOES_GRATIFICADAS_SEEDF,
 } from "./useAdministrativoData";
@@ -613,35 +614,33 @@ export default function FolhaPontoOficialSEEDF({
         isFimDeSemana = dow === 0 || dow === 6;
       }
 
-      // Verifica se há ocorrência cobrindo este dia
-      const occDia = diaExisteNoMes
-        ? ocorrenciasDoMes.find((o) => {
+      // Verifica todas as ocorrências ativas cobrindo este dia
+      const occsDoDia = diaExisteNoMes
+        ? ocorrenciasDoMes.filter((o) => {
             const ini = String(o.data_inicio || "");
             const fim = String(o.data_fim || o.data_inicio || "");
             return dataISO >= ini && dataISO <= fim;
           })
-        : null;
+        : [];
+      const occDia = occsDoDia[0] || null;
 
       // Verifica se há registro no ponto diário
       const regPonto = diaExisteNoMes
         ? pontoDiario?.[dataISO]?.[servidor.id]
         : null;
 
-      let infoMapeada = null;
-      if (occDia) {
-        infoMapeada = mapearOcorrenciaParaFolhaSEEDF(occDia);
-      } else if (
+      const infoPontoFallback =
+        occsDoDia.length === 0 &&
         regPonto &&
         regPonto.status &&
         regPonto.status !== "presente" &&
         regPonto.status !== "pendente"
-      ) {
-        infoMapeada = mapearOcorrenciaParaFolhaSEEDF({
-          tipo: regPonto.status === "falta" ? "ausencia" : regPonto.status,
-          subtipo: regPonto.observacao || regPonto.status.toUpperCase(),
-          motivo: regPonto.observacao || "",
-        });
-      }
+          ? mapearOcorrenciaParaFolhaSEEDF({
+              tipo: regPonto.status === "falta" ? "ausencia" : regPonto.status,
+              subtipo: regPonto.observacao || regPonto.status.toUpperCase(),
+              motivo: regPonto.observacao || "",
+            })
+          : null;
 
       const sombreado = !diaExisteNoMes || isFimDeSemana;
 
@@ -661,55 +660,114 @@ export default function FolhaPontoOficialSEEDF({
           entradaDir = "------";
           saidaDir = "------";
         }
-      } else if (infoMapeada && infoMapeada.textoAssinatura) {
-        assinaturaEsq = infoMapeada.textoAssinatura;
-        entradaEsq = "------------";
-        saidaEsq = "------------";
-        if (!turnosCabecalho.unicoTurno) {
-          assinaturaDir = infoMapeada.textoAssinatura;
-          entradaDir = "------------";
-          saidaDir = "------------";
-        }
-      } else if (!isFimDeSemana) {
-        if (preencherHorariosPonto && regPonto) {
-          entradaEsq = regPonto.entrada || "";
-          saidaEsq = regPonto.saida || "";
-          if (!turnosCabecalho.unicoTurno) {
-            entradaDir = regPonto.entrada_t2 || regPonto.entrada_2 || "";
-            saidaDir = regPonto.saida_t2 || regPonto.saida_2 || "";
+      } else {
+        // 1) Em dias úteis, aplica horários (se ativado) e CPIP na coluna correspondente
+        if (!isFimDeSemana) {
+          if (preencherHorariosPonto && regPonto) {
+            entradaEsq = regPonto.entrada || "";
+            saidaEsq = regPonto.saida || "";
+            if (!turnosCabecalho.unicoTurno) {
+              entradaDir = regPonto.entrada_t2 || regPonto.entrada_2 || "";
+              saidaDir = regPonto.saida_t2 || regPonto.saida_2 || "";
+            }
           }
-        }
 
-        // PASSO 26 — Renderização automática de CPIP no turno correspondente do professor
-        if (diasCpipSet.has(dow)) {
-          if (turnosCabecalho.unicoTurno) {
-            // Turno único: assina sempre na 1ª coluna (2ª coluna permanece vazia)
-            assinaturaEsq = "--- CPIP ---";
-            entradaEsq = "------------";
-            saidaEsq = "------------";
-          } else {
-            const turnoAlvo = String(
-              turnosCpipPorDia[dow] ||
-                turnoCpipPadrao ||
-                turnosCabecalho.dir ||
-                "Vespertino"
-            )
-              .trim()
-              .toLowerCase();
-            const esqNorm = String(turnosCabecalho.esq || "Matutino")
-              .trim()
-              .toLowerCase();
-
-            if (turnoAlvo === esqNorm) {
+          if (diasCpipSet.has(dow)) {
+            if (turnosCabecalho.unicoTurno) {
               assinaturaEsq = "--- CPIP ---";
               entradaEsq = "------------";
               saidaEsq = "------------";
             } else {
-              assinaturaDir = "--- CPIP ---";
+              const turnoAlvo = String(
+                turnosCpipPorDia[dow] ||
+                  turnoCpipPadrao ||
+                  turnosCabecalho.dir ||
+                  "Vespertino"
+              )
+                .trim()
+                .toLowerCase();
+              const esqNorm = String(turnosCabecalho.esq || "Matutino")
+                .trim()
+                .toLowerCase();
+
+              if (turnoAlvo === esqNorm) {
+                assinaturaEsq = "--- CPIP ---";
+                entradaEsq = "------------";
+                saidaEsq = "------------";
+              } else {
+                assinaturaDir = "--- CPIP ---";
+                entradaDir = "------------";
+                saidaDir = "------------";
+              }
+            }
+          }
+        }
+
+        // 2) Fallback do ponto diário (quando não há registro formal em ocorrencias)
+        if (infoPontoFallback && infoPontoFallback.textoAssinatura) {
+          assinaturaEsq = infoPontoFallback.textoAssinatura;
+          entradaEsq = "------------";
+          saidaEsq = "------------";
+          if (!turnosCabecalho.unicoTurno) {
+            assinaturaDir = infoPontoFallback.textoAssinatura;
+            entradaDir = "------------";
+            saidaDir = "------------";
+          }
+        }
+
+        // 3) Ocorrências formais do dia:
+        // - Servidor de 20h / turno único: SEMPRE apenas na 1ª coluna (2ª coluna vazia).
+        // - Servidor de 40h (2 turnos):
+        //   * Regra geral: imprime nas 2 colunas.
+        //   * Exceção legal (Abono Bimestral Lei 449/1993 e Atestado Comparecimento Servidor):
+        //     imprime exclusivamente na coluna do turno informado no lançamento.
+        if (occsDoDia.length > 0) {
+          const esqNorm = String(turnosCabecalho.esq || "Matutino")
+            .trim()
+            .toLowerCase();
+          const dirNorm = String(turnosCabecalho.dir || "Vespertino")
+            .trim()
+            .toLowerCase();
+
+          occsDoDia.forEach((occItem) => {
+            const infoOcc = mapearOcorrenciaParaFolhaSEEDF(occItem);
+            if (!infoOcc || !infoOcc.textoAssinatura) return;
+
+            if (turnosCabecalho.unicoTurno) {
+              assinaturaEsq = infoOcc.textoAssinatura;
+              entradaEsq = "------------";
+              saidaEsq = "------------";
+              return;
+            }
+
+            if (isLancamentoPorTurnoUnicoLei(occItem.subtipo)) {
+              const turnoLancado = String(occItem.turno_ocorrencia || "")
+                .trim()
+                .toLowerCase();
+              if (turnoLancado && turnoLancado === dirNorm) {
+                assinaturaDir = infoOcc.textoAssinatura;
+                entradaDir = "------------";
+                saidaDir = "------------";
+              } else if (turnoLancado && turnoLancado === esqNorm) {
+                assinaturaEsq = infoOcc.textoAssinatura;
+                entradaEsq = "------------";
+                saidaEsq = "------------";
+              } else {
+                // Caso legado sem turno gravado: aplica apenas na 1ª coluna (respeitando limite legal de 1 turno)
+                assinaturaEsq = infoOcc.textoAssinatura;
+                entradaEsq = "------------";
+                saidaEsq = "------------";
+              }
+            } else {
+              // Regra geral para 40h (2 turnos): preenche ambas as colunas
+              assinaturaEsq = infoOcc.textoAssinatura;
+              entradaEsq = "------------";
+              saidaEsq = "------------";
+              assinaturaDir = infoOcc.textoAssinatura;
               entradaDir = "------------";
               saidaDir = "------------";
             }
-          }
+          });
         }
       }
 
@@ -751,7 +809,12 @@ export default function FolhaPontoOficialSEEDF({
       const cod = String(m?.codigoSigep || "00219")
         .padStart(5, "0")
         .slice(0, 5);
-      const cargaDigito = !turnosCabecalho.unicoTurno && isJornadaDupla ? "3" : "1";
+      let cargaDigito = !turnosCabecalho.unicoTurno && isJornadaDupla ? "3" : "1";
+      if (!turnosCabecalho.unicoTurno && isLancamentoPorTurnoUnicoLei(occ.subtipo)) {
+        const tOcc = String(occ.turno_ocorrencia || "").trim().toLowerCase();
+        const dirNorm = String(turnosCabecalho.dir || "Vespertino").trim().toLowerCase();
+        cargaDigito = tOcc && tOcc === dirNorm ? "2" : "1";
+      }
       const qtdDias = String(occ.dias || 1).padStart(5, "0").slice(-5);
 
       const iniDia = String(occ.data_inicio || "").slice(8, 10) || "01";
@@ -781,7 +844,7 @@ export default function FolhaPontoOficialSEEDF({
       });
     }
     return preenchidas;
-  }, [ocorrenciasDoMes, isJornadaDupla]);
+  }, [ocorrenciasDoMes, isJornadaDupla, turnosCabecalho]);
 
   // Texto consolidado de Observações (listando ocorrências do mês + observação manual)
   const textoObservacoesConsolidado = useMemo(() => {
@@ -793,8 +856,14 @@ export default function FolhaPontoOficialSEEDF({
         dIni === dFim
           ? `Dia ${dIni}/${String(mesNum).padStart(2, "0")}`
           : `Dias ${dIni} a ${dFim}/${String(mesNum).padStart(2, "0")}`;
+      const sufixoTurno =
+        !turnosCabecalho.unicoTurno &&
+        isLancamentoPorTurnoUnicoLei(o.subtipo) &&
+        o.turno_ocorrencia
+          ? ` [Turno: ${o.turno_ocorrencia}]`
+          : "";
       partes.push(
-        `${per}: ${o.subtipo}${o.documento_ref ? ` (${o.documento_ref})` : ""}`
+        `${per}: ${o.subtipo}${sufixoTurno}${o.documento_ref ? ` (${o.documento_ref})` : ""}`
       );
     });
     if (
@@ -812,6 +881,7 @@ export default function FolhaPontoOficialSEEDF({
     mesNum,
     observacaoManual,
     dadosUnidade.observacaoPadraoFolha,
+    turnosCabecalho,
   ]);
 
   // Texto do Quadro MENSAGEM no Verso da Folha (PASSO 22 — Item 4)

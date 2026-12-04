@@ -278,8 +278,13 @@ export default function OcorrenciasTab({
                             </span>
                           )}
                         </div>
-                        <div className="text-xs font-semibold text-slate-700 mt-1">
-                          {occ.subtipo}
+                        <div className="text-xs font-semibold text-slate-700 mt-1 flex flex-wrap items-center gap-1.5">
+                          <span>{occ.subtipo}</span>
+                          {occ.turno_ocorrencia && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-100 text-emerald-900 border border-emerald-300">
+                              Turno: {occ.turno_ocorrencia}
+                            </span>
+                          )}
                         </div>
                         {occ.tipo === "abono" && (
                           <div className="text-[10px] font-bold text-emerald-700 mt-0.5">

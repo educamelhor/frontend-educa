@@ -30,6 +30,8 @@ import {
   TIPOS_OCORRENCIA_ADMIN,
   LIMITE_ABONOS_ANUAL,
   CATEGORIAS_SERVIDOR,
+  resolverTurnosFolhaSEEDF,
+  isLancamentoPorTurnoUnicoLei,
   formatarCPF,
   getUsuarioLogadoRastreabilidade,
 } from "./useAdministrativoData";
@@ -243,9 +245,15 @@ export default function ModalOcorrenciaAdmin({
   const [dataCompensacao, setDataCompensacao] = useState("");
   const [formaCompensacao, setFormaCompensacao] = useState("");
 
+  // Turno específico para lançamentos que por lei justificam apenas 1 turno em servidores de 40h (2 turnos):
+  // - ABONO DE PONTO BIMESTRAL LEI 449/1993
+  // - ATESTADO COMPARECIMENTO SERVIDOR
+  const [turnoOcorrencia, setTurnoOcorrencia] = useState("");
+
   const [erro, setErro] = useState("");
   const [campoErro, setCampoErro] = useState("");
   const servidorRef = useRef(null);
+  const turnoOcorrenciaRef = useRef(null);
   const dataInicioRef = useRef(null);
   const motivoRef = useRef(null);
 
@@ -289,6 +297,7 @@ export default function ModalOcorrenciaAdmin({
       setHorasAusencia(registroEdicao.horas_ausencia || "");
       setDataCompensacao(registroEdicao.data_compensacao || "");
       setFormaCompensacao(registroEdicao.forma_compensacao || "");
+      setTurnoOcorrencia(registroEdicao.turno_ocorrencia || "");
     } else {
       const t = SUBTIPOS_POR_TIPO[tipoInicial] ? tipoInicial : "abono";
       const subPadrao = SUBTIPOS_POR_TIPO[t]?.[0] || "";
@@ -308,6 +317,7 @@ export default function ModalOcorrenciaAdmin({
       setHorasAusencia("");
       setDataCompensacao("");
       setFormaCompensacao("");
+      setTurnoOcorrencia("");
     }
   }, [
     aberto,
@@ -471,6 +481,33 @@ export default function ModalOcorrenciaAdmin({
     [servidores, servidorId]
   );
 
+  const turnosServidorAtual = useMemo(
+    () => (servidorAtual ? resolverTurnosFolhaSEEDF(servidorAtual) : null),
+    [servidorAtual]
+  );
+
+  // Exclusivamente para ABONO DE PONTO BIMESTRAL LEI 449/1993 e ATESTADO COMPARECIMENTO SERVIDOR
+  // quando o servidor cadastrado atua em 2 turnos (40h): exige identificar em qual turno ocorreu.
+  const exigeTurnoEspecifico40h = Boolean(
+    !(lancamentoEmLote && tipo === "negociacao" && !registroEdicao) &&
+      servidorAtual &&
+      turnosServidorAtual &&
+      !turnosServidorAtual.unicoTurno &&
+      isLancamentoPorTurnoUnicoLei(subtipo)
+  );
+
+  // Se trocar de servidor e o turno selecionado não pertencer aos 2 turnos do novo servidor, limpa a seleção
+  useEffect(() => {
+    if (!turnosServidorAtual || turnosServidorAtual.unicoTurno) return;
+    const opcoesValidas = [
+      turnosServidorAtual.esq,
+      turnosServidorAtual.dir,
+    ].filter(Boolean);
+    if (turnoOcorrencia && !opcoesValidas.includes(turnoOcorrencia)) {
+      setTurnoOcorrencia("");
+    }
+  }, [turnosServidorAtual, turnoOcorrencia]);
+
   const statsServidor = statsPorServidor[servidorId] || {
     abonosUsados: 0,
     abonosRestantes: LIMITE_ABONOS_ANUAL,
@@ -505,6 +542,21 @@ export default function ModalOcorrenciaAdmin({
       setTimeout(() => {
         servidorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
         servidorRef.current?.focus();
+      }, 60);
+      return;
+    }
+
+    if (exigeTurnoEspecifico40h && !turnoOcorrencia) {
+      const msg =
+        "Selecione o turno (1ª ou 2ª coluna da folha) referente a esta justificativa para o servidor de 40h.";
+      setErro(msg);
+      setCampoErro("turnoOcorrencia");
+      toast.error(msg);
+      setTimeout(() => {
+        turnoOcorrenciaRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
       }, 60);
       return;
     }
@@ -564,11 +616,18 @@ export default function ModalOcorrenciaAdmin({
       return;
     }
 
+    const turnoGravado = isLancamentoPorTurnoUnicoLei(subtipo)
+      ? turnosServidorAtual?.unicoTurno
+        ? turnosServidorAtual.esq
+        : turnoOcorrencia
+      : "";
+
     onSave({
       id: registroEdicao?.id || null,
       servidor_id: servidorId,
       tipo,
       subtipo,
+      turno_ocorrencia: turnoGravado,
       data_inicio: dataInicio,
       data_fim: dataFim || dataInicio,
       dias: Number(dias) || 1,
@@ -928,8 +987,13 @@ export default function ModalOcorrenciaAdmin({
                         </div>
                         <div className="text-[11px] text-slate-500">
                           {servidorAtual.cargo} • CPF:{" "}
-                          {formatarCPF(servidorAtual.cpf)} • Turno:{" "}
-                          {servidorAtual.turno}
+                          {formatarCPF(servidorAtual.cpf)} •{" "}
+                          <strong>{servidorAtual.carga_horaria || "40h"}</strong>{" "}
+                          (
+                          {turnosServidorAtual?.unicoTurno
+                            ? `1ª Col: ${turnosServidorAtual.esq}`
+                            : `1ª Col: ${turnosServidorAtual?.esq} | 2ª Col: ${turnosServidorAtual?.dir}`}
+                          )
                         </div>
                       </div>
                     </div>
@@ -957,6 +1021,7 @@ export default function ModalOcorrenciaAdmin({
 
                 {tipo === "abono" &&
                   subtipo !== "Abono TRE" &&
+                  !isLancamentoPorTurnoUnicoLei(subtipo) &&
                   statsServidor.abonosUsados >= LIMITE_ABONOS_ANUAL &&
                   !registroEdicao && (
                     <div className="mt-2 p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-800 text-xs flex items-center gap-2">
@@ -1073,6 +1138,103 @@ export default function ModalOcorrenciaAdmin({
                 </select>
               </div>
             </div>
+
+            {/* Campo Condicional Exclusivo (Lei 449/1993 e Atestado Comparecimento Servidor para Professor/Servidor 40h — 2 Turnos) */}
+            {exigeTurnoEspecifico40h && (
+              <div
+                ref={turnoOcorrenciaRef}
+                className={`mt-2 p-3.5 rounded-xl border-2 transition animate-fadeIn ${
+                  campoErro === "turnoOcorrencia"
+                    ? "bg-red-50/70 border-red-400 ring-2 ring-red-200"
+                    : "bg-white/90 border-emerald-400 shadow-sm"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <div>
+                    <label className="block text-xs font-extrabold uppercase tracking-wider text-emerald-950">
+                      Turno do Lançamento na Folha de Ponto * (Jornada 40h — 2 Turnos)
+                    </label>
+                    <p className="text-[11px] text-slate-600 mt-0.5">
+                      Por lei, <strong>{subtipo}</strong> justifica ausência em{" "}
+                      <strong>apenas 1 turno</strong>. Selecione em qual coluna da folha deve constar o registro:
+                    </p>
+                  </div>
+                  {campoErro === "turnoOcorrencia" && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-red-100 text-red-700 border border-red-200">
+                      Selecione o Turno
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {[
+                    {
+                      valor: turnosServidorAtual.esq,
+                      colunaLabel: "1ª Coluna da Folha",
+                      icone:
+                        turnosServidorAtual.esq === "Matutino"
+                          ? "☀️"
+                          : turnosServidorAtual.esq === "Vespertino"
+                          ? "🌤️"
+                          : "🌙",
+                    },
+                    {
+                      valor: turnosServidorAtual.dir,
+                      colunaLabel: "2ª Coluna da Folha",
+                      icone:
+                        turnosServidorAtual.dir === "Noturno"
+                          ? "🌙"
+                          : turnosServidorAtual.dir === "Vespertino"
+                          ? "🌤️"
+                          : "☀️",
+                    },
+                  ]
+                    .filter((op) => Boolean(op.valor))
+                    .map((op) => {
+                      const ativoTurno = turnoOcorrencia === op.valor;
+                      return (
+                        <button
+                          key={op.valor}
+                          type="button"
+                          onClick={() => {
+                            setTurnoOcorrencia(op.valor);
+                            if (campoErro === "turnoOcorrencia") {
+                              setErro("");
+                              setCampoErro("");
+                            }
+                          }}
+                          className={`p-3 rounded-xl border-2 text-left transition flex items-center justify-between gap-2 ${
+                            ativoTurno
+                              ? "bg-emerald-700 text-white border-emerald-800 shadow-md ring-2 ring-emerald-300"
+                              : "bg-emerald-50/70 hover:bg-emerald-100/80 text-emerald-950 border-emerald-300"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <span className="text-base">{op.icone}</span>
+                            <div>
+                              <div className="text-xs sm:text-sm font-extrabold uppercase">
+                                {op.valor}
+                              </div>
+                              <div
+                                className={`text-[10px] font-bold ${
+                                  ativoTurno
+                                    ? "text-emerald-100"
+                                    : "text-emerald-800"
+                                }`}
+                              >
+                                Imprime somente na {op.colunaLabel}
+                              </div>
+                            </div>
+                          </div>
+                          {ativoTurno && (
+                            <CheckCircleIcon className="h-5 w-5 text-white flex-shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* 4. Período (Data Início, Data Fim, Total de Dias) */}

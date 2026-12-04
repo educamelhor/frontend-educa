@@ -567,6 +567,24 @@ export const TIPOS_OCORRENCIA_ADMIN = [
 
 export const LIMITE_ABONOS_ANUAL = 5;
 
+// Verifica se o subtipo corresponde EXCLUSIVAMENTE aos dois lançamentos que, por lei,
+// justificam ausência em apenas 1 turno (exigindo escolha do turno quando o servidor é 40h / 2 turnos):
+// a) ABONO DE PONTO BIMESTRAL LEI 449/1993
+// b) ATESTADO DE COMPARECIMENTO SERVIDOR (ATESTADO COMPARECIMENTO SERVIDOR)
+export function isLancamentoPorTurnoUnicoLei(subtipo = "") {
+  const s = String(subtipo || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .trim();
+  const isAbonoBimestral449 = s.includes("BIMESTRAL") && s.includes("449");
+  const isAtestadoComparecimentoServidor =
+    s.includes("ATESTADO") &&
+    s.includes("COMPARECIMENTO") &&
+    s.includes("SERVIDOR");
+  return isAbonoBimestral449 || isAtestadoComparecimentoServidor;
+}
+
 export function getUsuarioLogadoRastreabilidade() {
   try {
     let nome = (localStorage.getItem("userName") || "").trim();
@@ -1968,8 +1986,10 @@ export function useAdministrativoData() {
       const isAnoAtual = !anoOcc || anoOcc === anoAtual;
 
       if (occ.tipo === "abono" && isAnoAtual && occ.status !== "cancelado") {
-        const isTRE = String(occ.subtipo || "").toLowerCase().includes("tre");
-        if (!isTRE) {
+        const subLow = String(occ.subtipo || "").toLowerCase();
+        const isTRE = subLow.includes("tre");
+        const isBimestral449 = subLow.includes("bimestral") || subLow.includes("449");
+        if (!isTRE && !isBimestral449) {
           st.abonosUsados += Number(occ.dias) || 1;
           st.abonosRestantes = Math.max(0, LIMITE_ABONOS_ANUAL - st.abonosUsados);
         }

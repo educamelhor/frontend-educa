@@ -65,21 +65,31 @@ export default function ModalDespesaPdaf({
     const eme = dadosTrimestre?.emendas?.linhas || [];
 
     for (const p of ord) {
+      const tagOrigem = p.eh_transporte_anual
+        ? ` [Saldo ${p.ano_transporte_origem || exercicio - 1}]`
+        : p.eh_reprogramado
+        ? " [Saldo 2024]"
+        : "";
       lista.push({
         key: `PORT_${p.portaria_id}`,
         fonte_recurso: "ORDINARIO",
         portaria_id: p.portaria_id,
-        label: `Ordinário • ${p.numero_portaria} (Disp. Cust: ${formatBRL(p.saldo_custeio)} | Cap: ${formatBRL(p.saldo_capital)})`,
+        label: `Ordinário • ${p.numero_portaria}${tagOrigem} (Disp. Cust: ${formatBRL(p.saldo_custeio)} | Cap: ${formatBRL(p.saldo_capital)})`,
         saldo_custeio: Number(p.saldo_custeio || 0),
         saldo_capital: Number(p.saldo_capital || 0),
       });
     }
     for (const p of eme) {
+      const tagOrigem = p.eh_transporte_anual
+        ? ` [Saldo ${p.ano_transporte_origem || exercicio - 1}]`
+        : p.eh_reprogramado
+        ? " [Saldo 2024]"
+        : "";
       lista.push({
         key: `PORT_${p.portaria_id}`,
         fonte_recurso: "EMENDA",
         portaria_id: p.portaria_id,
-        label: `Emenda • ${p.numero_portaria} (Disp. Cust: ${formatBRL(p.saldo_custeio)} | Cap: ${formatBRL(p.saldo_capital)})`,
+        label: `Emenda • ${p.numero_portaria}${tagOrigem} (Disp. Cust: ${formatBRL(p.saldo_custeio)} | Cap: ${formatBRL(p.saldo_capital)})`,
         saldo_custeio: Number(p.saldo_custeio || 0),
         saldo_capital: Number(p.saldo_capital || 0),
       });
@@ -94,7 +104,7 @@ export default function ModalDespesaPdaf({
       saldo_capital: saldoRend,
     });
     return lista;
-  }, [dadosTrimestre]);
+  }, [dadosTrimestre, exercicio]);
 
   useEffect(() => {
     if (!aberto) return;

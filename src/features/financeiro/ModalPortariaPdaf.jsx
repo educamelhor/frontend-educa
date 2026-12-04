@@ -1,8 +1,10 @@
 // src/features/financeiro/ModalPortariaPdaf.jsx
 // ============================================================================
 // Modal Clean — Cadastro e Edição de Portaria PDAF (Ordinário ou Emenda Parlamentar)
-// Suporta Saldo Reprogramado do Ano Anterior + Transporte Automático entre Trimestres
-// + Metadados Oficiais da 5ª Aba (Emenda Parlamentar: Deputado, SEI, Destinação)
+// Regras do Marco Zero (2025):
+// - modoReprogramado2024 = true : Exclusivo de 2025 (1º Trimestre) para informar
+//   Portarias & Emendas publicadas ANTES de 01/01/2025 que identificam o saldo de 2024.
+// - modoReprogramado2024 = false: Portarias/Emendas liberadas no próprio exercício.
 // ============================================================================
 
 import React, { useState, useEffect } from "react";
@@ -17,19 +19,25 @@ import {
   hojeIso,
 } from "./financeiroUtils";
 
+const ANO_MARCO_ZERO = 2025;
+
 export default function ModalPortariaPdaf({
   aberto,
   onFechar,
   exercicio,
   trimestreSugerido = 1,
   portariaEdicao = null,
+  modoReprogramado2024 = false,
   onSalvo,
 }) {
+  const ehModo2024 =
+    Number(exercicio) === ANO_MARCO_ZERO &&
+    (Boolean(modoReprogramado2024) || Boolean(portariaEdicao?.eh_reprogramado));
+
   const [tipo, setTipo] = useState("ORDINARIO");
   const [numeroPortaria, setNumeroPortaria] = useState("");
-  const [dataPortaria, setDataPortaria] = useState(hojeIso());
+  const [dataPortaria, setDataPortaria] = useState("");
   const [tituloPortaria, setTituloPortaria] = useState("");
-  const [ehReprogramado, setEhReprogramado] = useState(false);
   const [trimestreEntrada, setTrimestreEntrada] = useState(trimestreSugerido || 1);
   const [custeioStr, setCusteioStr] = useState("");
   const [capitalStr, setCapitalStr] = useState("");
@@ -48,7 +56,6 @@ export default function ModalPortariaPdaf({
       setNumeroPortaria(portariaEdicao.numero_portaria || "");
       setDataPortaria(portariaEdicao.data_portaria || "");
       setTituloPortaria(portariaEdicao.titulo_portaria || "");
-      setEhReprogramado(Boolean(portariaEdicao.eh_reprogramado));
       setTrimestreEntrada(Number(portariaEdicao.trimestre_entrada || 1));
       setCusteioStr(numberToMoedaInput(portariaEdicao.credito_custeio));
       setCapitalStr(numberToMoedaInput(portariaEdicao.credito_capital));
@@ -59,10 +66,9 @@ export default function ModalPortariaPdaf({
     } else {
       setTipo("ORDINARIO");
       setNumeroPortaria("");
-      setDataPortaria(hojeIso());
+      setDataPortaria(ehModo2024 ? "" : hojeIso());
       setTituloPortaria("");
-      setEhReprogramado(false);
-      setTrimestreEntrada(trimestreSugerido || 1);
+      setTrimestreEntrada(ehModo2024 ? 1 : trimestreSugerido || 1);
       setCusteioStr("");
       setCapitalStr("");
       setDeputado("");
@@ -70,7 +76,7 @@ export default function ModalPortariaPdaf({
       setDataPagamentoCredito("");
       setDestinacaoOficio("");
     }
-  }, [aberto, portariaEdicao, trimestreSugerido]);
+  }, [aberto, portariaEdicao, trimestreSugerido, ehModo2024]);
 
   if (!aberto) return null;
 
@@ -81,11 +87,34 @@ export default function ModalPortariaPdaf({
   async function handleSubmit(e) {
     e.preventDefault();
     if (!numeroPortaria.trim()) {
-      toast.error("Informe o código da Portaria (ex.: 122/2026 ou 048/2025).");
+      toast.error(
+        ehModo2024
+          ? "Informe o Nº/Ano da Portaria anterior a 2025 (ex.: 180/2024)."
+          : `Informe o código da Portaria (ex.: 122/${exercicio}).`
+      );
       return;
     }
+
+    if (ehModo2024) {
+      if (!dataPortaria || dataPortaria >= "2025-01-01") {
+        toast.error(
+          "Para identificar o Saldo Reprogramado de 2024, informe uma data de publicação anterior a 01/01/2025."
+        );
+        return;
+      }
+    } else if (
+      Number(exercicio) === ANO_MARCO_ZERO &&
+      dataPortaria &&
+      dataPortaria < "2025-01-01"
+    ) {
+      toast.error(
+        "Portarias com data anterior a 2025 compõem o Saldo de 2024 — cadastre-as em '0. Saldo Reprogramado 2024'."
+      );
+      return;
+    }
+
     if (totalPortaria <= 0) {
-      toast.error("Informe o valor de Crédito Custeio e/ou Crédito Capital.");
+      toast.error("Informe o valor de Custeio e/ou Capital maior que zero.");
       return;
     }
 
@@ -97,22 +126,36 @@ export default function ModalPortariaPdaf({
         numero_portaria: numeroPortaria.trim(),
         titulo_portaria: tituloPortaria.trim() || undefined,
         data_portaria: dataPortaria || null,
-        eh_reprogramado: ehReprogramado,
-        trimestre_entrada: ehReprogramado ? 1 : Number(trimestreEntrada),
+        eh_reprogramado: ehModo2024,
+        trimestre_entrada: ehModo2024 ? 1 : Number(trimestreEntrada),
         credito_custeio: valorCusteio,
         credito_capital: valorCapital,
         deputado: tipo === "EMENDA" ? deputado.trim() || null : null,
-        processo_sei_liberacao: tipo === "EMENDA" ? processoSeiLiberacao.trim() || null : null,
-        data_pagamento_credito: tipo === "EMENDA" ? dataPagamentoCredito || null : null,
-        destinacao_oficio: tipo === "EMENDA" ? destinacaoOficio.trim() || null : null,
+        processo_sei_liberacao:
+          tipo === "EMENDA" ? processoSeiLiberacao.trim() || null : null,
+        data_pagamento_credito:
+          tipo === "EMENDA" ? dataPagamentoCredito || null : null,
+        destinacao_oficio:
+          tipo === "EMENDA" ? destinacaoOficio.trim() || null : null,
       };
 
       if (portariaEdicao?.id) {
-        await api.put(`/api/financeiro/pdaf/portarias/${portariaEdicao.id}`, payload);
-        toast.success("Portaria atualizada!");
+        await api.put(
+          `/api/financeiro/pdaf/portarias/${portariaEdicao.id}`,
+          payload
+        );
+        toast.success(
+          ehModo2024
+            ? "Portaria/Emenda do Saldo de 2024 atualizada!"
+            : "Portaria atualizada!"
+        );
       } else {
         await api.post("/api/financeiro/pdaf/portarias", payload);
-        toast.success("Portaria registrada!");
+        toast.success(
+          ehModo2024
+            ? "Portaria/Emenda vinculada ao Saldo Reprogramado de 2024!"
+            : "Portaria registrada!"
+        );
       }
 
       if (onSalvo) await onSalvo();
@@ -127,15 +170,27 @@ export default function ModalPortariaPdaf({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
       <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
-        <div className="px-6 py-4 bg-blue-900 text-white flex items-center justify-between shrink-0">
+        <div
+          className={`px-6 py-4 text-white flex items-center justify-between shrink-0 ${
+            ehModo2024 ? "bg-amber-800" : "bg-blue-900"
+          }`}
+        >
           <div className="flex items-center gap-3">
-            <DocumentTextIcon className="w-6 h-6 text-blue-200" />
+            <DocumentTextIcon className="w-6 h-6 text-white/80" />
             <div>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-blue-200">
-                PDAF • Exercício {exercicio}
+              <span className="text-[11px] font-bold uppercase tracking-wider text-white/80">
+                {ehModo2024
+                  ? "PDAF • Marco Zero 2025 (Origem Anterior a 2025)"
+                  : `PDAF • Exercício ${exercicio}`}
               </span>
               <h2 className="text-lg font-bold">
-                {portariaEdicao ? "Editar Portaria" : "Cadastrar Portaria de Recurso"}
+                {ehModo2024
+                  ? portariaEdicao
+                    ? "Editar Portaria / Emenda do Saldo de 2024"
+                    : "Informar Portaria / Emenda do Saldo de 2024"
+                  : portariaEdicao
+                  ? "Editar Portaria"
+                  : "Cadastrar Portaria de Recurso"}
               </h2>
             </div>
           </div>
@@ -149,6 +204,18 @@ export default function ModalPortariaPdaf({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4 flex-1">
+          {/* Aviso contextual quando estiver no modo exclusivo Saldo Reprogramado 2024 */}
+          {ehModo2024 && (
+            <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-950 leading-relaxed">
+              <strong>Saldo Oriundo de 2024:</strong> informe abaixo a{" "}
+              <strong>Portaria Ordinária</strong> ou{" "}
+              <strong>Emenda Parlamentar</strong> publicada{" "}
+              <strong>antes de 01/01/2025</strong> e registre exatamente o valor
+              remanescente de <strong>Custeio</strong> e/ou{" "}
+              <strong>Capital</strong> existente em 31/12/2024.
+            </div>
+          )}
+
           {/* Seleção de Tipo: Ordinário vs Emenda */}
           <div className="grid grid-cols-2 gap-3">
             {[
@@ -170,41 +237,24 @@ export default function ModalPortariaPdaf({
             ))}
           </div>
 
-          {/* Origem do Crédito: Saldo Reprogramado do Ano Anterior vs Liberação Nova */}
-          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-2.5">
-            <label className="flex items-center gap-2.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={ehReprogramado}
-                onChange={(e) => {
-                  setEhReprogramado(e.target.checked);
-                  if (e.target.checked) setTrimestreEntrada(1);
-                }}
-                className="w-4 h-4 rounded text-blue-600"
-              />
-              <span className="text-xs sm:text-sm font-bold text-slate-800">
-                Saldo reprogramado de exercício anterior (entra na abertura do 1º Trimestre/{exercicio})
+          {/* Trimestre de entrada apenas para portarias normais do próprio exercício */}
+          {!ehModo2024 && (
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs font-bold text-slate-700">
+                Trimestre de liberação do recurso em {exercicio}:
               </span>
-            </label>
-
-            {!ehReprogramado && (
-              <div className="flex items-center gap-3 pt-1">
-                <span className="text-xs font-semibold text-slate-600">
-                  Trimestre de entrada do recurso em {exercicio}:
-                </span>
-                <select
-                  value={trimestreEntrada}
-                  onChange={(e) => setTrimestreEntrada(Number(e.target.value))}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-900"
-                >
-                  <option value={1}>1º Trimestre (Jan–Mar)</option>
-                  <option value={2}>2º Trimestre (Abr–Jun)</option>
-                  <option value={3}>3º Trimestre (Jul–Set)</option>
-                  <option value={4}>4º Trimestre (Out–Dez)</option>
-                </select>
-              </div>
-            )}
-          </div>
+              <select
+                value={trimestreEntrada}
+                onChange={(e) => setTrimestreEntrada(Number(e.target.value))}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-900"
+              >
+                <option value={1}>1º Trimestre (Jan–Mar)</option>
+                <option value={2}>2º Trimestre (Abr–Jun)</option>
+                <option value={3}>3º Trimestre (Jul–Set)</option>
+                <option value={4}>4º Trimestre (Out–Dez)</option>
+              </select>
+            </div>
+          )}
 
           {/* Número, Data e Rótulo */}
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
@@ -216,7 +266,7 @@ export default function ModalPortariaPdaf({
                 type="text"
                 value={numeroPortaria}
                 onChange={(e) => setNumeroPortaria(e.target.value)}
-                placeholder="Ex.: 122/2026"
+                placeholder={ehModo2024 ? "Ex.: 180/2024" : `Ex.: 122/${exercicio}`}
                 required
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold text-slate-900 focus:border-blue-600 focus:outline-none"
               />
@@ -224,11 +274,13 @@ export default function ModalPortariaPdaf({
 
             <div className="sm:col-span-4">
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Data de Publicação
+                {ehModo2024 ? "Data da Portaria (< 2025) *" : "Data de Publicação"}
               </label>
               <input
                 type="date"
                 value={dataPortaria}
+                max={ehModo2024 ? "2024-12-31" : undefined}
+                required={ehModo2024}
                 onChange={(e) => setDataPortaria(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               />
@@ -252,7 +304,9 @@ export default function ModalPortariaPdaf({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-3.5">
               <label className="block text-xs font-extrabold uppercase text-blue-900 mb-1">
-                {ehReprogramado ? `Saldo Custeio Reprogramado (R$)` : `Crédito Custeio (R$)`}
+                {ehModo2024
+                  ? "Saldo Custeio Reprogramado de 2024 (R$)"
+                  : "Crédito Custeio (R$)"}
               </label>
               <input
                 type="text"
@@ -266,7 +320,9 @@ export default function ModalPortariaPdaf({
 
             <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3.5">
               <label className="block text-xs font-extrabold uppercase text-emerald-900 mb-1">
-                {ehReprogramado ? `Saldo Capital Reprogramado (R$)` : `Crédito Capital (R$)`}
+                {ehModo2024
+                  ? "Saldo Capital Reprogramado de 2024 (R$)"
+                  : "Crédito Capital (R$)"}
               </label>
               <input
                 type="text"
@@ -308,7 +364,11 @@ export default function ModalPortariaPdaf({
                     type="text"
                     value={processoSeiLiberacao}
                     onChange={(e) => setProcessoSeiLiberacao(e.target.value)}
-                    placeholder="Ex.: 00080-00012345/2026-00"
+                    placeholder={
+                      ehModo2024
+                        ? "Ex.: 00080-00012345/2024-00"
+                        : `Ex.: 00080-00012345/${exercicio}-00`
+                    }
                     className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                   />
                 </div>
@@ -322,6 +382,7 @@ export default function ModalPortariaPdaf({
                   <input
                     type="date"
                     value={dataPagamentoCredito}
+                    max={ehModo2024 ? "2024-12-31" : undefined}
                     onChange={(e) => setDataPagamentoCredito(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                   />
@@ -345,8 +406,10 @@ export default function ModalPortariaPdaf({
 
           <div className="pt-3 flex items-center justify-between border-t border-slate-100">
             <span className="text-xs text-slate-600">
-              Total da Portaria:{" "}
-              <strong className="text-slate-900 text-sm">{formatBRL(totalPortaria)}</strong>
+              {ehModo2024 ? "Saldo Reprogramado desta Portaria:" : "Total da Portaria:"}{" "}
+              <strong className="text-slate-900 text-sm">
+                {formatBRL(totalPortaria)}
+              </strong>
             </span>
 
             <div className="flex items-center gap-2.5">
@@ -362,7 +425,13 @@ export default function ModalPortariaPdaf({
                 disabled={salvando}
                 className="px-5 py-2 rounded-xl text-sm font-bold text-white bg-green-600 hover:bg-green-700 disabled:opacity-50 shadow-sm cursor-pointer"
               >
-                {salvando ? "Salvando..." : portariaEdicao ? "Salvar Alterações" : "Cadastrar Portaria"}
+                {salvando
+                  ? "Salvando..."
+                  : portariaEdicao
+                  ? "Salvar Alterações"
+                  : ehModo2024
+                  ? "Vincular ao Saldo de 2024"
+                  : "Cadastrar Portaria"}
               </button>
             </div>
           </div>

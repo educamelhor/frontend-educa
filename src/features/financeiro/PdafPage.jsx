@@ -2,9 +2,11 @@
 // ============================================================================
 // EDUCA.MELHOR — Módulo Financeiro > Prestação de Contas PDAF (Padrão CLEAN + MODULAR)
 // Fluxo progressivo e intuitivo (espelhando Conselho de Classe):
-//   Passo A: Selecionar o Exercício e clicar no Trimestre (1º, 2º, 3º ou 4º)
+//   Passo A: Selecionar o Exercício (Marco Zero = 2025) e clicar no Trimestre (1º..4º)
 //   Passo B: Visualizar os 4 Saldos do Trimestre e escolher a etapa modular:
-//            [1. Portarias & Emendas] [2. Rendimentos] [3. Despesas] [4. Envio UNIAG]
+//            - Exclusivo em 2025 / 1º Trimestre: [0. Saldo Reprogramado 2024]
+//            - Em todos os trimestres: [1. Portarias & Emendas] [2. Rendimentos]
+//              [3. Despesas Realizadas] [4. Espelho & Envio UNIAG]
 //   Passo C: Executar a ação limpa apenas da etapa selecionada
 // ============================================================================
 
@@ -23,6 +25,7 @@ import {
   LockClosedIcon,
   LockOpenIcon,
   ArrowDownTrayIcon,
+  BanknotesIcon,
 } from "@heroicons/react/24/outline";
 import api from "../../services/api";
 import {
@@ -35,6 +38,8 @@ import {
 import ModalUexPdaf from "./ModalUexPdaf";
 import ModalPortariaPdaf from "./ModalPortariaPdaf";
 import ModalDespesaPdaf from "./ModalDespesaPdaf";
+
+const ANO_MARCO_ZERO = 2025;
 
 const STATUS_META = {
   EM_ELABORACAO: {
@@ -76,29 +81,38 @@ export default function PdafPage() {
   const anoCorrente = new Date().getFullYear();
 
   const [exercicio, setExercicio] = useState(anoCorrente);
-  const [exerciciosDisponiveis, setExerciciosDisponiveis] = useState([
-    anoCorrente + 1,
-    anoCorrente,
-    anoCorrente - 1,
-  ]);
+  const [exerciciosDisponiveis, setExerciciosDisponiveis] = useState(() => {
+    const lista = [];
+    for (let a = anoCorrente + 1; a >= ANO_MARCO_ZERO; a--) {
+      lista.push(a);
+    }
+    return lista;
+  });
   const [dados, setDados] = useState(null);
   const [carregando, setCarregando] = useState(true);
 
   // Navegação Progressiva Clean + Modular
   const [trimestreSelecionado, setTrimestreSelecionado] = useState(null); // 1 | 2 | 3 | 4 | null
-  const [etapaAtiva, setEtapaAtiva] = useState(null); // "portarias" | "rendimentos" | "despesas" | "envio" | null
+  const [etapaAtiva, setEtapaAtiva] = useState(null); // "reprogramado_2024" | "portarias" | "rendimentos" | "despesas" | "envio" | null
 
   // Modais
   const [modalUexOpen, setModalUexOpen] = useState(false);
-  const [modalPortaria, setModalPortaria] = useState({ aberto: false, item: null });
+  const [modalPortaria, setModalPortaria] = useState({
+    aberto: false,
+    item: null,
+    modoReprogramado2024: false,
+  });
   const [modalDespesa, setModalDespesa] = useState({
     aberto: false,
     item: null,
     rateio: false,
   });
 
-  // Estado local da etapa 2 (Rendimentos do Trimestre)
-  const [rendBaseZeroStr, setRendBaseZeroStr] = useState("");
+  // Estado local da etapa 0 (Rendimento Reprogramado de 2024 — exclusivo de 2025 / 1º Tri)
+  const [rendReprog2024Str, setRendReprog2024Str] = useState("");
+  const [salvandoRend2024, setSalvandoRend2024] = useState(false);
+
+  // Estado local da etapa 2 (Rendimentos Mensais do Trimestre)
   const [rendMesesStr, setRendMesesStr] = useState({});
   const [salvandoRend, setSalvandoRend] = useState(false);
 
@@ -143,10 +157,13 @@ export default function PdafPage() {
     ? dados?.trimestres?.[trimestreSelecionado] || null
     : null;
 
+  const ehMarcoZeroTri1 =
+    Number(exercicio) === ANO_MARCO_ZERO && trimestreSelecionado === 1;
+
   // Hidrata inputs de rendimentos e SEI ao selecionar trimestre
   useEffect(() => {
     if (!dadosTri || !dados) return;
-    setRendBaseZeroStr(numberToMoedaInput(dados.rendimentos_mensais?.[0] || 0));
+    setRendReprog2024Str(numberToMoedaInput(dados.rendimentos_mensais?.[0] || 0));
     const mapM = {};
     for (const m of dadosTri.rendimentos?.meses || []) {
       mapM[m.mes] = numberToMoedaInput(m.valor || 0);
@@ -156,10 +173,43 @@ export default function PdafPage() {
     setObservacoesEscola(dadosTri.prestacao?.observacoes_escola || "");
   }, [trimestreSelecionado, dados, dadosTri]);
 
+  // Garante que a aba exclusiva de 2024 nunca permaneça ativa fora de 2025 / 1º Tri
+  useEffect(() => {
+    if (!ehMarcoZeroTri1 && etapaAtiva === "reprogramado_2024") {
+      setEtapaAtiva(null);
+    }
+  }, [ehMarcoZeroTri1, etapaAtiva]);
+
   const handleSelecionarTrimestre = (tri) => {
     setTrimestreSelecionado(tri);
     setEtapaAtiva(null);
   };
+
+  async function handleSalvarRendimento2024(e) {
+    e.preventDefault();
+    if (!ehMarcoZeroTri1) return;
+    setSalvandoRend2024(true);
+    try {
+      await api.put("/api/financeiro/pdaf/rendimentos", {
+        exercicio: ANO_MARCO_ZERO,
+        itens: [
+          {
+            mes: 0,
+            valor: parseMoedaInput(rendReprog2024Str),
+          },
+        ],
+      });
+      toast.success("Saldo de Rendimento de 2024 salvo com sucesso!");
+      await carregarPdaf(exercicio);
+    } catch (err) {
+      toast.error(
+        err?.response?.data?.message ||
+          "Erro ao salvar o Saldo de Rendimento de 2024."
+      );
+    } finally {
+      setSalvandoRend2024(false);
+    }
+  }
 
   async function handleSalvarRendimentos(e) {
     e.preventDefault();
@@ -170,17 +220,11 @@ export default function PdafPage() {
         mes: m.mes,
         valor: parseMoedaInput(rendMesesStr[m.mes] || ""),
       }));
-      if (trimestreSelecionado === 1) {
-        itens.unshift({
-          mes: 0,
-          valor: parseMoedaInput(rendBaseZeroStr),
-        });
-      }
       await api.put("/api/financeiro/pdaf/rendimentos", {
         exercicio,
         itens,
       });
-      toast.success("Rendimentos do trimestre salvos!");
+      toast.success("Rendimentos mensais do trimestre salvos!");
       await carregarPdaf(exercicio);
     } catch (err) {
       toast.error(err?.response?.data?.message || "Erro ao salvar rendimentos.");
@@ -279,7 +323,7 @@ export default function PdafPage() {
       link.remove();
       window.URL.revokeObjectURL(url);
       toast.success("Planilha oficial (.xlsx) gerada com sucesso!");
-    } catch (err) {
+    } catch {
       toast.error("Erro ao baixar a planilha oficial do exercício.");
     } finally {
       setBaixandoPlanilha(false);
@@ -288,9 +332,59 @@ export default function PdafPage() {
 
   const uex = dados?.uex || {};
   const portariasCadastradas = dados?.portarias || [];
+  const reprogramado2024 = dados?.reprogramado_2024 || {
+    custeio: 0,
+    capital: 0,
+    rendimento: 0,
+    total: 0,
+    portarias: [],
+  };
+  const portarias2024 = reprogramado2024.portarias || [];
+
   const bloqueado = Boolean(dadosTri?.bloqueado_edicao);
   const statusAtualMeta =
     STATUS_META[dadosTri?.status || "EM_ELABORACAO"] || STATUS_META.EM_ELABORACAO;
+
+  const chipsEtapas = ehMarcoZeroTri1
+    ? [
+        {
+          key: "reprogramado_2024",
+          label: "0. Saldo Reprogramado 2024",
+          especial2024: true,
+        },
+        ...MODULOS_TRIMESTRE,
+      ]
+    : MODULOS_TRIMESTRE;
+
+  function renderizarSeloOrigemLinha(l) {
+    if (l.origem_credito?.startsWith("SALDO_TRI_")) {
+      return (
+        <span className="text-[10px] font-bold text-blue-700 block">
+          ↩ Saldo transportado do {trimestreSelecionado - 1}º Trimestre
+        </span>
+      );
+    }
+    if (l.origem_credito?.startsWith("SALDO_ANO_")) {
+      const anoAnt = l.ano_transporte_origem || exercicio - 1;
+      return (
+        <span className="text-[10px] font-bold text-indigo-700 block">
+          ↩ Saldo transportado automaticamente do Exercício {anoAnt}
+        </span>
+      );
+    }
+    if (
+      l.origem_credito === "REPROGRAMADO_2024" ||
+      l.origem_credito === "REPROGRAMADO_ANO_ANTERIOR"
+    ) {
+      return (
+        <span className="text-[10px] font-bold text-amber-700 block">
+          ↩ Saldo reprogramado de 2024
+          {l.data_portaria ? ` • Portaria de ${formatDataBR(l.data_portaria)}` : ""}
+        </span>
+      );
+    }
+    return null;
+  }
 
   return (
     <div className="p-6 max-w-7xl mx-auto">
@@ -391,7 +485,7 @@ export default function PdafPage() {
       </div>
 
       {/* ══════════════════════════════════════════════════════════════════════
-          NÍVEL 2 (MODULAR): SALDOS DO TRIMESTRE + 4 CHIPS DE ETAPAS
+          NÍVEL 2 (MODULAR): SALDOS DO TRIMESTRE + CHIPS DE ETAPAS
          ══════════════════════════════════════════════════════════════════════ */}
       {trimestreSelecionado && dadosTri && (
         <div className="space-y-7">
@@ -454,12 +548,14 @@ export default function PdafPage() {
             ))}
           </div>
 
-          {/* 4 Chips Modulares das Etapas (Estilo idêntico às Turmas do Conselho de Classe) */}
-          <div className="flex flex-wrap justify-center gap-4">
-            {MODULOS_TRIMESTRE.map((mod) => {
+          {/* Chips Modulares das Etapas (5 chips apenas em 2025/1º Tri; 4 chips nos demais) */}
+          <div className="flex flex-wrap justify-center gap-3.5">
+            {chipsEtapas.map((mod) => {
               const selecionado = etapaAtiva === mod.key;
               let contador = "";
-              if (mod.key === "portarias") {
+              if (mod.key === "reprogramado_2024") {
+                contador = ` (${portarias2024.length})`;
+              } else if (mod.key === "portarias") {
                 const n =
                   (dadosTri.ordinario?.linhas?.length || 0) +
                   (dadosTri.emendas?.linhas?.length || 0);
@@ -472,9 +568,11 @@ export default function PdafPage() {
                 <div
                   key={mod.key}
                   onClick={() => setEtapaAtiva(mod.key)}
-                  className={`bg-gradient-to-b from-blue-200 to-blue-50 rounded-lg px-6 py-3 shadow-md cursor-pointer hover:shadow-xl transition-transform hover:scale-105 text-center font-bold text-blue-900 text-sm sm:text-base flex items-center justify-center whitespace-nowrap ${
-                    selecionado ? "ring-2 ring-green-600" : ""
-                  }`}
+                  className={`rounded-lg px-5 py-3 shadow-md cursor-pointer hover:shadow-xl transition-transform hover:scale-105 text-center font-bold text-sm sm:text-base flex items-center justify-center whitespace-nowrap ${
+                    mod.especial2024
+                      ? "bg-gradient-to-b from-amber-200 to-amber-50 text-amber-950 border border-amber-300"
+                      : "bg-gradient-to-b from-blue-200 to-blue-50 text-blue-900"
+                  } ${selecionado ? "ring-2 ring-green-600" : ""}`}
                 >
                   {mod.label}
                   {contador}
@@ -486,6 +584,260 @@ export default function PdafPage() {
           {/* ══════════════════════════════════════════════════════════════════
               NÍVEL 3: CONTEÚDO FOCADO APENAS DA ETAPA SELECIONADA
              ══════════════════════════════════════════════════════════════════ */}
+
+          {/* ── ETAPA 0 (EXCLUSIVA DE 2025 / 1º TRIMESTRE): SALDO REPROGRAMADO DE 2024 ── */}
+          {ehMarcoZeroTri1 && etapaAtiva === "reprogramado_2024" && (
+            <div className="bg-white rounded-xl shadow-md p-6 space-y-6 border-2 border-amber-200">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
+                <div>
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-amber-100 text-amber-900 border border-amber-300 mb-1.5">
+                    Marco Zero • Exclusivo 2025 (1º Trimestre)
+                  </span>
+                  <h2 className="text-xl sm:text-2xl font-bold text-blue-900">
+                    Saldo Reprogramado de 2024 (Custeio, Capital e Rendimento)
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-3xl">
+                    Informe abaixo as <strong>Portarias & Emendas anteriores a 2025</strong>{" "}
+                    que identificam o saldo remanescente de <strong>Custeio</strong> e{" "}
+                    <strong>Capital</strong> vindo de 2024, além do{" "}
+                    <strong>Saldo de Rendimento de 2024</strong>. Esses valores já ficam
+                    vinculados aos lançamentos de 2025.
+                  </p>
+                </div>
+
+                <span
+                  className={`text-xs font-bold px-3 py-1 rounded-full border ${statusAtualMeta.badge}`}
+                >
+                  {statusAtualMeta.label}
+                </span>
+              </div>
+
+              {/* 4 Cards de Conferência do Saldo Oriundo de 2024 */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <div className="rounded-xl bg-blue-50/70 border border-blue-200 p-3.5 text-center">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-blue-800">
+                    Custeio 2024 (Portarias/Emendas)
+                  </div>
+                  <div className="text-lg font-extrabold text-blue-950 mt-1">
+                    {formatBRL(reprogramado2024.custeio || 0)}
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-3.5 text-center">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-800">
+                    Capital 2024 (Portarias/Emendas)
+                  </div>
+                  <div className="text-lg font-extrabold text-emerald-950 mt-1">
+                    {formatBRL(reprogramado2024.capital || 0)}
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-amber-50/80 border border-amber-200 p-3.5 text-center">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-900">
+                    Rendimento 2024 (Aplicação)
+                  </div>
+                  <div className="text-lg font-extrabold text-amber-950 mt-1">
+                    {formatBRL(reprogramado2024.rendimento || 0)}
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-slate-900 text-white p-3.5 text-center shadow-sm">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
+                    Total Reprogramado de 2024
+                  </div>
+                  <div className="text-lg font-extrabold text-white mt-1">
+                    {formatBRL(reprogramado2024.total || 0)}
+                  </div>
+                </div>
+              </div>
+
+              {/* Parte A: Portarias & Emendas Anteriores a 2025 (Custeio e Capital de 2024) */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
+                      1. Portarias & Emendas Anteriores a 2025 (Saldo de Custeio e Capital de 2024)
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Cada portaria/emenda cadastrada aqui habilita o respectivo saldo de 2024 na aba de Despesas Realizadas.
+                    </p>
+                  </div>
+
+                  {!bloqueado && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setModalPortaria({
+                          aberto: true,
+                          item: null,
+                          modoReprogramado2024: true,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold bg-amber-600 hover:bg-amber-700 text-white shadow-sm transition cursor-pointer"
+                    >
+                      <PlusIcon className="w-4 h-4" />
+                      INFORMAR PORTARIA / EMENDA (&lt; 2025)
+                    </button>
+                  )}
+                </div>
+
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-left border-collapse min-w-[820px] text-xs sm:text-sm">
+                    <thead>
+                      <tr className="bg-slate-800 text-white text-[11px] font-bold uppercase">
+                        <th className="py-2.5 px-3">Categoria</th>
+                        <th className="py-2.5 px-3">Nº Portaria</th>
+                        <th className="py-2.5 px-3">Data (&lt; 2025)</th>
+                        <th className="py-2.5 px-3">Descrição / Parlamentar</th>
+                        <th className="py-2.5 px-3 text-right">Saldo Custeio 2024</th>
+                        <th className="py-2.5 px-3 text-right">Saldo Capital 2024</th>
+                        <th className="py-2.5 px-3 text-right bg-amber-900/60">
+                          Total 2024
+                        </th>
+                        {!bloqueado && (
+                          <th className="py-2.5 px-3 text-center">Ações</th>
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {portarias2024.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={bloqueado ? 7 : 8}
+                            className="py-7 text-center text-slate-400"
+                          >
+                            Nenhuma Portaria ou Emenda anterior a 2025 registrada ainda para o saldo de 2024.
+                          </td>
+                        </tr>
+                      ) : (
+                        portarias2024.map((p) => {
+                          const subTot =
+                            Number(p.credito_custeio || 0) +
+                            Number(p.credito_capital || 0);
+                          return (
+                            <tr key={p.id} className="hover:bg-amber-50/30">
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                                    p.tipo === "EMENDA"
+                                      ? "bg-violet-50 text-violet-800 border-violet-200"
+                                      : "bg-blue-50 text-blue-800 border-blue-200"
+                                  }`}
+                                >
+                                  {p.tipo === "EMENDA"
+                                    ? "Emenda Parlamentar"
+                                    : "PDAF Ordinário"}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 font-mono font-bold text-slate-900">
+                                {p.numero_portaria}
+                              </td>
+                              <td className="py-2.5 px-3 whitespace-nowrap font-medium text-slate-700">
+                                {formatDataBR(p.data_portaria)}
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <div className="font-semibold text-slate-800">
+                                  {p.titulo_portaria || `PORT ${p.numero_portaria}`}
+                                </div>
+                                {p.deputado && (
+                                  <div className="text-[11px] text-violet-700 font-semibold">
+                                    Dep.: {p.deputado}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-bold text-blue-900">
+                                {formatBRL(p.credito_custeio)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-bold text-emerald-900">
+                                {formatBRL(p.credito_capital)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-extrabold bg-amber-50/70 text-amber-950">
+                                {formatBRL(subTot)}
+                              </td>
+                              {!bloqueado && (
+                                <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setModalPortaria({
+                                        aberto: true,
+                                        item: p,
+                                        modoReprogramado2024: true,
+                                      })
+                                    }
+                                    className="p-1.5 text-slate-500 hover:text-blue-700 cursor-pointer"
+                                    title="Editar Portaria 2024"
+                                  >
+                                    <PencilSquareIcon className="w-4 h-4 inline" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleExcluirPortaria(
+                                        p.id,
+                                        p.numero_portaria
+                                      )
+                                    }
+                                    className="p-1.5 text-slate-500 hover:text-rose-600 cursor-pointer"
+                                    title="Excluir Portaria 2024"
+                                  >
+                                    <TrashIcon className="w-4 h-4 inline" />
+                                  </button>
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Parte B: Saldo de Rendimento Reprogramado de 2024 */}
+              <form
+                onSubmit={handleSalvarRendimento2024}
+                className="rounded-2xl bg-amber-50/70 border border-amber-200 p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4"
+              >
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-amber-100 border border-amber-300 text-amber-800 flex items-center justify-center shrink-0 mt-0.5">
+                    <BanknotesIcon className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-extrabold uppercase tracking-wider text-amber-950">
+                      2. Saldo de Rendimento Reprogramado de 2024 (R$)
+                    </h3>
+                    <p className="text-xs text-amber-900/90 mt-0.5">
+                      Valor remanescente de rendimentos de aplicação financeira em 31/12/2024 transferido para abertura de 2025.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    disabled={bloqueado}
+                    value={rendReprog2024Str}
+                    onChange={(e) =>
+                      setRendReprog2024Str(maskMoedaInput(e.target.value))
+                    }
+                    placeholder="0,00"
+                    className="w-44 rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-sm font-extrabold text-right text-slate-900 disabled:bg-slate-100 focus:border-amber-600 focus:outline-none"
+                  />
+                  {!bloqueado && (
+                    <button
+                      type="submit"
+                      disabled={salvandoRend2024}
+                      className="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold text-white bg-green-600 hover:bg-green-700 disabled:opacity-50 shadow-sm transition cursor-pointer"
+                    >
+                      {salvandoRend2024 ? "Salvando..." : "Salvar Rendimento 2024"}
+                    </button>
+                  )}
+                </div>
+              </form>
+            </div>
+          )}
 
           {/* ── ETAPA 1: PORTARIAS & EMENDAS ── */}
           {etapaAtiva === "portarias" && (
@@ -499,12 +851,16 @@ export default function PdafPage() {
                     <button
                       type="button"
                       onClick={() =>
-                        setModalPortaria({ aberto: true, item: null })
+                        setModalPortaria({
+                          aberto: true,
+                          item: null,
+                          modoReprogramado2024: false,
+                        })
                       }
                       className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold border-2 border-blue-500 bg-blue-50 text-blue-700 hover:bg-blue-600 hover:text-white transition cursor-pointer"
                     >
                       <PlusIcon className="w-4 h-4" />
-                      NOVA PORTARIA / EMENDA
+                      NOVA PORTARIA / EMENDA ({exercicio})
                     </button>
                   )}
                 </div>
@@ -560,6 +916,7 @@ export default function PdafPage() {
                           const cadOriginal = portariasCadastradas.find(
                             (p) => p.id === l.portaria_id
                           );
+                          const veioDeAnoAnterior = Boolean(l.eh_transporte_anual);
                           return (
                             <tr key={l.portaria_id} className="hover:bg-slate-50">
                               <td className="py-2.5 px-3 font-mono font-bold text-slate-900">
@@ -569,16 +926,7 @@ export default function PdafPage() {
                                 <div className="font-semibold text-slate-800">
                                   {l.titulo_portaria}
                                 </div>
-                                {l.origem_credito.startsWith("SALDO_TRI_") && (
-                                  <span className="text-[10px] font-bold text-blue-700">
-                                    ↩ Saldo transportado do {trimestreSelecionado - 1}º Trimestre
-                                  </span>
-                                )}
-                                {l.origem_credito === "REPROGRAMADO_ANO_ANTERIOR" && (
-                                  <span className="text-[10px] font-bold text-amber-700">
-                                    ↩ Saldo reprogramado do exercício anterior
-                                  </span>
-                                )}
+                                {renderizarSeloOrigemLinha(l)}
                               </td>
                               <td className="py-2.5 px-3 text-right">
                                 {formatBRL(l.credito_custeio)}
@@ -603,32 +951,43 @@ export default function PdafPage() {
                               </td>
                               {!bloqueado && (
                                 <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setModalPortaria({
-                                        aberto: true,
-                                        item: cadOriginal,
-                                      })
-                                    }
-                                    className="p-1.5 text-slate-500 hover:text-blue-700 cursor-pointer"
-                                    title="Editar Portaria"
-                                  >
-                                    <PencilSquareIcon className="w-4 h-4 inline" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleExcluirPortaria(
-                                        l.portaria_id,
-                                        l.numero_portaria
-                                      )
-                                    }
-                                    className="p-1.5 text-slate-500 hover:text-rose-600 cursor-pointer"
-                                    title="Excluir Portaria"
-                                  >
-                                    <TrashIcon className="w-4 h-4 inline" />
-                                  </button>
+                                  {veioDeAnoAnterior ? (
+                                    <span className="text-[11px] font-semibold text-slate-400">
+                                      Exercício {l.exercicio_origem}
+                                    </span>
+                                  ) : (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setModalPortaria({
+                                            aberto: true,
+                                            item: cadOriginal,
+                                            modoReprogramado2024: Boolean(
+                                              cadOriginal?.eh_reprogramado
+                                            ),
+                                          })
+                                        }
+                                        className="p-1.5 text-slate-500 hover:text-blue-700 cursor-pointer"
+                                        title="Editar Portaria"
+                                      >
+                                        <PencilSquareIcon className="w-4 h-4 inline" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleExcluirPortaria(
+                                            l.portaria_id,
+                                            l.numero_portaria
+                                          )
+                                        }
+                                        className="p-1.5 text-slate-500 hover:text-rose-600 cursor-pointer"
+                                        title="Excluir Portaria"
+                                      >
+                                        <TrashIcon className="w-4 h-4 inline" />
+                                      </button>
+                                    </>
+                                  )}
                                 </td>
                               )}
                             </tr>
@@ -715,6 +1074,7 @@ export default function PdafPage() {
                           const cadOriginal = portariasCadastradas.find(
                             (p) => p.id === l.portaria_id
                           );
+                          const veioDeAnoAnterior = Boolean(l.eh_transporte_anual);
                           return (
                             <tr key={l.portaria_id} className="hover:bg-slate-50">
                               <td className="py-2.5 px-3 font-mono font-bold text-slate-900">
@@ -729,6 +1089,7 @@ export default function PdafPage() {
                                     Dep.: {l.deputado}
                                   </div>
                                 )}
+                                {renderizarSeloOrigemLinha(l)}
                               </td>
                               <td className="py-2.5 px-3 text-right">
                                 {formatBRL(l.credito_custeio)}
@@ -753,30 +1114,41 @@ export default function PdafPage() {
                               </td>
                               {!bloqueado && (
                                 <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setModalPortaria({
-                                        aberto: true,
-                                        item: cadOriginal,
-                                      })
-                                    }
-                                    className="p-1.5 text-slate-500 hover:text-blue-700 cursor-pointer"
-                                  >
-                                    <PencilSquareIcon className="w-4 h-4 inline" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleExcluirPortaria(
-                                        l.portaria_id,
-                                        l.numero_portaria
-                                      )
-                                    }
-                                    className="p-1.5 text-slate-500 hover:text-rose-600 cursor-pointer"
-                                  >
-                                    <TrashIcon className="w-4 h-4 inline" />
-                                  </button>
+                                  {veioDeAnoAnterior ? (
+                                    <span className="text-[11px] font-semibold text-slate-400">
+                                      Exercício {l.exercicio_origem}
+                                    </span>
+                                  ) : (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setModalPortaria({
+                                            aberto: true,
+                                            item: cadOriginal,
+                                            modoReprogramado2024: Boolean(
+                                              cadOriginal?.eh_reprogramado
+                                            ),
+                                          })
+                                        }
+                                        className="p-1.5 text-slate-500 hover:text-blue-700 cursor-pointer"
+                                      >
+                                        <PencilSquareIcon className="w-4 h-4 inline" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleExcluirPortaria(
+                                            l.portaria_id,
+                                            l.numero_portaria
+                                          )
+                                        }
+                                        className="p-1.5 text-slate-500 hover:text-rose-600 cursor-pointer"
+                                      >
+                                        <TrashIcon className="w-4 h-4 inline" />
+                                      </button>
+                                    </>
+                                  )}
                                 </td>
                               )}
                             </tr>
@@ -830,27 +1202,37 @@ export default function PdafPage() {
 
               <form onSubmit={handleSalvarRendimentos} className="space-y-4">
                 {trimestreSelecionado === 1 ? (
-                  <div className="rounded-xl bg-amber-50/70 border border-amber-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <div className="text-xs font-extrabold uppercase text-amber-900">
-                        Saldo de Rendimentos Reprogramado ({exercicio - 1})
+                  Number(exercicio) === ANO_MARCO_ZERO ? (
+                    <div className="rounded-xl bg-amber-50/70 border border-amber-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-extrabold uppercase text-amber-900">
+                          ↩ Saldo de Rendimentos Reprogramado de 2024
+                        </div>
+                        <p className="text-xs text-amber-800 mt-0.5">
+                          Registrado em{" "}
+                          <button
+                            type="button"
+                            onClick={() => setEtapaAtiva("reprogramado_2024")}
+                            className="font-extrabold underline hover:text-amber-950 cursor-pointer"
+                          >
+                            0. Saldo Reprogramado 2024
+                          </button>
+                        </p>
                       </div>
-                      <p className="text-xs text-amber-800">
-                        Valor acumulado de rendimentos vindo do exercício anterior
-                      </p>
+                      <strong className="text-base font-extrabold text-amber-950">
+                        {formatBRL(dadosTri.rendimentos?.saldo_anterior || 0)}
+                      </strong>
                     </div>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      disabled={bloqueado}
-                      value={rendBaseZeroStr}
-                      onChange={(e) =>
-                        setRendBaseZeroStr(maskMoedaInput(e.target.value))
-                      }
-                      placeholder="0,00"
-                      className="w-full sm:w-44 rounded-xl border border-amber-300 bg-white px-3 py-2 text-sm font-extrabold text-right text-slate-900 disabled:bg-slate-100"
-                    />
-                  </div>
+                  ) : (
+                    <div className="rounded-xl bg-indigo-50/70 border border-indigo-200 p-3.5 flex items-center justify-between gap-3">
+                      <span className="text-xs sm:text-sm font-semibold text-indigo-950">
+                        ↩ Saldo de Rendimentos transportado automaticamente do 4º Trimestre/{exercicio - 1}:
+                      </span>
+                      <strong className="text-sm sm:text-base font-extrabold text-indigo-950">
+                        {formatBRL(dadosTri.rendimentos?.saldo_anterior || 0)}
+                      </strong>
+                    </div>
+                  )
                 ) : (
                   <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 flex items-center justify-between">
                     <span className="text-xs sm:text-sm font-semibold text-slate-700">
@@ -1151,7 +1533,7 @@ export default function PdafPage() {
                     disabled={bloqueado}
                     value={processoSeiPrestacao}
                     onChange={(e) => setProcessoSeiPrestacao(e.target.value)}
-                    placeholder="Ex.: 00080-00099999/2026-11"
+                    placeholder={`Ex.: 00080-00099999/${exercicio}-11`}
                     className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 disabled:bg-slate-100"
                   />
                 </div>
@@ -1225,10 +1607,17 @@ export default function PdafPage() {
 
       <ModalPortariaPdaf
         aberto={modalPortaria.aberto}
-        onFechar={() => setModalPortaria({ aberto: false, item: null })}
+        onFechar={() =>
+          setModalPortaria({
+            aberto: false,
+            item: null,
+            modoReprogramado2024: false,
+          })
+        }
         exercicio={exercicio}
         trimestreSugerido={trimestreSelecionado || 1}
         portariaEdicao={modalPortaria.item}
+        modoReprogramado2024={modalPortaria.modoReprogramado2024}
         onSalvo={() => carregarPdaf(exercicio)}
       />
 

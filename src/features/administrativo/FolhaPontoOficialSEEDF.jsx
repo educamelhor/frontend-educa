@@ -11,7 +11,7 @@
 
 import React, { useMemo } from "react";
 import {
-  normalizarTurno,
+  resolverTurnosFolhaSEEDF,
   CATALOGO_CARGOS_SEEDF,
   FUNCOES_GRATIFICADAS_SEEDF,
 } from "./useAdministrativoData";
@@ -557,38 +557,13 @@ export default function FolhaPontoOficialSEEDF({
     return "";
   }, [servidor.subcargo, servidor.cargo]);
 
-  // Determina os rótulos de Turno Esquerdo e Turno Direito (sempre Matutino -> Vespertino -> Noturno)
-  const turnosCabecalho = useMemo(() => {
-    const tNorm = normalizarTurno(servidor.turno);
-    const temCpip =
-      Array.isArray(servidor.cpip_dias) && servidor.cpip_dias.length > 0;
-    const cpipNoturno =
-      temCpip &&
-      (String(servidor.cpip_turno || "").toLowerCase() === "noturno" ||
-        Object.values(servidor.cpip_turnos_por_dia || {}).some(
-          (v) => String(v || "").toLowerCase() === "noturno"
-        ));
-
-    if (isJornadaDupla || tNorm === "Integral" || temCpip) {
-      if (tNorm === "Noturno" || cpipNoturno) {
-        return { esq: "Vespertino", dir: "Noturno" };
-      }
-      return { esq: "Matutino", dir: "Vespertino" };
-    }
-    if (tNorm === "Vespertino") {
-      return { esq: "Matutino", dir: "Vespertino", ativoApenas: "dir" };
-    }
-    if (tNorm === "Noturno") {
-      return { esq: "Matutino", dir: "Noturno", ativoApenas: "dir" };
-    }
-    return { esq: "Matutino", dir: "Vespertino", ativoApenas: "esq" };
-  }, [
-    servidor.turno,
-    servidor.cpip_dias,
-    servidor.cpip_turno,
-    servidor.cpip_turnos_por_dia,
-    isJornadaDupla,
-  ]);
+  // Determina os rótulos de Turno Esquerdo (1ª coluna) e Turno Direito (2ª coluna):
+  // - Atuação em apenas 1 turno (ex: 20h, 30h, 12x36 ou turno único): sempre na 1ª coluna, 2ª coluna vazia.
+  // - Atuação em 2 turnos (40h): ordem cronológica (Matutino+Vespertino, Matutino+Noturno, Vespertino+Noturno).
+  const turnosCabecalho = useMemo(
+    () => resolverTurnosFolhaSEEDF(servidor),
+    [servidor]
+  );
 
   // Filtra ocorrências do servidor que intersectam o mês de referência
   const inicioMesISO = `${anoStr}-${String(mesNum).padStart(2, "0")}-01`;
@@ -681,57 +656,59 @@ export default function FolhaPontoOficialSEEDF({
         assinaturaEsq = "------------";
         entradaEsq = "------";
         saidaEsq = "------";
-        assinaturaDir = "------------";
-        entradaDir = "------";
-        saidaDir = "------";
-      } else if (infoMapeada && infoMapeada.textoAssinatura) {
-        if (turnosCabecalho.ativoApenas !== "dir") {
-          assinaturaEsq = infoMapeada.textoAssinatura;
-          entradaEsq = "------------";
-          saidaEsq = "------------";
+        if (!turnosCabecalho.unicoTurno) {
+          assinaturaDir = "------------";
+          entradaDir = "------";
+          saidaDir = "------";
         }
-        if (turnosCabecalho.ativoApenas !== "esq") {
+      } else if (infoMapeada && infoMapeada.textoAssinatura) {
+        assinaturaEsq = infoMapeada.textoAssinatura;
+        entradaEsq = "------------";
+        saidaEsq = "------------";
+        if (!turnosCabecalho.unicoTurno) {
           assinaturaDir = infoMapeada.textoAssinatura;
           entradaDir = "------------";
           saidaDir = "------------";
         }
       } else if (!isFimDeSemana) {
         if (preencherHorariosPonto && regPonto) {
-          if (turnosCabecalho.ativoApenas !== "dir") {
-            entradaEsq = regPonto.entrada || "";
-            saidaEsq = regPonto.saida || "";
-          }
-          if (turnosCabecalho.ativoApenas !== "esq") {
-            entradaDir =
-              regPonto.entrada_t2 ||
-              (turnosCabecalho.ativoApenas === "dir" ? regPonto.entrada : "") ||
-              "";
-            saidaDir =
-              regPonto.saida_t2 ||
-              (turnosCabecalho.ativoApenas === "dir" ? regPonto.saida : "") ||
-              "";
+          entradaEsq = regPonto.entrada || "";
+          saidaEsq = regPonto.saida || "";
+          if (!turnosCabecalho.unicoTurno) {
+            entradaDir = regPonto.entrada_t2 || regPonto.entrada_2 || "";
+            saidaDir = regPonto.saida_t2 || regPonto.saida_2 || "";
           }
         }
 
-        // PASSO 26 — Renderização automática de CPIP no turno de coordenação do professor
+        // PASSO 26 — Renderização automática de CPIP no turno correspondente do professor
         if (diasCpipSet.has(dow)) {
-          const turnoAlvo = String(
-            turnosCpipPorDia[dow] || turnoCpipPadrao || "Vespertino"
-          )
-            .trim()
-            .toLowerCase();
-          const esqNorm = String(turnosCabecalho.esq || "Matutino")
-            .trim()
-            .toLowerCase();
-
-          if (turnoAlvo === esqNorm) {
+          if (turnosCabecalho.unicoTurno) {
+            // Turno único: assina sempre na 1ª coluna (2ª coluna permanece vazia)
             assinaturaEsq = "--- CPIP ---";
             entradaEsq = "------------";
             saidaEsq = "------------";
           } else {
-            assinaturaDir = "--- CPIP ---";
-            entradaDir = "------------";
-            saidaDir = "------------";
+            const turnoAlvo = String(
+              turnosCpipPorDia[dow] ||
+                turnoCpipPadrao ||
+                turnosCabecalho.dir ||
+                "Vespertino"
+            )
+              .trim()
+              .toLowerCase();
+            const esqNorm = String(turnosCabecalho.esq || "Matutino")
+              .trim()
+              .toLowerCase();
+
+            if (turnoAlvo === esqNorm) {
+              assinaturaEsq = "--- CPIP ---";
+              entradaEsq = "------------";
+              saidaEsq = "------------";
+            } else {
+              assinaturaDir = "--- CPIP ---";
+              entradaDir = "------------";
+              saidaDir = "------------";
+            }
           }
         }
       }
@@ -774,7 +751,7 @@ export default function FolhaPontoOficialSEEDF({
       const cod = String(m?.codigoSigep || "00219")
         .padStart(5, "0")
         .slice(0, 5);
-      const cargaDigito = isJornadaDupla ? "3" : "1";
+      const cargaDigito = !turnosCabecalho.unicoTurno && isJornadaDupla ? "3" : "1";
       const qtdDias = String(occ.dias || 1).padStart(5, "0").slice(-5);
 
       const iniDia = String(occ.data_inicio || "").slice(8, 10) || "01";

@@ -38,6 +38,7 @@ import {
   ATALHOS_CPIP_SEEDF,
   isServidorElegivelCPIP,
   formatarResumoCPIP,
+  resolverTurnosFolhaSEEDF,
   formatarCPF,
 } from "./useAdministrativoData";
 import FolhaPontoOficialSEEDF from "./FolhaPontoOficialSEEDF";
@@ -804,12 +805,23 @@ export default function RelatoriosTab({
               const diasSelecionados = Array.isArray(servidorEspelho.cpip_dias)
                 ? servidorEspelho.cpip_dias.map(Number).filter((d) => d >= 1 && d <= 5)
                 : [];
-              const turnoPadraoSugerido =
-                servidorEspelho.cpip_turno ||
-                (String(servidorEspelho.turno || "").toLowerCase() === "vespertino"
+              const turnosFolhaEspelho = resolverTurnosFolhaSEEDF(servidorEspelho);
+              const turnoPadraoSugerido = turnosFolhaEspelho.unicoTurno
+                ? turnosFolhaEspelho.esq === "Plantão 12x36"
                   ? "Matutino"
-                  : "Vespertino");
-              const resumoCpipAtual = formatarResumoCPIP(servidorEspelho);
+                  : turnosFolhaEspelho.esq
+                : servidorEspelho.cpip_turno ||
+                  turnosFolhaEspelho.dir ||
+                  "Vespertino";
+              const resumoCpipAtual = formatarResumoCPIP(
+                turnosFolhaEspelho.unicoTurno
+                  ? {
+                      ...servidorEspelho,
+                      cpip_turno: turnoPadraoSugerido,
+                      cpip_turnos_por_dia: {},
+                    }
+                  : servidorEspelho
+              );
 
               const salvarCpipRapida = (novoTurno, novosDias, novoMapa) => {
                 if (!onSalvarServidor) return;
@@ -919,13 +931,21 @@ export default function RelatoriosTab({
                   </div>
 
                   <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 pt-1 border-t border-emerald-300/70">
-                    {/* Badges de Turno */}
+                    {/* Badges de Turno (restritos aos turnos reais de atuação do servidor) */}
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-[11px] font-extrabold uppercase text-emerald-950 mr-1">
                         Turno:
                       </span>
-                      {TURNOS_CPIP_SEEDF.map((t) => {
+                      {TURNOS_CPIP_SEEDF.filter((t) => {
+                        const ativos = [
+                          turnosFolhaEspelho.esq,
+                          turnosFolhaEspelho.dir,
+                        ].filter(Boolean);
+                        return ativos.includes(t.value) || ativos.includes("Plantão 12x36");
+                      }).map((t) => {
                         const sel = turnoPadraoSugerido === t.value;
+                        const colLabel =
+                          t.value === turnosFolhaEspelho.esq ? "1ª Col" : "2ª Col";
                         return (
                           <button
                             key={t.value}
@@ -939,6 +959,15 @@ export default function RelatoriosTab({
                           >
                             <span>{t.icone}</span>
                             <span>{t.shortLabel}</span>
+                            <span
+                              className={`text-[9px] px-1 rounded ${
+                                sel
+                                  ? "bg-white/20 text-white"
+                                  : "bg-emerald-100 text-emerald-900"
+                              }`}
+                            >
+                              {colLabel}
+                            </span>
                           </button>
                         );
                       })}
@@ -951,9 +980,10 @@ export default function RelatoriosTab({
                       </span>
                       {DIAS_SEMANA_CPIP_SEEDF.map((dia) => {
                         const marcado = diasSelecionados.includes(dia.dow);
-                        const turnoDia =
-                          servidorEspelho.cpip_turnos_por_dia?.[dia.dow] ||
-                          turnoPadraoSugerido;
+                        const turnoDia = turnosFolhaEspelho.unicoTurno
+                          ? turnoPadraoSugerido
+                          : servidorEspelho.cpip_turnos_por_dia?.[dia.dow] ||
+                            turnoPadraoSugerido;
                         const siglaTurno =
                           turnoDia === "Matutino"
                             ? "Mat"

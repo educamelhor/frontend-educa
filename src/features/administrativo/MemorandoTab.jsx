@@ -32,7 +32,10 @@ import MemorandoDevolucaoOficialSEEDF, {
   formatarDataBR,
   formatarLocalDataSEEDF,
 } from "./MemorandoDevolucaoOficialSEEDF";
-import { normalizarTurno } from "./useAdministrativoData";
+import {
+  normalizarTurno,
+  resolverTurnosFolhaSEEDF,
+} from "./useAdministrativoData";
 import api from "../../services/api";
 
 const STORAGE_KEY_UNIDADE = "educa_admin_seedf_unidade_cfg_v1";
@@ -136,28 +139,20 @@ function extrairMatriculaLimpa(srv) {
   return m.replace(/\D/g, "") || m;
 }
 
-// Detecta turnos ativos (Mat / Vesp / Not) a partir da jornada e CPIP do servidor
+// Detecta turnos ativos (Mat / Vesp / Not) a partir da jornada e turnos configurados do servidor
 function detectarTurnosServidor(srv) {
   if (!srv) {
     return { mat: true, vesp: true, not: false };
   }
-  const chNum = Number(String(srv.carga_horaria || "40").replace(/\D/g, "")) || 40;
-  const tNorm = normalizarTurno(srv.turno || "Integral");
-  const t1Norm = srv.turno_1 ? normalizarTurno(srv.turno_1) : "";
-  const t2Norm = srv.turno_2 ? normalizarTurno(srv.turno_2) : "";
-  const tCpip = srv.cpip_turno ? normalizarTurno(srv.cpip_turno) : "";
+  const resolvido = resolverTurnosFolhaSEEDF(srv);
+  const col1 = String(resolvido.esq || "").toLowerCase();
+  const col2 = String(resolvido.dir || "").toLowerCase();
+  const mat = col1.includes("mat") || col2.includes("mat");
+  const vesp = col1.includes("vesp") || col2.includes("vesp");
+  const not = col1.includes("not") || col2.includes("not");
 
-  const todosTurnos = [tNorm, t1Norm, t2Norm, tCpip].join(" ");
-  let mat = todosTurnos.includes("Matutino") || tNorm === "Integral";
-  let vesp = todosTurnos.includes("Vespertino") || tNorm === "Integral";
-  let not = todosTurnos.includes("Noturno");
-
-  if (chNum >= 40 && !not) {
-    mat = true;
-    vesp = true;
-  }
   if (!mat && !vesp && !not) {
-    mat = true;
+    return { mat: true, vesp: false, not: false };
   }
   return { mat, vesp, not };
 }

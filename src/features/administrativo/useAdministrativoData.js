@@ -42,11 +42,13 @@ export const CARGAS_HORARIAS = [
 ];
 
 export const TURNOS_TRABALHO = [
-  { value: "Matutino", label: "Matutino" },
-  { value: "Vespertino", label: "Vespertino" },
-  { value: "Integral", label: "Integral (Matutino + Vespertino)" },
-  { value: "Noturno", label: "Noturno" },
-  { value: "Escala 12x36", label: "Plantão 12x36" },
+  { value: "Matutino", label: "Só Matutino (1 Turno)", turnosCount: 1 },
+  { value: "Vespertino", label: "Só Vespertino (1 Turno)", turnosCount: 1 },
+  { value: "Noturno", label: "Só Noturno (1 Turno)", turnosCount: 1 },
+  { value: "Integral", label: "Matutino e Vespertino (2 Turnos)", turnosCount: 2 },
+  { value: "Matutino e Noturno", label: "Matutino e Noturno (2 Turnos)", turnosCount: 2 },
+  { value: "Vespertino e Noturno", label: "Vespertino e Noturno (2 Turnos)", turnosCount: 2 },
+  { value: "Escala 12x36", label: "Plantão 12x36 (1 Turno)", turnosCount: 1 },
 ];
 
 // ============================================================================
@@ -667,11 +669,18 @@ export function formatarCPF(v) {
 export function normalizarTurno(t = "") {
   const s = String(t || "").toLowerCase().trim();
   if (!s) return "";
-  if (s.includes("vesp") || s.includes("tarde")) return "Vespertino";
-  if (s.includes("mat") || s.includes("manh")) return "Matutino";
-  if (s.includes("not") || s.includes("noit")) return "Noturno";
+  const temMat = s.includes("mat") || s.includes("manh");
+  const temVesp = s.includes("vesp") || s.includes("tarde");
+  const temNot = s.includes("not") || s.includes("noit");
+
+  if (temMat && temVesp) return "Integral";
+  if (temMat && temNot) return "Matutino e Noturno";
+  if (temVesp && temNot) return "Vespertino e Noturno";
   if (s.includes("12x36") || s.includes("plant")) return "Escala 12x36";
   if (s.includes("int") || s.includes("diurn")) return "Integral";
+  if (temVesp) return "Vespertino";
+  if (temMat) return "Matutino";
+  if (temNot) return "Noturno";
   return t.charAt(0).toUpperCase() + t.slice(1).toLowerCase();
 }
 
@@ -679,7 +688,9 @@ export function getHorarioPadraoPorTurno(turno = "") {
   const norm = normalizarTurno(turno);
   if (norm === "Vespertino") return "13:00 às 18:00";
   if (norm === "Matutino") return "07:30 às 12:30";
-  if (norm === "Noturno") return "19:00 às 22:30";
+  if (norm === "Noturno") return "19:00 às 23:00";
+  if (norm === "Matutino e Noturno") return "07:30 às 12:30 / 19:00 às 23:00";
+  if (norm === "Vespertino e Noturno") return "13:00 às 18:00 / 19:00 às 23:00";
   if (norm === "Escala 12x36") return "07:00 às 19:00";
   return "07:30 às 17:30";
 }
@@ -691,23 +702,111 @@ const ORDEM_CRONOLOGICA_TURNO = {
   "Escala 12x36": 4,
 };
 
-// Retorna a estrutura de 1º e 2º Turno (separados pelo intervalo de almoço para jornadas > 20h)
+// Resolve os rótulos da 1ª e 2ª coluna da Folha de Frequência SEEDF:
+// - Atuação em 1 único turno (ex: 20h, 30h, 12x36 ou turno_unico explícito):
+//   SEMPRE renderiza na 1ª coluna (esq = turno de atuação) e deixa a 2ª coluna vazia (dir = "").
+// - Atuação em 2 turnos (40h / 44h):
+//   Segue ordem cronológica da esquerda para a direita (Matutino+Vespertino, Matutino+Noturno, Vespertino+Noturno).
+export function resolverTurnosFolhaSEEDF(srv = {}) {
+  const chRaw = String(srv?.carga_horaria || "40h").toLowerCase();
+  const is12x36 = chRaw.includes("12x36");
+  const chNum = is12x36 ? 40 : Number(chRaw.replace(/\D/g, "")) || 40;
+  const tNorm = normalizarTurno(srv?.turno || "");
+
+  // Turnos explícitos individuais (se configurados via turno_1 / turno_2)
+  const t1Explicito = srv?.turno_1 ? normalizarTurno(srv.turno_1) : "";
+  const t2Explicito = srv?.turno_2 ? normalizarTurno(srv.turno_2) : "";
+
+  const isDoisTurnosNoCampo =
+    tNorm === "Integral" ||
+    tNorm === "Matutino e Noturno" ||
+    tNorm === "Vespertino e Noturno";
+
+  // Servidor de 1 único turno: 20h, 30h, plantão 12x36 ou marcação explícita de turno único
+  const isTurnoUnico =
+    is12x36 ||
+    chNum <= 30 ||
+    (srv?.turno_unico === true && !isDoisTurnosNoCampo);
+
+  if (isTurnoUnico) {
+    let unico = "Matutino";
+    if (is12x36 || tNorm === "Escala 12x36") {
+      unico = "Plantão 12x36";
+    } else if (t1Explicito && !["Integral", "Matutino e Noturno", "Vespertino e Noturno"].includes(t1Explicito)) {
+      unico = t1Explicito;
+    } else if (tNorm === "Vespertino" || tNorm === "Vespertino e Noturno") {
+      unico = "Vespertino";
+    } else if (tNorm === "Noturno") {
+      unico = "Noturno";
+    } else {
+      unico = "Matutino";
+    }
+    return {
+      esq: unico,
+      dir: "",
+      unicoTurno: true,
+      ativoApenas: "esq",
+    };
+  }
+
+  // Servidor de 2 turnos (40h / 44h): define par em ordem estritamente cronológica
+  if (t1Explicito && t2Explicito && t1Explicito !== t2Explicito) {
+    const par = [t1Explicito, t2Explicito].sort(
+      (a, b) => (ORDEM_CRONOLOGICA_TURNO[a] || 99) - (ORDEM_CRONOLOGICA_TURNO[b] || 99)
+    );
+    return {
+      esq: par[0],
+      dir: par[1],
+      unicoTurno: false,
+      ativoApenas: null,
+    };
+  }
+
+  if (tNorm === "Matutino e Noturno") {
+    return {
+      esq: "Matutino",
+      dir: "Noturno",
+      unicoTurno: false,
+      ativoApenas: null,
+    };
+  }
+
+  if (tNorm === "Vespertino e Noturno") {
+    return {
+      esq: "Vespertino",
+      dir: "Noturno",
+      unicoTurno: false,
+      ativoApenas: null,
+    };
+  }
+
+  // Legado 40h: se veio apenas "Noturno" sem flag turno_unico, usa Vespertino + Noturno
+  if (tNorm === "Noturno") {
+    return {
+      esq: "Vespertino",
+      dir: "Noturno",
+      unicoTurno: false,
+      ativoApenas: null,
+    };
+  }
+
+  // Padrão 40h diurno (Integral / Matutino + Vespertino)
+  return {
+    esq: "Matutino",
+    dir: "Vespertino",
+    unicoTurno: false,
+    ativoApenas: null,
+  };
+}
+
+// Retorna a estrutura de 1º e 2º Turno (separados pelo intervalo para jornadas de 2 turnos)
 // Garante SEMPRE a ordem cronológica da esquerda para a direita: MATUTINO ➔ VESPERTINO ➔ NOTURNO
 export function getTurnosEJornadaServidor(srv = {}) {
-  const normTurno = normalizarTurno(srv?.turno || "Matutino");
-  const ch = String(srv?.carga_horaria || "40h").toLowerCase();
-  const temDoisTurnos =
-    Boolean(srv?.turno_2) ||
-    ((ch.includes("40") || ch.includes("44") || ch.includes("20+20") || normTurno === "Integral") &&
-      !ch.includes("12x36"));
+  const resolvido = resolverTurnosFolhaSEEDF(srv);
 
-  // Caso de turno único (ex: 20h ou 12x36)
-  if (!temDoisTurnos) {
-    const nomeUnico = srv?.turno_1
-      ? normalizarTurno(srv.turno_1)
-      : normTurno === "Integral"
-      ? "Matutino"
-      : normTurno || "Matutino";
+  if (resolvido.unicoTurno || !resolvido.dir) {
+    const nomeUnico =
+      resolvido.esq === "Plantão 12x36" ? "Escala 12x36" : resolvido.esq || "Matutino";
     const padraoUnico = getHorarioPadraoPorTurno(nomeUnico).split(" às ");
     return {
       temDoisTurnos: false,
@@ -720,52 +819,22 @@ export function getTurnosEJornadaServidor(srv = {}) {
     };
   }
 
-  // Caso de 2 turnos (40h / 20+20 / 44h / Integral): define os dois turnos e ordena cronologicamente
-  let rawT1 = srv?.turno_1 ? normalizarTurno(srv.turno_1) : null;
-  let rawT2 = srv?.turno_2 ? normalizarTurno(srv.turno_2) : null;
-
-  if (!rawT1 || !rawT2) {
-    if (normTurno === "Noturno") {
-      rawT1 = rawT1 || "Vespertino";
-      rawT2 = rawT2 || "Noturno";
-    } else {
-      // Para servidores diurnos de 40h/44h (Matutino, Vespertino ou Integral),
-      // os dois turnos são Matutino (1º) e Vespertino (2º)
-      rawT1 = "Matutino";
-      rawT2 = "Vespertino";
-    }
-  }
-
-  // Monta objetos candidatos e ordena por ORDEM_CRONOLOGICA_TURNO (Matutino [1] -> Vespertino [2] -> Noturno [3])
+  const rawT1 = resolvido.esq || "Matutino";
+  const rawT2 = resolvido.dir || "Vespertino";
   const p1 = getHorarioPadraoPorTurno(rawT1).split(" às ");
   const p2 = getHorarioPadraoPorTurno(rawT2).split(" às ");
-
-  const candidatos = [
-    {
-      nome: rawT1,
-      entrada: srv?.entrada_1 || p1[0] || "07:30",
-      saida: srv?.saida_1 || p1[1] || "12:30",
-      peso: ORDEM_CRONOLOGICA_TURNO[rawT1] || 99,
-    },
-    {
-      nome: rawT2,
-      entrada: srv?.entrada_2 || p2[0] || "13:00",
-      saida: srv?.saida_2 || p2[1] || "18:00",
-      peso: ORDEM_CRONOLOGICA_TURNO[rawT2] || 99,
-    },
-  ].sort((a, b) => a.peso - b.peso);
 
   return {
     temDoisTurnos: true,
     turno1: {
-      nome: candidatos[0].nome,
-      entrada: candidatos[0].entrada,
-      saida: candidatos[0].saida,
+      nome: rawT1,
+      entrada: srv?.entrada_1 || p1[0] || "07:30",
+      saida: srv?.saida_1 || p1[1] || "12:30",
     },
     turno2: {
-      nome: candidatos[1].nome,
-      entrada: candidatos[1].entrada,
-      saida: candidatos[1].saida,
+      nome: rawT2,
+      entrada: srv?.entrada_2 || p2[0] || "13:00",
+      saida: srv?.saida_2 || p2[1] || "18:00",
     },
   };
 }
@@ -1172,10 +1241,6 @@ export function useAdministrativoData() {
           if (tn) turnosSet.add(tn);
         }
         const turnosArr = Array.from(turnosSet);
-        const turnoLabel =
-          turnosArr.length > 1
-            ? "Integral"
-            : turnosArr[0] || "Matutino";
 
         const disciplinasArr = [
           ...new Set(
@@ -1191,6 +1256,27 @@ export function useAdministrativoData() {
           Number(p.aulas) || 0
         );
 
+        const chInferida = totalAulas > 0 && totalAulas <= 20 ? "20h" : "40h";
+        const temMat = turnosArr.some(
+          (t) => t.includes("Matutino") || t === "Integral"
+        );
+        const temVesp = turnosArr.some(
+          (t) => t.includes("Vespertino") || t === "Integral"
+        );
+        const temNot = turnosArr.some((t) => t.includes("Noturno"));
+
+        let turnoLabel = "Integral";
+        if (chInferida === "20h") {
+          if (temNot && !temMat && !temVesp) turnoLabel = "Noturno";
+          else if (temVesp && !temMat) turnoLabel = "Vespertino";
+          else turnoLabel = "Matutino";
+        } else {
+          if (temMat && temNot && !temVesp) turnoLabel = "Matutino e Noturno";
+          else if (temVesp && temNot && !temMat) turnoLabel = "Vespertino e Noturno";
+          else if (temNot && !temMat && !temVesp) turnoLabel = "Vespertino e Noturno";
+          else turnoLabel = "Integral";
+        }
+
         mapaPorChave.set(chave, {
           id: `sys-prof-${p.id}`,
           system_id: p.id,
@@ -1204,8 +1290,9 @@ export function useAdministrativoData() {
           categoria: "professor",
           vinculo: "efetivo",
           empresa: "SEEDF",
-          carga_horaria: totalAulas > 0 && totalAulas <= 20 ? "20h" : "40h",
+          carga_horaria: chInferida,
           turno: turnoLabel,
+          turno_unico: chInferida === "20h",
           setor:
             disciplinasArr.length > 0
               ? `Regência (${disciplinasArr.join(", ")})`

@@ -49,6 +49,9 @@ import {
   formatarResumoCPIP,
   LIMITE_ABONOS_ANUAL,
   TIPOS_OCORRENCIA_ADMIN,
+  normalizarTurno,
+  getHorarioPadraoPorTurno,
+  resolverTurnosFolhaSEEDF,
   formatarCPF,
   limparCPF,
 } from "./useAdministrativoData";
@@ -441,6 +444,7 @@ export default function ServidoresTab({
       empresa: "",
       carga_horaria: "44h",
       turno: "Integral",
+      turno_unico: false,
       setor: "",
       exibir_lotacao_folha: false,
       horario_trabalho: "07:00 às 17:00",
@@ -461,11 +465,36 @@ export default function ServidoresTab({
   const abrirEditarServidor = (srv) => {
     setServidorEditando(srv);
     const { cargo_catalogo_id, subcargo } = inferirDadosCatalogoServidor(srv);
-    const turnoSugeridoCpip =
-      srv.cpip_turno ||
-      (String(srv.turno || "").toLowerCase() === "vespertino"
+    const turnosFolha = resolverTurnosFolhaSEEDF(srv);
+    let turnoForm = normalizarTurno(srv.turno || "Integral") || "Integral";
+    if (
+      !turnosFolha.unicoTurno &&
+      !["Integral", "Matutino e Noturno", "Vespertino e Noturno"].includes(
+        turnoForm
+      )
+    ) {
+      turnoForm =
+        turnosFolha.dir === "Noturno" && turnosFolha.esq === "Matutino"
+          ? "Matutino e Noturno"
+          : turnosFolha.dir === "Noturno"
+          ? "Vespertino e Noturno"
+          : "Integral";
+    } else if (
+      turnosFolha.unicoTurno &&
+      ["Integral", "Matutino e Noturno", "Vespertino e Noturno"].includes(
+        turnoForm
+      )
+    ) {
+      turnoForm =
+        turnosFolha.esq === "Plantão 12x36" ? "Escala 12x36" : turnosFolha.esq;
+    }
+
+    const turnoSugeridoCpip = turnosFolha.unicoTurno
+      ? turnosFolha.esq === "Plantão 12x36"
         ? "Matutino"
-        : "Vespertino");
+        : turnosFolha.esq
+      : srv.cpip_turno || turnosFolha.dir || "Vespertino";
+
     setForm({
       id: srv.id,
       nome: srv.nome || "",
@@ -483,10 +512,12 @@ export default function ServidoresTab({
       vinculo: srv.vinculo || "efetivo",
       empresa: srv.empresa || "SEEDF",
       carga_horaria: srv.carga_horaria || "40h",
-      turno: srv.turno || "Integral",
+      turno: turnoForm,
+      turno_unico: Boolean(turnosFolha.unicoTurno),
       setor: srv.setor || "",
       exibir_lotacao_folha: Boolean(srv.exibir_lotacao_folha),
-      horario_trabalho: srv.horario_trabalho || "07:30 às 17:30",
+      horario_trabalho:
+        srv.horario_trabalho || getHorarioPadraoPorTurno(turnoForm),
       cpip_turno: turnoSugeridoCpip,
       cpip_dias: Array.isArray(srv.cpip_dias)
         ? srv.cpip_dias.map(Number).filter((d) => d >= 1 && d <= 5)
@@ -1525,14 +1556,29 @@ export default function ServidoresTab({
                               const updates = { etapa_titulacao: novaEtapa };
                               if (isPV && form.carga_horaria === "40h") {
                                 updates.carga_horaria = "20h";
-                                if (form.turno === "Integral") {
+                                updates.turno_unico = true;
+                                if (
+                                  ["Integral", "Matutino e Noturno"].includes(
+                                    form.turno
+                                  )
+                                ) {
                                   updates.turno = "Matutino";
                                   updates.horario_trabalho = "07:30 às 12:30";
+                                } else if (form.turno === "Vespertino e Noturno") {
+                                  updates.turno = "Vespertino";
+                                  updates.horario_trabalho = "13:00 às 18:00";
                                 }
                               } else if (isPQ && form.carga_horaria === "20h") {
                                 updates.carga_horaria = "40h";
-                                updates.turno = "Integral";
-                                updates.horario_trabalho = "07:30 às 17:30";
+                                updates.turno_unico = false;
+                                if (form.turno === "Noturno") {
+                                  updates.turno = "Vespertino e Noturno";
+                                  updates.horario_trabalho =
+                                    "13:00 às 18:00 / 19:00 às 23:00";
+                                } else {
+                                  updates.turno = "Integral";
+                                  updates.horario_trabalho = "07:30 às 17:30";
+                                }
                               }
                               setForm({
                                 ...form,
@@ -1622,6 +1668,33 @@ export default function ServidoresTab({
                       } else if (novaCh === "40h" && /^PV[1-6]$/.test(etapaAtual)) {
                         updates.etapa_titulacao = etapaAtual.replace("PV", "PQ");
                       }
+
+                      if (novaCh === "20h" || novaCh === "30h") {
+                        updates.turno_unico = true;
+                        if (
+                          ["Integral", "Matutino e Noturno"].includes(form.turno)
+                        ) {
+                          updates.turno = "Matutino";
+                          updates.horario_trabalho = getHorarioPadraoPorTurno("Matutino");
+                        } else if (form.turno === "Vespertino e Noturno") {
+                          updates.turno = "Vespertino";
+                          updates.horario_trabalho = getHorarioPadraoPorTurno("Vespertino");
+                        }
+                      } else if (novaCh === "12x36") {
+                        updates.turno = "Escala 12x36";
+                        updates.turno_unico = true;
+                        updates.horario_trabalho = getHorarioPadraoPorTurno("Escala 12x36");
+                      } else if (novaCh === "40h" || novaCh === "44h") {
+                        if (form.turno_unico && ["Matutino", "Vespertino"].includes(form.turno)) {
+                          updates.turno = "Integral";
+                          updates.turno_unico = false;
+                          updates.horario_trabalho = getHorarioPadraoPorTurno("Integral");
+                        } else if (form.turno_unico && form.turno === "Noturno") {
+                          updates.turno = "Vespertino e Noturno";
+                          updates.turno_unico = false;
+                          updates.horario_trabalho = getHorarioPadraoPorTurno("Vespertino e Noturno");
+                        }
+                      }
                       setForm({ ...form, ...updates });
                     }}
                     className="w-full rounded-lg border border-emerald-400 px-3 py-2 text-sm font-semibold text-slate-900 bg-emerald-50/90 focus:ring-2 focus:ring-emerald-500 outline-none"
@@ -1636,11 +1709,26 @@ export default function ServidoresTab({
 
                 <div className="p-2.5 rounded-xl bg-emerald-50/80 border border-emerald-300/90">
                   <label className="block text-xs font-bold text-emerald-950 mb-1">
-                    Turno
+                    Turno(s) de Atuação
                   </label>
                   <select
                     value={form.turno}
-                    onChange={(e) => setForm({ ...form, turno: e.target.value })}
+                    onChange={(e) => {
+                      const novoTurno = e.target.value;
+                      const meta = TURNOS_TRABALHO.find(
+                        (t) => t.value === novoTurno
+                      );
+                      const isUnico = meta ? meta.turnosCount === 1 : false;
+                      const updates = {
+                        turno: novoTurno,
+                        turno_unico: isUnico,
+                        horario_trabalho: getHorarioPadraoPorTurno(novoTurno),
+                      };
+                      if (isUnico && novoTurno !== "Escala 12x36") {
+                        updates.cpip_turno = novoTurno;
+                      }
+                      setForm({ ...form, ...updates });
+                    }}
                     className="w-full rounded-lg border border-emerald-400 px-3 py-2 text-sm font-semibold text-slate-900 bg-emerald-50/90 focus:ring-2 focus:ring-emerald-500 outline-none"
                   >
                     {TURNOS_TRABALHO.map((t) => (
@@ -1649,6 +1737,20 @@ export default function ServidoresTab({
                       </option>
                     ))}
                   </select>
+                  {(() => {
+                    const prevTurnos = resolverTurnosFolhaSEEDF(form);
+                    return (
+                      <div className="mt-1.5 text-[10px] font-bold text-emerald-900 leading-tight">
+                        Na Folha:{" "}
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-200/80 text-emerald-950">
+                          1ª Col: {prevTurnos.esq.toUpperCase()}
+                        </span>{" "}
+                        <span className="px-1.5 py-0.5 rounded bg-white/80 text-slate-700 border border-emerald-200">
+                          2ª Col: {prevTurnos.dir ? prevTurnos.dir.toUpperCase() : "VAZIA"}
+                        </span>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="p-2.5 rounded-xl bg-white border border-slate-200/80">
@@ -1670,8 +1772,23 @@ export default function ServidoresTab({
                 const diasSelecionados = Array.isArray(form.cpip_dias)
                   ? form.cpip_dias.map(Number).filter((d) => d >= 1 && d <= 5)
                   : [];
-                const turnoAtivo = form.cpip_turno || "Vespertino";
-                const resumoCpipForm = formatarResumoCPIP(form);
+                const turnosFolhaForm = resolverTurnosFolhaSEEDF(form);
+                const turnosValidosForm = [
+                  turnosFolhaForm.esq,
+                  turnosFolhaForm.dir,
+                ].filter((v) => v && v !== "Plantão 12x36");
+                const turnoAtivo =
+                  turnosValidosForm.length > 0 &&
+                  !turnosValidosForm.includes(form.cpip_turno)
+                    ? turnosFolhaForm.unicoTurno
+                      ? turnosFolhaForm.esq
+                      : turnosFolhaForm.dir || turnosFolhaForm.esq
+                    : form.cpip_turno || "Vespertino";
+                const resumoCpipForm = formatarResumoCPIP(
+                  turnosFolhaForm.unicoTurno
+                    ? { ...form, cpip_turno: turnoAtivo, cpip_turnos_por_dia: {} }
+                    : { ...form, cpip_turno: turnoAtivo }
+                );
 
                 const selecionarTurnoCpip = (novoTurno) => {
                   const novoMapa = { ...(form.cpip_turnos_por_dia || {}) };
@@ -1769,8 +1886,14 @@ export default function ServidoresTab({
                         1. Turno da Coordenação (Coluna onde sairá impresso CPIP na Folha):
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
-                        {TURNOS_CPIP_SEEDF.map((t) => {
+                        {TURNOS_CPIP_SEEDF.filter(
+                          (t) =>
+                            turnosValidosForm.length === 0 ||
+                            turnosValidosForm.includes(t.value)
+                        ).map((t) => {
                           const selecionado = turnoAtivo === t.value;
+                          const colLabel =
+                            t.value === turnosFolhaForm.esq ? "1ª Coluna" : "2ª Coluna";
                           return (
                             <button
                               key={t.value}
@@ -1783,12 +1906,16 @@ export default function ServidoresTab({
                               }`}
                             >
                               <span>{t.icone}</span>
-                              <span>{t.label}</span>
-                              {selecionado && (
-                                <span className="ml-0.5 text-[10px] bg-white/20 px-1.5 py-0.5 rounded">
-                                  Ativo
-                                </span>
-                              )}
+                              <span>{t.shortLabel}</span>
+                              <span
+                                className={`ml-0.5 text-[10px] px-1.5 py-0.5 rounded ${
+                                  selecionado
+                                    ? "bg-white/20 text-white"
+                                    : "bg-emerald-100 text-emerald-900"
+                                }`}
+                              >
+                                {colLabel}
+                              </span>
                             </button>
                           );
                         })}

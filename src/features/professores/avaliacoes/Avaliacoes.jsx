@@ -160,6 +160,7 @@ export default function Avaliacoes() {
   // Estados de Fechamento / Exportação
   // ---------------------------
   const [diarioFechado, setDiarioFechado] = useState(false);
+  const [bloqueadoPelaDirecao, setBloqueadoPelaDirecao] = useState(false);
   const [fechamentoInfo, setFechamentoInfo] = useState(null);
   const [modalExportar, setModalExportar] = useState(false);
   const [exportando, setExportando] = useState(false);
@@ -346,6 +347,7 @@ export default function Avaliacoes() {
       setPlano(null);
       setPlanoStatus(null);
       setDiarioFechado(false);
+      setBloqueadoPelaDirecao(false);
       setFechamentoInfo(null);
       return;
     }
@@ -515,11 +517,13 @@ export default function Avaliacoes() {
             params: { turma_id: turmaSelecionada }
           });
           if (resStatus.data?.ok) {
-            setDiarioFechado(resStatus.data.fechado);
+            setDiarioFechado(Boolean(resStatus.data.fechado));
+            setBloqueadoPelaDirecao(Boolean(resStatus.data.bloqueado_pela_direcao));
             setFechamentoInfo(resStatus.data.fechamento);
           }
         } catch {
           setDiarioFechado(false);
+          setBloqueadoPelaDirecao(false);
           setFechamentoInfo(null);
         }
 
@@ -1417,26 +1421,45 @@ export default function Avaliacoes() {
         </section>
       )}
 
-      {/* ───────────────── BANNER DIÁRIO FECHADO ───────────────── */}
+      {/* ───────────────── BANNER DIÁRIO FECHADO / BLOQUEADO PELA DIREÇÃO ───────────────── */}
       {diarioFechado && plano && (
-        <section className="bg-gradient-to-r from-emerald-50 to-green-50 rounded-2xl shadow-sm border border-emerald-200 p-6 flex items-center gap-5">
-          <div className="p-3 bg-gradient-to-br from-emerald-400 to-green-500 rounded-xl shadow-md flex-shrink-0">
-            <LockClosedIcon className="w-7 h-7 text-white" />
-          </div>
-          <div className="flex-1">
-            <h3 className="text-lg font-black text-emerald-800 flex items-center gap-2">
-              📗 Diário Fechado — Notas Exportadas para o Boletim
-            </h3>
-            <p className="text-sm text-emerald-600 mt-1">
-              As notas de <strong>{disciplinaSelecionada}</strong> — <strong>{turmaObj?.nome}</strong> — <strong>{bimestreSelecionado}</strong> foram 
-              exportadas para o boletim{fechamentoInfo?.fechado_em ? ` em ${new Date(fechamentoInfo.fechado_em).toLocaleDateString("pt-BR")}` : ""}.
-              {fechamentoInfo?.total_alunos ? ` (${fechamentoInfo.total_alunos} alunos)` : ""}
-            </p>
-            <p className="text-xs text-emerald-500 mt-1 font-medium">
-              O diário está em modo somente leitura. Para reabrir, solicite à Secretaria.
-            </p>
-          </div>
-        </section>
+        bloqueadoPelaDirecao ? (
+          <section className="bg-gradient-to-r from-red-50 to-rose-50 rounded-2xl shadow-sm border border-red-200 p-6 flex items-center gap-5">
+            <div className="p-3 bg-gradient-to-br from-red-500 to-rose-600 rounded-xl shadow-md flex-shrink-0">
+              <LockClosedIcon className="w-7 h-7 text-white" />
+            </div>
+            <div className="flex-1">
+              <h3 className="text-lg font-black text-red-800 flex items-center gap-2">
+                🔒 Edição Bloqueada pela Direção
+              </h3>
+              <p className="text-sm text-red-700 mt-1">
+                A edição do diário de <strong>{disciplinaSelecionada}</strong> — <strong>{turmaObj?.nome}</strong> — <strong>{bimestreSelecionado}</strong> foi bloqueada institucionalmente pela Direção.
+              </p>
+              <p className="text-xs text-red-600 mt-1 font-medium">
+                Todas as colunas deste plano de avaliação estão em modo somente leitura. Somente o Diretor ou Vice-Diretor pode desbloquear a edição.
+              </p>
+            </div>
+          </section>
+        ) : (
+          <section className="bg-gradient-to-r from-emerald-50 to-green-50 rounded-2xl shadow-sm border border-emerald-200 p-6 flex items-center gap-5">
+            <div className="p-3 bg-gradient-to-br from-emerald-400 to-green-500 rounded-xl shadow-md flex-shrink-0">
+              <LockClosedIcon className="w-7 h-7 text-white" />
+            </div>
+            <div className="flex-1">
+              <h3 className="text-lg font-black text-emerald-800 flex items-center gap-2">
+                📗 Diário Fechado — Notas Exportadas para o Boletim
+              </h3>
+              <p className="text-sm text-emerald-600 mt-1">
+                As notas de <strong>{disciplinaSelecionada}</strong> — <strong>{turmaObj?.nome}</strong> — <strong>{bimestreSelecionado}</strong> foram 
+                exportadas para o boletim{fechamentoInfo?.fechado_em ? ` em ${new Date(fechamentoInfo.fechado_em).toLocaleDateString("pt-BR")}` : ""}.
+                {fechamentoInfo?.total_alunos ? ` (${fechamentoInfo.total_alunos} alunos)` : ""}
+              </p>
+              <p className="text-xs text-emerald-500 mt-1 font-medium">
+                O diário está em modo somente leitura. Para reabrir, solicite à Secretaria.
+              </p>
+            </div>
+          </section>
+        )
       )}
 
       {/* ───────────────── MENSAGEM DE PLANO NÃO DISPONÍVEL ───────────────── */}
@@ -1707,15 +1730,17 @@ export default function Avaliacoes() {
       {/* ───────────────── GRID DE AVALIAÇÃO ───────────────── */}
       {selecaoCompleta && plano && (
         <section className="bg-white rounded-2xl shadow-xl border border-gray-200 flex flex-col relative transition-all duration-500 ease-in-out">
-            <div className={`${diarioFechado ? 'bg-emerald-800' : 'bg-slate-800'} text-white p-6 flex items-center justify-between transition-colors duration-300 rounded-t-2xl`}>
+            <div className={`${diarioFechado ? (bloqueadoPelaDirecao ? 'bg-red-900' : 'bg-emerald-800') : 'bg-slate-800'} text-white p-6 flex items-center justify-between transition-colors duration-300 rounded-t-2xl`}>
                 <div>
                    <h3 className="text-xl font-bold flex items-center gap-2">
                       {diarioFechado ? (
-                        <LockClosedIcon className="w-6 h-6 text-emerald-400" />
+                        <LockClosedIcon className={`w-6 h-6 ${bloqueadoPelaDirecao ? 'text-red-300' : 'text-emerald-400'}`} />
                       ) : (
                         <TableCellsIcon className="w-6 h-6 text-indigo-400" />
                       )}
-                      {diarioFechado ? "Diário Fechado (Somente Leitura)" : "Lançamento de Notas"}
+                      {diarioFechado
+                        ? (bloqueadoPelaDirecao ? "Edição Bloqueada pela Direção (Somente Leitura)" : "Diário Fechado (Somente Leitura)")
+                        : "Lançamento de Notas"}
                    </h3>
                    <div className="flex gap-4 mt-2 text-sm text-slate-300 font-medium">
                        <span><strong className="text-white">Turma:</strong> {turmaObj?.nome || "Carregando"}</span>
@@ -1724,10 +1749,11 @@ export default function Avaliacoes() {
                    </div>
                    <div className="mt-1 flex items-center gap-2">
                       <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                        diarioFechado ? "bg-emerald-500/20 text-emerald-300" :
-                        planoStatus === "APROVADO" ? "bg-blue-500/20 text-blue-300" : "bg-green-500/20 text-green-300"
+                        diarioFechado
+                          ? (bloqueadoPelaDirecao ? "bg-red-500/25 text-red-200 border border-red-400/30" : "bg-emerald-500/20 text-emerald-300")
+                          : planoStatus === "APROVADO" ? "bg-blue-500/20 text-blue-300" : "bg-green-500/20 text-green-300"
                       }`}>
-                        {diarioFechado ? "FECHADO" : `Plano ${planoStatus}`}
+                        {diarioFechado ? (bloqueadoPelaDirecao ? "BLOQUEADO PELA DIREÇÃO" : "FECHADO") : `Plano ${planoStatus}`}
                       </span>
                       {!diarioFechado && alunosComNota > 0 && (
                         <span className="text-xs font-medium text-slate-400">
@@ -1740,7 +1766,16 @@ export default function Avaliacoes() {
                     {/* BOTAO FECHAR DIARIO - dinamico: disabled / ativo / diario ja fechado */}
                     {!carregandoDados && plano && (
                       diarioFechado ? (
-                        /* Diario ja fechado: mostrar botao de solicitar reabertura */
+                        bloqueadoPelaDirecao ? (
+                          <span
+                            className="flex items-center gap-2 px-4 py-2.5 rounded-lg font-bold text-xs text-red-100 border border-red-400/40 bg-red-950/50"
+                            title="Bloqueado institucionalmente pela Direção"
+                          >
+                            <LockClosedIcon className="w-4 h-4 text-red-300" />
+                            BLOQUEADO PELA DIREÇÃO
+                          </span>
+                        ) : (
+                        /* Diario fechado pelo professor: mostrar botao de solicitar reabertura */
                         <button
                           onClick={() => setModalSolicitarReabertura(true)}
                           className="flex items-center gap-2 px-5 py-3 rounded-lg font-bold text-amber-300 border transition-all hover:scale-105 active:scale-95"
@@ -1753,6 +1788,7 @@ export default function Avaliacoes() {
                           </svg>
                           SOLICITAR REABERTURA
                         </button>
+                        )
                       ) : notasExportadas ? (
                         /* Notas exportadas: FECHAR DIARIO ativo com cadeado aberto colorido */
                         <button
@@ -2311,9 +2347,15 @@ export default function Avaliacoes() {
 
             <div className="bg-slate-50 border-t border-slate-200 p-4 flex items-center justify-between text-xs text-slate-500 font-medium rounded-b-2xl">
                 {diarioFechado ? (
-                  <span className="flex items-center gap-1.5 text-emerald-600 font-bold">
-                    <LockClosedIcon className="w-4 h-4" /> Diário fechado. Notas exportadas para o boletim.
-                  </span>
+                  bloqueadoPelaDirecao ? (
+                    <span className="flex items-center gap-1.5 text-red-600 font-bold">
+                      <LockClosedIcon className="w-4 h-4" /> Edição bloqueada pela Direção. Todas as colunas estão em modo somente leitura.
+                    </span>
+                  ) : (
+                    <span className="flex items-center gap-1.5 text-emerald-600 font-bold">
+                      <LockClosedIcon className="w-4 h-4" /> Diário fechado. Notas exportadas para o boletim.
+                    </span>
+                  )
                 ) : avaliacaoPadrao ? (
                   <span className="flex items-center gap-1.5 text-amber-600 font-bold">
                     <LockClosedIcon className="w-4 h-4" /> Avaliação padronizada: coluna "Prova Bimestral" bloqueada (preenchida via Gabarito). Demais colunas editáveis.

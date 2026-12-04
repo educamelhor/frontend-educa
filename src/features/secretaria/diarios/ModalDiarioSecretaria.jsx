@@ -42,7 +42,7 @@ function labelBimestre(raw) {
   return raw;
 }
 
-export default function ModalDiarioSecretaria({ plano, onClose, onToggleStatus }) {
+export default function ModalDiarioSecretaria({ plano, podeGerenciarBloqueio = false, onClose, onToggleStatus }) {
   const [loading, setLoading]         = useState(true);
   const [erro, setErro]               = useState(null);
   const [itens, setItens]             = useState([]);      // colunas do diário
@@ -53,13 +53,13 @@ export default function ModalDiarioSecretaria({ plano, onClose, onToggleStatus }
   const [modalConfirmacaoCadeado, setModalConfirmacaoCadeado] = useState(false);
   const [processandoCadeado, setProcessandoCadeado] = useState(false);
 
-  // Função para alternar o status
+  // Função para alternar o status (restrito a Diretor / Vice-Diretor)
   const handleToggleCadeado = async () => {
-    if (processandoCadeado) return;
+    if (!podeGerenciarBloqueio || processandoCadeado) return;
     setProcessandoCadeado(true);
     try {
       const acao = plano.diario_fechado ? 'abrir' : 'fechar';
-      const res = await api.post("/secretaria/relatorios/diarios/toggle-status", {
+      const res = await api.post("/api/secretaria/relatorios/diarios/toggle-status", {
         plano_id: plano.plano_id,
         turma_id: plano.turma_id,
         acao
@@ -72,7 +72,7 @@ export default function ModalDiarioSecretaria({ plano, onClose, onToggleStatus }
       }
     } catch (err) {
       console.error(err);
-      alert("Erro de comunicação ao alterar o status.");
+      alert(err?.response?.data?.error || err?.response?.data?.message || "Erro de comunicação ao alterar o status.");
     } finally {
       setProcessandoCadeado(false);
     }
@@ -189,21 +189,38 @@ export default function ModalDiarioSecretaria({ plano, onClose, onToggleStatus }
           </div>
 
           <div className="flex items-center gap-3 flex-shrink-0">
-            {/* Badge Diário Fechado/Aberto Clicável */}
-            <button
-              onClick={() => setModalConfirmacaoCadeado(true)}
-              className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold cursor-pointer transition-all hover:scale-105 active:scale-95"
-              style={
-                plano.diario_fechado
-                  ? { background: "rgba(239,68,68,0.15)", color: "#fca5a5", border: "1px solid rgba(239,68,68,0.3)" }
-                  : { background: "rgba(16,185,129,0.15)", color: "#6ee7b7", border: "1px solid rgba(16,185,129,0.3)" }
-              }
-            >
-              {plano.diario_fechado
-                ? <><LockClosedIcon className="h-3.5 w-3.5" /> Diário Fechado</>
-                : <><LockOpenIcon className="h-3.5 w-3.5" /> Diário Aberto</>
-              }
-            </button>
+            {/* Badge Diário Fechado/Aberto (Clicável apenas para Diretor / Vice-Diretor) */}
+            {podeGerenciarBloqueio ? (
+              <button
+                onClick={() => setModalConfirmacaoCadeado(true)}
+                className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold cursor-pointer transition-all hover:scale-105 active:scale-95"
+                style={
+                  plano.diario_fechado
+                    ? { background: "rgba(239,68,68,0.18)", color: "#fca5a5", border: "1px solid rgba(239,68,68,0.35)" }
+                    : { background: "rgba(16,185,129,0.15)", color: "#6ee7b7", border: "1px solid rgba(16,185,129,0.3)" }
+                }
+                title={plano.diario_fechado ? "Clique para desbloquear este diário" : "Clique para bloquear este diário"}
+              >
+                {plano.diario_fechado
+                  ? <><LockClosedIcon className="h-3.5 w-3.5" /> Edição Bloqueada</>
+                  : <><LockOpenIcon className="h-3.5 w-3.5" /> Diário Aberto</>
+                }
+              </button>
+            ) : (
+              <span
+                className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold"
+                style={
+                  plano.diario_fechado
+                    ? { background: "rgba(239,68,68,0.18)", color: "#fca5a5", border: "1px solid rgba(239,68,68,0.35)" }
+                    : { background: "rgba(16,185,129,0.15)", color: "#6ee7b7", border: "1px solid rgba(16,185,129,0.3)" }
+                }
+              >
+                {plano.diario_fechado
+                  ? <><LockClosedIcon className="h-3.5 w-3.5" /> Edição Bloqueada</>
+                  : <><LockOpenIcon className="h-3.5 w-3.5" /> Diário Aberto</>
+                }
+              </span>
+            )}
 
             <button
               onClick={onClose}

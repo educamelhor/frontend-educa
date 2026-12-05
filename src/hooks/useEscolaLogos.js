@@ -10,6 +10,10 @@ import { useState, useEffect } from "react";
 const CACHE_KEY  = "escola_logos_cache";
 const CACHE_TTL  = 5 * 60 * 1000; // 5 minutos
 
+// Deduplicação em memória para evitar N chamadas paralelas (ex.: 35 boletins montando juntos no Playwright)
+let inflightPromise = null;
+let inflightKey = null;
+
 // Logos de fallback (arquivos estáticos servidos pelo Vite /public)
 const FALLBACK_ESQUERDA = "/logo-escola-left.png";
 const FALLBACK_DIREITA  = "/logo-escola-right.png";
@@ -46,6 +50,8 @@ function writeCache(data) {
 }
 
 export function invalidateEscolaLogosCache() {
+  inflightPromise = null;
+  inflightKey = null;
   try { sessionStorage.removeItem(CACHE_KEY); } catch { /* noop */ }
 }
 
@@ -85,38 +91,49 @@ export default function useEscolaLogos() {
         return;
       }
 
-      // 2. Buscar no backend
-      const token   = localStorage.getItem("token");
+      // 2. Buscar no backend (com deduplicação de promise concorrente)
+      const token    = localStorage.getItem("token");
       const escolaId = localStorage.getItem("escola_id");
-      const API     = getApiRoot();
+      const API      = getApiRoot();
+      const reqKey   = `${escolaId || ""}_${token ? token.slice(-12) : ""}`;
 
       try {
-        const res = await fetch(`${API}/api/escola-logos/para-documentos`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "x-escola-id": escolaId || "",
-          },
-        });
+        if (!inflightPromise || inflightKey !== reqKey) {
+          inflightKey = reqKey;
+          inflightPromise = (async () => {
+            const res = await fetch(`${API}/api/escola-logos/para-documentos`, {
+              headers: {
+                Authorization: `Bearer ${token}`,
+                "x-escola-id": escolaId || "",
+              },
+            });
 
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
 
-        // 3. Buscar lista completa para o painel
-        const resLista = await fetch(`${API}/api/escola-logos`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "x-escola-id": escolaId || "",
-          },
-        });
-        const listaData = resLista.ok ? await resLista.json() : { logos: [] };
+            // 3. Buscar lista completa para o painel
+            const resLista = await fetch(`${API}/api/escola-logos`, {
+              headers: {
+                Authorization: `Bearer ${token}`,
+                "x-escola-id": escolaId || "",
+              },
+            });
+            const listaData = resLista.ok ? await resLista.json() : { logos: [] };
 
-        const payload = {
-          esquerda: data.esquerda || null,
-          direita:  data.direita  || null,
-          logos:    listaData.logos || [],
-        };
+            const built = {
+              esquerda: data.esquerda || null,
+              direita:  data.direita  || null,
+              logos:    listaData.logos || [],
+            };
 
-        writeCache(payload);
+            writeCache(built);
+            return built;
+          })().finally(() => {
+            inflightPromise = null;
+          });
+        }
+
+        const payload = await inflightPromise;
 
         if (!cancelled) {
           setState({

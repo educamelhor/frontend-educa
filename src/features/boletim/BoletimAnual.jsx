@@ -6,7 +6,7 @@
 //          situação final, ranking escola/turma/série/turno.
 // ============================================================================
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useParams } from "react-router-dom";
 import api from "../../services/api";
 import s from "./BoletimAnual.module.css";
@@ -127,6 +127,8 @@ export default function BoletimAnual({
 
   const initialRawCfg = boletimConfigProp || alunoPreCarregado?.boletim_config || null;
   const [govConfig, setGovConfig] = useState(() => parseGovConfig(initialRawCfg));
+  const onLoadedRef = useRef(onLoaded);
+  onLoadedRef.current = onLoaded;
 
   // ───────────────────────────────────────────────────────────────
   // Fetch de dados
@@ -188,6 +190,12 @@ export default function BoletimAnual({
           setRanking(parsedCfg.exibirRanking ? (alunoPreCarregado?.ranking || null) : null);
           if (alunoPreCarregado?.disciplinas && Array.isArray(alunoPreCarregado.disciplinas) && alunoPreCarregado.disciplinas.length > 0) {
             setDisciplinasList(alunoPreCarregado.disciplinas);
+          }
+          if (Array.isArray(alunoPreCarregado?.disciplinas_sem1) && alunoPreCarregado.disciplinas_sem1.length > 0) {
+            setDisciplinasSem1(alunoPreCarregado.disciplinas_sem1);
+          }
+          if (Array.isArray(alunoPreCarregado?.disciplinas_sem2) && alunoPreCarregado.disciplinas_sem2.length > 0) {
+            setDisciplinasSem2(alunoPreCarregado.disciplinas_sem2);
           }
         }
 
@@ -266,8 +274,15 @@ export default function BoletimAnual({
         }
       }
 
-      // Buscar disciplinas correspondentes da turma de forma dinâmica
-      if (currentEscolaId) {
+      // Buscar disciplinas correspondentes da turma somente quando não vieram pré-carregadas no lote
+      const jaTemDiscPreCarregada =
+        Boolean(notasPreCarregadas) &&
+        (currentRegime === "semestral"
+          ? (Array.isArray(alunoPreCarregado?.disciplinas_sem1) && alunoPreCarregado.disciplinas_sem1.length > 0) ||
+            (Array.isArray(alunoPreCarregado?.disciplinas_sem2) && alunoPreCarregado.disciplinas_sem2.length > 0)
+          : Array.isArray(alunoPreCarregado?.disciplinas) && alunoPreCarregado.disciplinas.length > 0);
+
+      if (currentEscolaId && !jaTemDiscPreCarregada) {
         try {
           if (currentRegime === "semestral" && currentTurmaId) {
             const [resSem1, resSem2] = await Promise.all([
@@ -308,12 +323,14 @@ export default function BoletimAnual({
         }
       }
 
-      if (typeof onLoaded === "function") onLoaded();
+      if (!cancelado && typeof onLoadedRef.current === "function") {
+        onLoadedRef.current();
+      }
     }
 
     fetchData();
     return () => { cancelado = true; };
-  }, [codigo, onLoaded, notasPreCarregadas, alunoPreCarregado]);
+  }, [codigo, notasPreCarregadas, alunoPreCarregado, boletimConfigProp]);
 
   // ───────────────────────────────────────────────────────────────
   // Estados de loading/erro

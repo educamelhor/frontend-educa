@@ -7,10 +7,11 @@
 // Usa BoletimAnual (ano único) em vez do modelo de dois anos.
 // ============================================================================
 
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import BoletimAnual from "../boletim/BoletimAnual"; // ← layout de um único ano letivo
 import BoletimPrint from "../boletim/BoletimPrint"; // ← layout de 2 anos (quando boletim.exibir_ano_anterior = "1")
 import api from "../../services/api";
+import useEscolaLogos from "../../hooks/useEscolaLogos";
 
 export default function PrintBoletinsTurma() {
   // -------------------------------------------------------------------------
@@ -23,51 +24,55 @@ export default function PrintBoletinsTurma() {
   const anoParam = params.get("ano");  // ano letivo selecionado (ex: "2026")
   const aluno_id = params.get("aluno_id"); // se presente, filtra apenas para este aluno
 
+  // Pré-aquece o cache de logos da escola logo na montagem do container pai
+  const { loading: logosLoading } = useEscolaLogos();
+
   // -------------------------------------------------------------------------
   // Estados locais
-  // alunos → lista de alunos da turma, cada um com suas notas detalhadas
-  // boletimConfig → configurações da categoria Boletim (Direção > Governança)
-  // carregado → indica que a API respondeu
   // -------------------------------------------------------------------------
   const [alunos, setAlunos] = useState([]);
   const [boletimConfig, setBoletimConfig] = useState(null);
   const [carregado, setCarregado] = useState(false);
+  const [erroApi, setErroApi] = useState(null);
+  const [codigosProntos, setCodigosProntos] = useState(() => new Set());
+  const [forcarProntoTimeout, setForcarProntoTimeout] = useState(false);
 
-  // -------------------------------------------------------------------------
-  // Ref para container invisível (útil se for necessário com Puppeteer)
-  // -------------------------------------------------------------------------
   const printRef = useRef(null);
 
-  // -------------------------------------------------------------------------
-  // Ao montar, força scroll no topo (boa prática em páginas de impressão)
-  // -------------------------------------------------------------------------
   useEffect(() => {
     window.scrollTo(0, 0);
   }, []);
 
   // -------------------------------------------------------------------------
-  // Busca os boletins da turma usando a rota oficial /api/impressao/boletins
-  // e garante que a configuração de Governança (Boletim) da escola esteja carregada
-  // ANTES de sinalizar #render-completo para o Playwright.
+  // Busca os boletins da turma com timeout estendido (90s) + 1 retry automático.
+  // NUNCA mascara falha técnica/timeout como "Nenhum aluno encontrado".
   // -------------------------------------------------------------------------
   useEffect(() => {
-    if (turma_id) {
-      const url = `/api/impressao/boletins?turma_id=${turma_id}${
-        aluno_id ? `&aluno_id=${encodeURIComponent(aluno_id)}` : ""
-      }${anoParam ? `&ano=${encodeURIComponent(anoParam)}` : ""}${secret ? `&secret=${secret}` : ""}`;
+    if (!turma_id) return;
+    let cancelado = false;
 
-      api
-        .get(url)
-        .then(async (res) => {
-          console.log("Resposta completa da API de boletins:", res.data);
+    const url = `/api/impressao/boletins?turma_id=${turma_id}${
+      aluno_id ? `&aluno_id=${encodeURIComponent(aluno_id)}` : ""
+    }${anoParam ? `&ano=${encodeURIComponent(anoParam)}` : ""}${secret ? `&secret=${secret}` : ""}`;
 
-          // Rota pode retornar { alunos: [...] } ou { data: { alunos: [...] } }
+    async function carregarComRetry() {
+      setErroApi(null);
+      setCarregado(false);
+      setCodigosProntos(new Set());
+      setForcarProntoTimeout(false);
+
+      let ultimaFalha = null;
+      for (let tentativa = 1; tentativa <= 2; tentativa++) {
+        try {
+          const res = await api.get(url, { timeout: 90000 });
+          if (cancelado) return;
+
           let resultado = [];
           let cfg = res.data?.boletim_config || res.data?.data?.boletim_config || null;
 
-          if (res.data.alunos) {
+          if (Array.isArray(res.data?.alunos)) {
             resultado = res.data.alunos;
-          } else if (res.data.data && res.data.data.alunos) {
+          } else if (Array.isArray(res.data?.data?.alunos)) {
             resultado = res.data.data.alunos;
           }
 
@@ -90,6 +95,7 @@ export default function PrintBoletinsTurma() {
               try {
                 const cfgRes = await api.get("/api/governanca/boletim-config", {
                   params: { escola_id: escId },
+                  timeout: 15000,
                 });
                 cfg = cfgRes.data?.config || null;
               } catch {
@@ -98,22 +104,68 @@ export default function PrintBoletinsTurma() {
             }
           }
 
-          setBoletimConfig(cfg);
-          setAlunos(resultado);
-          setCarregado(true);
-          console.log("Boletins retornados para turma_id", turma_id, resultado);
-        })
-        .catch((err) => {
-          console.error("Erro ao buscar boletins:", err);
-          setAlunos([]);
-          setCarregado(true);
-        });
+          if (!cancelado) {
+            setBoletimConfig(cfg);
+            setAlunos(resultado);
+            setErroApi(null);
+            setCarregado(true);
+          }
+          return;
+        } catch (err) {
+          ultimaFalha = err;
+          console.error(`[PrintBoletinsTurma] Tentativa ${tentativa}/2 falhou:`, err?.message || err);
+          if (tentativa < 2 && !cancelado) {
+            await new Promise((r) => setTimeout(r, 1200));
+          }
+        }
+      }
+
+      if (!cancelado) {
+        const msg =
+          ultimaFalha?.response?.data?.error ||
+          ultimaFalha?.response?.data?.message ||
+          ultimaFalha?.message ||
+          "Falha de comunicação ao carregar os boletins da turma.";
+        setErroApi(msg);
+        setCarregado(true);
+      }
     }
+
+    carregarComRetry();
+    return () => {
+      cancelado = true;
+    };
   }, [turma_id, secret, aluno_id, anoParam]);
 
-  // -------------------------------------------------------------------------
-  // Estado de loading (API ainda não respondeu)
-  // -------------------------------------------------------------------------
+  const alunosValidos = useMemo(
+    () => (alunos || []).filter((a) => a && a.codigo),
+    [alunos]
+  );
+
+  // Safety timeout para liberar #render-completo caso algum card individual demore além do esperado
+  useEffect(() => {
+    if (!carregado || erroApi || alunosValidos.length === 0) return;
+    const t = setTimeout(() => setForcarProntoTimeout(true), 5000);
+    return () => clearTimeout(t);
+  }, [carregado, erroApi, alunosValidos.length]);
+
+  const registrarCardPronto = useCallback((codigoAluno) => {
+    if (!codigoAluno) return;
+    setCodigosProntos((prev) => {
+      if (prev.has(String(codigoAluno))) return prev;
+      const next = new Set(prev);
+      next.add(String(codigoAluno));
+      return next;
+    });
+  }, []);
+
+  const todosCardsProntos =
+    carregado &&
+    !erroApi &&
+    (alunosValidos.length === 0 ||
+      forcarProntoTimeout ||
+      (codigosProntos.size >= alunosValidos.length && !logosLoading));
+
   if (!carregado) {
     return (
       <div
@@ -129,13 +181,27 @@ export default function PrintBoletinsTurma() {
     );
   }
 
-  // -------------------------------------------------------------------------
-  // Renderização final: container invisível com todos os boletins
-  // Cada aluno ocupa uma página separada (page-break)
-  // -------------------------------------------------------------------------
+  // Em caso de falha real de API/timeout, sinaliza #render-erro (NUNCA gera PDF falso de "Nenhum aluno encontrado")
+  if (erroApi) {
+    return (
+      <div
+        id="render-erro"
+        data-error={erroApi}
+        style={{
+          color: "#b91c1c",
+          fontSize: 20,
+          textAlign: "center",
+          margin: 40,
+        }}
+      >
+        Erro ao carregar boletins da turma: {erroApi}
+      </div>
+    );
+  }
+
   return (
     <div id="boletins-pronto" style={{ background: "#fff", margin: 0, padding: 0 }}>
-      {carregado && alunos.length === 0 ? (
+      {alunosValidos.length === 0 ? (
         <div
           style={{
             color: "#b91c1c",
@@ -148,8 +214,7 @@ export default function PrintBoletinsTurma() {
         </div>
       ) : (
         <div ref={printRef}>
-          {alunos.map((aluno, idx) => {
-            if (!aluno || !aluno.codigo) return null;
+          {alunosValidos.map((aluno, idx) => {
             const cfgEfetiva = aluno.boletim_config || boletimConfig || null;
             const exibirAnoAnterior = String(cfgEfetiva?.["boletim.exibir_ano_anterior"]) === "1";
 
@@ -158,14 +223,12 @@ export default function PrintBoletinsTurma() {
                 className="boletim-print-page"
                 key={aluno.id || idx}
                 style={{
-                  /* page-break-after faz a quebra APÓS o boletim, antes do próximo */
-                  pageBreakAfter: idx < alunos.length - 1 ? "always" : "avoid",
-                  breakAfter:     idx < alunos.length - 1 ? "always" : "avoid",
-                  /* page-break-inside:avoid impede que um único boletim quebre no meio */
+                  pageBreakAfter: idx < alunosValidos.length - 1 ? "always" : "avoid",
+                  breakAfter:     idx < alunosValidos.length - 1 ? "always" : "avoid",
                   pageBreakInside: "avoid",
                   breakInside: "avoid",
                   background: "#fff",
-                  overflow: "hidden",   /* garante que conteúdo não vaze além do bloco */
+                  overflow: "hidden",
                 }}
               >
                 {exibirAnoAnterior ? (
@@ -175,6 +238,7 @@ export default function PrintBoletinsTurma() {
                     notasPreCarregadas={aluno.notas}
                     boletimConfig={cfgEfetiva}
                     exibirBotaoImprimir={false}
+                    onLoaded={() => registrarCardPronto(aluno.codigo)}
                   />
                 ) : (
                   <BoletimAnual
@@ -184,6 +248,7 @@ export default function PrintBoletinsTurma() {
                     boletimConfig={cfgEfetiva}
                     exibirBotaoImprimir={false}
                     anoLetivo={anoParam ? Number(anoParam) : undefined}
+                    onLoaded={() => registrarCardPronto(aluno.codigo)}
                   />
                 )}
               </div>
@@ -192,8 +257,8 @@ export default function PrintBoletinsTurma() {
         </div>
       )}
 
-      {/* 🔑 Sinalizador SEMPRE presente, mesmo sem alunos */}
-      <div id="render-completo" style={{ display: "none" }} />
+      {/* 🔑 Sinalizador anexado apenas quando todos os boletins e logos concluíram (e sem erro de API) */}
+      {todosCardsProntos && <div id="render-completo" style={{ display: "none" }} />}
     </div>
   );
 }

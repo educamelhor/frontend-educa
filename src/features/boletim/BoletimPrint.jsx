@@ -18,7 +18,7 @@
 //  • Mensagem específica quando o aluno não possui notas.
 // ============================================================================
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import api from "../../services/api";
 import styles from "./Boletim.module.css";
 import useEscolaLogos from "../../hooks/useEscolaLogos";
@@ -109,6 +109,8 @@ export default function BoletimPrint({
     exibirRanking: initGov ? initGov["boletim.exibir_ranking"] !== "0" : true,
     exibirMediaRodape: initGov ? initGov["boletim.exibir_media_rodape"] !== "0" : true,
   });
+  const onLoadedRef = useRef(onLoaded);
+  onLoadedRef.current = onLoaded;
 
   // -------------------------------------------------------------------------
   // Efeito: carrega dados (individual ou em lote)
@@ -174,6 +176,9 @@ export default function BoletimPrint({
 
           // Ranking já vem pronto no fluxo de impressão em lote (somente se governança permitir)
           setRanking(govResolved.exibirRanking ? (alunoPreCarregado?.ranking || null) : null);
+          if (Array.isArray(alunoPreCarregado?.disciplinas) && alunoPreCarregado.disciplinas.length > 0) {
+            setDisciplinasList(alunoPreCarregado.disciplinas);
+          }
         }
       } else {
         // ---------------------------------------------------------------
@@ -264,8 +269,13 @@ export default function BoletimPrint({
         }
       }
 
-      // Buscar disciplinas correspondentes de forma dinâmica
-      if (currentEscolaId) {
+      // Buscar disciplinas correspondentes somente quando não vieram pré-carregadas no lote
+      const jaTemPreCarregadas =
+        Boolean(notasPreCarregadas) &&
+        Array.isArray(alunoPreCarregado?.disciplinas) &&
+        alunoPreCarregado.disciplinas.length > 0;
+
+      if (currentEscolaId && !jaTemPreCarregadas) {
         try {
           const resDisc = await api.get("/api/disciplinas", {
             params: {
@@ -286,14 +296,16 @@ export default function BoletimPrint({
         }
       }
 
-      if (typeof onLoaded === "function") onLoaded();
+      if (!cancelado && typeof onLoadedRef.current === "function") {
+        onLoadedRef.current();
+      }
     }
 
     fetchData();
     return () => {
       cancelado = true;
     };
-  }, [codigo, onLoaded, notasPreCarregadas, alunoPreCarregado, boletimConfigProp]);
+  }, [codigo, notasPreCarregadas, alunoPreCarregado, boletimConfigProp]);
 
   // -------------------------------------------------------------------------
   // Estados de erro e loading

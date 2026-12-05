@@ -16,6 +16,7 @@ import {
   DocumentDuplicateIcon,
   ChartBarIcon,
   ExclamationTriangleIcon,
+  TrophyIcon,
 } from "@heroicons/react/24/outline";
 
 // ─── Ano letivo atual ───
@@ -38,6 +39,23 @@ const norm = (s) =>
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .trim();
+
+function extrairChaveSerieUI(serieOuNome) {
+  const txt = norm(serieOuNome).replace(/[º°ª]/g, " ");
+  const mSerie = txt.match(/\b([1-3])\s*serie\b/);
+  if (mSerie) return `${mSerie[1]}_serie`;
+  const mAno = txt.match(/\b([1-9])\s*ano\b/);
+  if (mAno) return `${mAno[1]}_ano`;
+  return txt.replace(/\s+/g, "_");
+}
+
+function ordemSerieUI(chave) {
+  const mAno = String(chave || "").match(/^([1-9])_ano$/);
+  if (mAno) return Number(mAno[1]);
+  const mSerie = String(chave || "").match(/^([1-3])_serie$/);
+  if (mSerie) return 10 + Number(mSerie[1]);
+  return 99;
+}
 
 // ─── Tipos de lista ───
 const TIPOS_LISTA = [
@@ -93,6 +111,14 @@ const TIPOS_LISTA = [
     color: "from-amber-500 to-rose-600",
     badge: "NOVO",
   },
+  {
+    id: "ranking",
+    nome: "Lista de Ranking",
+    desc: "Classificação de estudantes por Turno, Série ou Turma (Bimestre ou Anual)",
+    icon: TrophyIcon,
+    color: "from-yellow-500 to-amber-600",
+    badge: "NOVO",
+  },
 ];
 
 export default function ListasImpressao() {
@@ -103,6 +129,7 @@ export default function ListasImpressao() {
   const [gerandoTurno, setGerandoTurno] = useState(false);
 
   const [turnoSelecionado, setTurnoSelecionado] = useState(null);
+  const [serieSelecionada, setSerieSelecionada] = useState(null);
   const [turmaSelecionada, setTurmaSelecionada] = useState(null);
   const [tipoLista, setTipoLista] = useState(null);
   const [bimestrePadrao, setBimestrePadrao] = useState(bimestreCalendarioPadrao);
@@ -163,7 +190,10 @@ export default function ListasImpressao() {
   }, []);
 
   useEffect(() => {
-    if (tipoLista?.id === "notas_faltantes" && !bimestreAlteradoManual) {
+    if (
+      (tipoLista?.id === "notas_faltantes" || tipoLista?.id === "ranking") &&
+      !bimestreAlteradoManual
+    ) {
       setBimestreSelecionado(bimestrePadrao);
     }
   }, [bimestrePadrao, tipoLista, bimestreAlteradoManual]);
@@ -200,6 +230,38 @@ export default function ListasImpressao() {
         .sort((a, b) => (a.turma || "").localeCompare(b.turma || "", "pt-BR")),
     [turmas, turnoSelecionado]
   );
+
+  // ─── Séries disponíveis no turno selecionado (para Lista de Ranking) ───
+  const seriesDoTurno = useMemo(() => {
+    if (!turnoSelecionado) return [];
+    const map = new Map();
+    for (const t of turmasFiltradas) {
+      const labelBruto = String(t.serie || t.turma || "").trim().toUpperCase();
+      if (!labelBruto) continue;
+      const chave = extrairChaveSerieUI(labelBruto);
+      if (!map.has(chave)) {
+        map.set(chave, {
+          chave,
+          label: String(t.serie || labelBruto).trim().toUpperCase(),
+          qtdTurmas: 0,
+        });
+      }
+      map.get(chave).qtdTurmas += 1;
+    }
+    return [...map.values()].sort((a, b) => {
+      const diff = ordemSerieUI(a.chave) - ordemSerieUI(b.chave);
+      if (diff !== 0) return diff;
+      return a.label.localeCompare(b.label, "pt-BR");
+    });
+  }, [turnoSelecionado, turmasFiltradas]);
+
+  // ─── Turmas filtradas pela série selecionada (para Lista de Ranking) ───
+  const turmasDaSerieRanking = useMemo(() => {
+    if (!serieSelecionada) return turmasFiltradas;
+    return turmasFiltradas.filter(
+      (t) => extrairChaveSerieUI(t.serie || t.turma) === serieSelecionada.chave
+    );
+  }, [turmasFiltradas, serieSelecionada]);
 
   // ═══ GERAR PDF LISTA DE NOTAS ═══
   const handleGerarPDFNotas = async () => {
@@ -327,6 +389,48 @@ export default function ListasImpressao() {
     }
   };
 
+  // ═══ GERAR PDF (Lista de Ranking — Turno / Série / Turma) ═══
+  const handleGerarPDFRanking = async () => {
+    const periodoEfetivo = bimestreSelecionado || bimestrePadrao;
+    if (!turnoSelecionado || !periodoEfetivo) return;
+    setGerando(true);
+    try {
+      const params = new URLSearchParams({
+        turno: turnoSelecionado,
+        periodo: periodoEfetivo,
+        ano: ANO_LETIVO,
+        data: dataAplicacao,
+      });
+      if (serieSelecionada?.label) params.set("serie", serieSelecionada.label);
+      if (turmaSelecionada?.id) params.set("turma_id", String(turmaSelecionada.id));
+      if (tituloPersonalizado.trim()) params.set("titulo", tituloPersonalizado.trim());
+
+      const response = await api.get(
+        `/api/listas-impressao/ranking?${params.toString()}`,
+        { responseType: "blob" }
+      );
+      const blob = new Blob([response.data], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      window.open(url, "_blank");
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) {
+      console.error("Erro ao gerar Lista de Ranking:", err);
+      let detalhe = "Erro ao gerar o PDF de ranking. Verifique se há estudantes e notas cadastradas.";
+      try {
+        if (err?.response?.data instanceof Blob) {
+          const txt = await err.response.data.text();
+          const parsed = JSON.parse(txt);
+          if (parsed?.error) detalhe = parsed.error;
+        }
+      } catch {
+        // mantém mensagem padrão
+      }
+      alert(detalhe);
+    } finally {
+      setGerando(false);
+    }
+  };
+
   // ═══ GERAR PDF POR TURNO (todas as turmas) ═══
   const handleGerarPDFTurno = async () => {
     if (!tipoLista || !turnoSelecionado) return;
@@ -356,7 +460,9 @@ export default function ListasImpressao() {
   const isNotas = tipoLista?.id === "notas";
   const isMedias = tipoLista?.id === "medias";
   const isNotasFaltantes = tipoLista?.id === "notas_faltantes";
+  const isRanking = tipoLista?.id === "ranking";
   const bimestreEfetivo = bimestreSelecionado || bimestrePadrao;
+  const periodosRanking = [...bimestres, "Acumulado Anual"];
 
   const step = isNotas
     ? (!tipoLista ? 1 : !avaliacaoSelecionada ? 2 : !turmaNota ? 3 : 4)
@@ -364,6 +470,8 @@ export default function ListasImpressao() {
     ? (!tipoLista ? 1 : !bimestreSelecionado ? 2 : !turnoSelecionado ? 3 : !turmaSelecionada ? 4 : 5)
     : isNotasFaltantes
     ? (!tipoLista ? 1 : !turnoSelecionado ? 2 : !turmaSelecionada ? 3 : !bimestreEfetivo ? 4 : 5)
+    : isRanking
+    ? (!tipoLista ? 1 : !turnoSelecionado ? 2 : !serieSelecionada ? 3 : !turmaSelecionada ? 4 : 5)
     : (!tipoLista ? 1 : !turnoSelecionado ? 2 : !turmaSelecionada ? 3 : 4);
 
   const stepLabels = isNotas
@@ -372,6 +480,8 @@ export default function ListasImpressao() {
     ? [{ n: 1, label: "Tipo" }, { n: 2, label: "Bimestre" }, { n: 3, label: "Turno" }, { n: 4, label: "Turma" }, { n: 5, label: "Gerar PDF" }]
     : isNotasFaltantes
     ? [{ n: 1, label: "Tipo" }, { n: 2, label: "Turno" }, { n: 3, label: "Turma" }, { n: 4, label: "Bimestre" }, { n: 5, label: "Gerar PDF" }]
+    : isRanking
+    ? [{ n: 1, label: "Tipo" }, { n: 2, label: "Turno" }, { n: 3, label: "Série" }, { n: 4, label: "Turma" }, { n: 5, label: "Gerar PDF" }]
     : [{ n: 1, label: "Tipo" }, { n: 2, label: "Turno" }, { n: 3, label: "Turma" }, { n: 4, label: "Gerar PDF" }];
 
   const stepHint = isNotas
@@ -380,6 +490,8 @@ export default function ListasImpressao() {
     ? (step === 1 ? "Escolha o tipo de lista" : step === 2 ? "Selecione o bimestre" : step === 3 ? "Selecione o turno" : step === 4 ? "Selecione a turma" : "Pronto para gerar!")
     : isNotasFaltantes
     ? (step === 1 ? "Escolha o tipo de lista" : step === 2 ? "Selecione o turno" : step === 3 ? "Selecione a turma" : step === 4 ? "Selecione o bimestre" : "Pronto para gerar!")
+    : isRanking
+    ? (step === 1 ? "Escolha o tipo de lista" : step === 2 ? "Selecione o turno" : "Pronto para gerar (ou filtre Série/Turma)!")
     : (step === 1 ? "Escolha o tipo de lista" : step === 2 ? "Selecione o turno" : step === 3 ? "Selecione a turma" : "Pronto para gerar!");
 
   return (
@@ -444,11 +556,14 @@ export default function ListasImpressao() {
                 onClick={() => {
                   setTipoLista(t);
                   setTurmaSelecionada(null);
+                  setSerieSelecionada(null);
                   setTurnoSelecionado(null);
                   setAvaliacaoSelecionada(null);
                   setTurmaNota(null);
                   setBimestreAlteradoManual(false);
-                  setBimestreSelecionado(t.id === "notas_faltantes" ? bimestrePadrao : null);
+                  setBimestreSelecionado(
+                    t.id === "notas_faltantes" || t.id === "ranking" ? bimestrePadrao : null
+                  );
                 }}
                 className={`group relative overflow-hidden rounded-xl border-2 text-left p-4 transition-all duration-200 ${
                   sel
@@ -654,9 +769,291 @@ export default function ListasImpressao() {
       )}
 
       {/* ════════════════════════════════════════════════════════
+          FLUXO ESPECIAL: LISTA DE RANKING (TURNO → SÉRIE → TURMA)
+          ════════════════════════════════════════════════════════ */}
+      {tipoLista?.id === "ranking" && (
+        <div className="animate-fadeIn">
+          {/* ─── STEP 2: Turno ─── */}
+          <div className="mb-8">
+            <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+              <span className="h-7 w-7 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center text-sm font-extrabold">
+                2
+              </span>
+              Turno
+            </h2>
+            <div className="flex flex-wrap gap-3">
+              {turnos.map((turno) => (
+                <button
+                  key={turno}
+                  type="button"
+                  onClick={() => {
+                    setTurnoSelecionado(turno);
+                    setSerieSelecionada(null);
+                    setTurmaSelecionada(null);
+                  }}
+                  className={`px-6 py-3 rounded-xl font-bold text-sm transition-all shadow-sm ${
+                    turnoSelecionado === turno
+                      ? "bg-blue-600 text-white shadow-lg shadow-blue-300/40 scale-105"
+                      : "bg-white text-blue-800 border border-blue-200 hover:bg-blue-50 hover:border-blue-400"
+                  }`}
+                >
+                  {turno}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* ─── STEP 3: Série (permite todas do turno ou uma série específica) ─── */}
+          {turnoSelecionado && (
+            <div className="mb-8 animate-fadeIn">
+              <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+                <span className="h-7 w-7 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center text-sm font-extrabold">
+                  3
+                </span>
+                Série
+                <span className="text-xs font-normal text-gray-400 ml-1">
+                  (Gere do turno inteiro ou selecione uma série)
+                </span>
+              </h2>
+              {loadingTurmas ? (
+                <p className="text-gray-500">Carregando séries...</p>
+              ) : seriesDoTurno.length === 0 ? (
+                <p className="text-gray-500">
+                  Nenhuma série/turma encontrada para {turnoSelecionado} em {ANO_LETIVO}.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSerieSelecionada(null);
+                      setTurmaSelecionada(null);
+                    }}
+                    className={`px-4 py-2.5 rounded-xl font-bold text-sm transition-all shadow-sm ${
+                      !serieSelecionada
+                        ? "bg-purple-600 text-white shadow-lg shadow-purple-300/40 scale-105"
+                        : "bg-white text-purple-800 border border-purple-200 hover:bg-purple-50 hover:border-purple-400"
+                    }`}
+                  >
+                    Todas as Séries ({turnoSelecionado})
+                  </button>
+                  {seriesDoTurno.map((sItem) => {
+                    const sel = serieSelecionada?.chave === sItem.chave;
+                    return (
+                      <button
+                        key={sItem.chave}
+                        type="button"
+                        onClick={() => {
+                          setSerieSelecionada(sItem);
+                          setTurmaSelecionada(null);
+                        }}
+                        className={`px-4 py-2.5 rounded-xl font-bold text-sm transition-all shadow-sm ${
+                          sel
+                            ? "bg-purple-600 text-white shadow-lg shadow-purple-300/40 scale-105"
+                            : "bg-white text-purple-800 border border-purple-200 hover:bg-purple-50 hover:border-purple-400"
+                        }`}
+                      >
+                        {sItem.label}
+                        <span
+                          className={`ml-1.5 text-[11px] font-normal ${
+                            sel ? "text-purple-200" : "text-purple-500"
+                          }`}
+                        >
+                          ({sItem.qtdTurmas} turma{sItem.qtdTurmas !== 1 ? "s" : ""})
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ─── STEP 4: Turma (exibida ao selecionar Série — permite toda a série ou 1 turma) ─── */}
+          {turnoSelecionado && serieSelecionada && (
+            <div className="mb-8 animate-fadeIn">
+              <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+                <span className="h-7 w-7 rounded-lg bg-green-100 text-green-700 flex items-center justify-center text-sm font-extrabold">
+                  4
+                </span>
+                Turma
+                <span className="text-xs font-normal text-gray-400 ml-1">
+                  (Gere de toda a série {serieSelecionada.label} ou escolha uma turma)
+                </span>
+              </h2>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTurmaSelecionada(null)}
+                  className={`px-4 py-2 rounded-lg font-bold text-sm transition-all ${
+                    !turmaSelecionada
+                      ? "bg-green-600 text-white shadow-lg shadow-green-300/40 scale-105"
+                      : "bg-white text-green-800 border border-green-300 hover:bg-green-50"
+                  }`}
+                >
+                  Todas as Turmas ({serieSelecionada.label})
+                </button>
+                {turmasDaSerieRanking.map((turma) => {
+                  const sel = turmaSelecionada?.id === turma.id;
+                  return (
+                    <button
+                      key={turma.id}
+                      type="button"
+                      onClick={() => setTurmaSelecionada(turma)}
+                      className={`px-4 py-2 rounded-lg font-bold text-sm transition-all ${
+                        sel
+                          ? "bg-green-600 text-white shadow-lg shadow-green-300/40 scale-105"
+                          : "bg-gradient-to-b from-blue-100 to-blue-50 text-blue-900 border border-blue-200 hover:shadow-md hover:scale-105"
+                      }`}
+                    >
+                      {turma.turma}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* ─── Período do Ranking (1º ao 4º Bimestre ou Acumulado Anual — atual pré-selecionado) ─── */}
+          {turnoSelecionado && seriesDoTurno.length > 0 && (
+            <div className="mb-8 animate-fadeIn">
+              <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+                <span className="h-7 w-7 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center text-sm font-extrabold">
+                  {serieSelecionada ? "5" : "4"}
+                </span>
+                Período do Ranking
+                <span className="text-xs font-normal text-gray-400 ml-1">
+                  (Bimestre atual pré-selecionado automaticamente)
+                </span>
+              </h2>
+              <div className="flex flex-wrap gap-3">
+                {periodosRanking.map((per) => {
+                  const sel = bimestreEfetivo === per;
+                  const ehAtual = bimestrePadrao === per;
+                  return (
+                    <button
+                      key={per}
+                      type="button"
+                      onClick={() => {
+                        setBimestreAlteradoManual(true);
+                        setBimestreSelecionado(per);
+                      }}
+                      className={`px-5 py-3 rounded-xl font-bold text-sm transition-all shadow-sm flex items-center gap-2 ${
+                        sel
+                          ? "bg-gradient-to-r from-yellow-500 to-amber-600 text-white shadow-lg shadow-amber-300/40 scale-105"
+                          : "bg-white text-gray-800 border border-amber-200 hover:bg-amber-50 hover:border-amber-400"
+                      }`}
+                    >
+                      <span>{per}</span>
+                      {ehAtual && (
+                        <span
+                          className={`px-1.5 py-0.5 text-[10px] rounded-full font-extrabold uppercase tracking-wider ${
+                            sel ? "bg-white/25 text-white" : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
+                          Atual
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* ─── Configurar e Gerar PDF de Ranking ─── */}
+          {turnoSelecionado && seriesDoTurno.length > 0 && (
+            <div className="animate-fadeIn">
+              <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 mb-6">
+                <h3 className="text-sm font-bold text-gray-700 uppercase tracking-wider mb-4 flex items-center gap-2">
+                  <span className="h-6 w-6 rounded-md bg-amber-100 text-amber-700 flex items-center justify-center text-xs font-extrabold">
+                    {serieSelecionada ? "6" : "5"}
+                  </span>
+                  Gerar Lista de Ranking
+                </h3>
+
+                <div className="flex flex-wrap items-end gap-4">
+                  <div className="flex-1 min-w-[220px]">
+                    <label className="text-xs font-bold text-gray-600 uppercase tracking-wider">
+                      Título da lista (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={tituloPersonalizado}
+                      onChange={(e) => setTituloPersonalizado(e.target.value)}
+                      placeholder={
+                        turmaSelecionada
+                          ? `LISTA DE RANKING — ${turmaSelecionada.turma}`
+                          : serieSelecionada
+                          ? `LISTA DE RANKING — ${serieSelecionada.label} — ${turnoSelecionado.toUpperCase()}`
+                          : `LISTA DE RANKING — TURNO ${turnoSelecionado.toUpperCase()}`
+                      }
+                      className="mt-1 w-full px-3 py-2 rounded-lg border border-gray-300 text-sm focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-gray-600 uppercase tracking-wider">Data</label>
+                    <input
+                      type="date"
+                      value={dataAplicacao}
+                      onChange={(e) => setDataAplicacao(e.target.value)}
+                      className="mt-1 px-3 py-2 rounded-lg border border-gray-300 text-sm focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleGerarPDFRanking}
+                    disabled={gerando}
+                    className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-yellow-500 to-amber-600 text-white font-bold text-sm shadow-lg hover:shadow-xl hover:scale-105 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {gerando ? (
+                      <>
+                        <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-r-transparent" />
+                        Gerando...
+                      </>
+                    ) : (
+                      <>
+                        <TrophyIcon className="h-5 w-5" />
+                        Gerar Lista de Ranking
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <div className="mt-4 p-3 bg-gradient-to-r from-amber-50 to-yellow-50 rounded-lg border border-amber-200">
+                  <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-gray-700">
+                    <span>
+                      <strong className="text-amber-800">Escopo:</strong>{" "}
+                      {turmaSelecionada
+                        ? `Turma ${turmaSelecionada.turma}`
+                        : serieSelecionada
+                        ? `Série ${serieSelecionada.label} (${serieSelecionada.qtdTurmas} turmas)`
+                        : `Turno ${turnoSelecionado} Completo (${turmasFiltradas.length} turmas)`}
+                    </span>
+                    <span>
+                      <strong className="text-amber-800">Turno:</strong> {turnoSelecionado}
+                    </span>
+                    <span>
+                      <strong className="text-amber-800">Período:</strong> {bimestreEfetivo}
+                    </span>
+                    <span>
+                      <strong className="text-amber-800">Ano Letivo:</strong> {ANO_LETIVO}
+                    </span>
+                  </div>
+                  <p className="mt-2 text-xs text-gray-600">
+                    {"\uD83C\uDFC6"} O PDF premium A4 retrato incluirá cabeçalho institucional, estatísticas do grupo, destaque especial para 1º, 2º e 3º lugares, RE, estudante, turma, pontuação total e média.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ════════════════════════════════════════════════════════
           FLUXO PADRÃO E LISTA DE MÉDIAS
           ════════════════════════════════════════════════════════ */}
-      {tipoLista && tipoLista.id !== "notas" && (
+      {tipoLista && tipoLista.id !== "notas" && tipoLista.id !== "ranking" && (
         <>
           {/* ─── STEP 2: Bimestre (Apenas Lista de Médias) ─── */}
           {tipoLista.id === "medias" && (

@@ -15,10 +15,21 @@ import {
   DocumentTextIcon,
   DocumentDuplicateIcon,
   ChartBarIcon,
+  ExclamationTriangleIcon,
 } from "@heroicons/react/24/outline";
 
 // ─── Ano letivo atual ───
 const ANO_LETIVO = String(new Date().getFullYear());
+
+// ─── Fallback de bimestre atual pelo calendário letivo ───
+function bimestreCalendarioPadrao() {
+  const m = new Date().getMonth() + 1;
+  if (m === 4 || m === 5) return "1º Bimestre";
+  if (m === 6 || m === 7 || m === 8) return "2º Bimestre";
+  if (m === 9 || m === 10) return "3º Bimestre";
+  if (m === 11 || m === 12) return "4º Bimestre";
+  return "1º Bimestre";
+}
 
 // ─── Normaliza texto para comparação ───
 const norm = (s) =>
@@ -74,6 +85,14 @@ const TIPOS_LISTA = [
     color: "from-cyan-500 to-cyan-700",
     badge: "NOVO",
   },
+  {
+    id: "notas_faltantes",
+    nome: "Lista de Notas Faltantes",
+    desc: "Pontos faltantes por disciplina para atingir a média 5,0 (Formato paisagem)",
+    icon: ExclamationTriangleIcon,
+    color: "from-amber-500 to-rose-600",
+    badge: "NOVO",
+  },
 ];
 
 export default function ListasImpressao() {
@@ -86,13 +105,16 @@ export default function ListasImpressao() {
   const [turnoSelecionado, setTurnoSelecionado] = useState(null);
   const [turmaSelecionada, setTurmaSelecionada] = useState(null);
   const [tipoLista, setTipoLista] = useState(null);
+  const [bimestrePadrao, setBimestrePadrao] = useState(bimestreCalendarioPadrao);
   const [bimestreSelecionado, setBimestreSelecionado] = useState(null);
+  const [bimestreAlteradoManual, setBimestreAlteradoManual] = useState(false);
 
   // Extras
   const [tituloPersonalizado, setTituloPersonalizado] = useState("");
-  const [dataAplicacao, setDataAplicacao] = useState(
-    new Date().toISOString().slice(0, 10)
-  );
+  const [dataAplicacao, setDataAplicacao] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  });
   const [qtdLinhasBranco, setQtdLinhasBranco] = useState(30);
 
   // ─── Lista de Notas: avaliação + turma ───
@@ -127,6 +149,24 @@ export default function ListasImpressao() {
       }
     })();
   }, []);
+
+  // ─── Buscar bimestre atual configurado na escola (fallback calendário) ───
+  useEffect(() => {
+    api
+      .get("/api/listas-impressao/bimestre-atual", { params: { ano: ANO_LETIVO } })
+      .then((r) => {
+        if (r.data?.label) {
+          setBimestrePadrao(r.data.label);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (tipoLista?.id === "notas_faltantes" && !bimestreAlteradoManual) {
+      setBimestreSelecionado(bimestrePadrao);
+    }
+  }, [bimestrePadrao, tipoLista, bimestreAlteradoManual]);
 
   // ─── Buscar avaliações com notas (quando tipo = notas) ───
   useEffect(() => {
@@ -248,6 +288,45 @@ export default function ListasImpressao() {
     }
   };
 
+  // ═══ GERAR PDF (Lista de Notas Faltantes — A4 Paisagem) ═══
+  const handleGerarPDFNotasFaltantes = async () => {
+    const bimEfetivo = bimestreSelecionado || bimestrePadrao;
+    if (!turmaSelecionada || !bimEfetivo) return;
+    setGerando(true);
+    try {
+      const params = new URLSearchParams({
+        bimestre: bimEfetivo,
+        ano: ANO_LETIVO,
+        data: dataAplicacao,
+      });
+      if (tituloPersonalizado.trim()) params.set("titulo", tituloPersonalizado.trim());
+
+      const response = await api.get(
+        `/api/listas-impressao/notas-faltantes/${turmaSelecionada.id}?${params.toString()}`,
+        { responseType: "blob" }
+      );
+      const blob = new Blob([response.data], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      window.open(url, "_blank");
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) {
+      console.error("Erro ao gerar Lista de Notas Faltantes:", err);
+      let detalhe = "Erro ao gerar o PDF de notas faltantes. Verifique a conexão e tente novamente.";
+      try {
+        if (err?.response?.data instanceof Blob) {
+          const txt = await err.response.data.text();
+          const parsed = JSON.parse(txt);
+          if (parsed?.error) detalhe = parsed.error;
+        }
+      } catch {
+        // mantém mensagem padrão
+      }
+      alert(detalhe);
+    } finally {
+      setGerando(false);
+    }
+  };
+
   // ═══ GERAR PDF POR TURNO (todas as turmas) ═══
   const handleGerarPDFTurno = async () => {
     if (!tipoLista || !turnoSelecionado) return;
@@ -276,23 +355,31 @@ export default function ListasImpressao() {
   // ─── Stepper ───
   const isNotas = tipoLista?.id === "notas";
   const isMedias = tipoLista?.id === "medias";
-  
+  const isNotasFaltantes = tipoLista?.id === "notas_faltantes";
+  const bimestreEfetivo = bimestreSelecionado || bimestrePadrao;
+
   const step = isNotas
     ? (!tipoLista ? 1 : !avaliacaoSelecionada ? 2 : !turmaNota ? 3 : 4)
     : isMedias
     ? (!tipoLista ? 1 : !bimestreSelecionado ? 2 : !turnoSelecionado ? 3 : !turmaSelecionada ? 4 : 5)
+    : isNotasFaltantes
+    ? (!tipoLista ? 1 : !turnoSelecionado ? 2 : !turmaSelecionada ? 3 : !bimestreEfetivo ? 4 : 5)
     : (!tipoLista ? 1 : !turnoSelecionado ? 2 : !turmaSelecionada ? 3 : 4);
 
   const stepLabels = isNotas
     ? [{ n: 1, label: "Tipo" }, { n: 2, label: "Avaliação" }, { n: 3, label: "Turma" }, { n: 4, label: "Gerar PDF" }]
     : isMedias
     ? [{ n: 1, label: "Tipo" }, { n: 2, label: "Bimestre" }, { n: 3, label: "Turno" }, { n: 4, label: "Turma" }, { n: 5, label: "Gerar PDF" }]
+    : isNotasFaltantes
+    ? [{ n: 1, label: "Tipo" }, { n: 2, label: "Turno" }, { n: 3, label: "Turma" }, { n: 4, label: "Bimestre" }, { n: 5, label: "Gerar PDF" }]
     : [{ n: 1, label: "Tipo" }, { n: 2, label: "Turno" }, { n: 3, label: "Turma" }, { n: 4, label: "Gerar PDF" }];
 
   const stepHint = isNotas
     ? (step === 1 ? "Escolha o tipo de lista" : step === 2 ? "Selecione a avaliação" : step === 3 ? "Selecione a turma" : "Pronto para gerar!")
     : isMedias
     ? (step === 1 ? "Escolha o tipo de lista" : step === 2 ? "Selecione o bimestre" : step === 3 ? "Selecione o turno" : step === 4 ? "Selecione a turma" : "Pronto para gerar!")
+    : isNotasFaltantes
+    ? (step === 1 ? "Escolha o tipo de lista" : step === 2 ? "Selecione o turno" : step === 3 ? "Selecione a turma" : step === 4 ? "Selecione o bimestre" : "Pronto para gerar!")
     : (step === 1 ? "Escolha o tipo de lista" : step === 2 ? "Selecione o turno" : step === 3 ? "Selecione a turma" : "Pronto para gerar!");
 
   return (
@@ -360,7 +447,8 @@ export default function ListasImpressao() {
                   setTurnoSelecionado(null);
                   setAvaliacaoSelecionada(null);
                   setTurmaNota(null);
-                  setBimestreSelecionado(null);
+                  setBimestreAlteradoManual(false);
+                  setBimestreSelecionado(t.id === "notas_faltantes" ? bimestrePadrao : null);
                 }}
                 className={`group relative overflow-hidden rounded-xl border-2 text-left p-4 transition-all duration-200 ${
                   sel
@@ -628,7 +716,7 @@ export default function ListasImpressao() {
             </div>
 
             {/* Card: Gerar PDF do Turno Completo */}
-            {tipoLista.id !== "medias" && (
+            {tipoLista.id !== "medias" && tipoLista.id !== "notas_faltantes" && (
               <div className="mt-5 bg-gradient-to-br from-indigo-50 via-blue-50 to-purple-50 rounded-xl border-2 border-indigo-200 p-5 shadow-sm">
                 <div className="flex items-start gap-4">
                 <div className="hidden sm:flex h-12 w-12 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 items-center justify-center flex-shrink-0 shadow-lg shadow-indigo-300/40">
@@ -736,15 +824,66 @@ export default function ListasImpressao() {
             </div>
           )}
 
+          {/* ─── STEP 4: Bimestre (Lista de Notas Faltantes — pré-selecionado com fallback do bimestre atual) ─── */}
+          {tipoLista.id === "notas_faltantes" && turmaSelecionada && (
+            <div className="mb-8 animate-fadeIn">
+              <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+                <span className="h-7 w-7 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center text-sm font-extrabold">
+                  4
+                </span>
+                Bimestre
+                <span className="text-xs font-normal text-gray-400 ml-1">
+                  (Bimestre atual pré-selecionado automaticamente)
+                </span>
+              </h2>
+              <div className="flex flex-wrap gap-3">
+                {bimestres.map((bim) => {
+                  const sel = bimestreEfetivo === bim;
+                  const ehAtual = bimestrePadrao === bim;
+                  return (
+                    <button
+                      key={bim}
+                      type="button"
+                      onClick={() => {
+                        setBimestreAlteradoManual(true);
+                        setBimestreSelecionado(bim);
+                      }}
+                      className={`px-6 py-3 rounded-xl font-bold text-sm transition-all shadow-sm flex items-center gap-2 ${
+                        sel
+                          ? "bg-gradient-to-r from-amber-500 to-rose-600 text-white shadow-lg shadow-rose-300/40 scale-105"
+                          : "bg-white text-gray-800 border border-amber-200 hover:bg-amber-50 hover:border-amber-400"
+                      }`}
+                    >
+                      <span>{bim}</span>
+                      {ehAtual && (
+                        <span
+                          className={`px-1.5 py-0.5 text-[10px] rounded-full font-extrabold uppercase tracking-wider ${
+                            sel ? "bg-white/25 text-white" : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
+                          Atual
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* ─── STEP 4 ou 5: Configuração + Gerar PDF ─── */}
-          {turmaSelecionada && tipoLista && (
+          {turmaSelecionada && tipoLista && (tipoLista.id !== "notas_faltantes" || bimestreEfetivo) && (
             <div className="animate-fadeIn">
               <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 mb-6">
                 <h3 className="text-sm font-bold text-gray-700 uppercase tracking-wider mb-4 flex items-center gap-2">
                   <span className="h-6 w-6 rounded-md bg-indigo-100 text-indigo-700 flex items-center justify-center text-xs font-extrabold">
-                    {tipoLista.id === "medias" ? "5" : "4"}
+                    {tipoLista.id === "medias" || tipoLista.id === "notas_faltantes" ? "5" : "4"}
                   </span>
-                  {tipoLista.id === "medias" ? "Gerar Lista de Médias" : "Configurar e Gerar PDF"}
+                  {tipoLista.id === "medias"
+                    ? "Gerar Lista de Médias"
+                    : tipoLista.id === "notas_faltantes"
+                    ? "Gerar Lista de Notas Faltantes (Paisagem)"
+                    : "Configurar e Gerar PDF"}
                 </h3>
 
                 {tipoLista.id === "medias" && (
@@ -796,7 +935,13 @@ export default function ListasImpressao() {
                     </div>
                   )}
                   <button
-                    onClick={tipoLista.id === "medias" ? handleGerarPDFMedias : handleGerarPDF}
+                    onClick={
+                      tipoLista.id === "medias"
+                        ? handleGerarPDFMedias
+                        : tipoLista.id === "notas_faltantes"
+                        ? handleGerarPDFNotasFaltantes
+                        : handleGerarPDF
+                    }
                     disabled={gerando}
                     className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 text-white font-bold text-sm shadow-lg hover:shadow-xl hover:scale-105 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                   >
@@ -820,11 +965,19 @@ export default function ListasImpressao() {
                     <span><strong className="text-indigo-700">Tipo:</strong> {tipoLista.nome}</span>
                     <span><strong className="text-indigo-700">Turma:</strong> {turmaSelecionada.turma}</span>
                     <span><strong className="text-indigo-700">Turno:</strong> {turmaSelecionada.turno || turnoSelecionado}</span>
+                    {tipoLista.id === "notas_faltantes" && (
+                      <>
+                        <span><strong className="text-indigo-700">Bimestre:</strong> {bimestreEfetivo}</span>
+                        <span><strong className="text-indigo-700">Formato:</strong> A4 Paisagem</span>
+                      </>
+                    )}
                     <span><strong className="text-indigo-700">Ano Letivo:</strong> {ANO_LETIVO}</span>
                     <span><strong className="text-indigo-700">Data:</strong> {dataAplicacao.split("-").reverse().join("/")}</span>
                   </div>
                   <p className="mt-2 text-xs text-gray-500">
-                    {"\uD83D\uDCC4"} O PDF será gerado com o cabeçalho institucional completo (logos e informações da escola) e aberto em uma nova aba para visualização e impressão.
+                    {tipoLista.id === "notas_faltantes"
+                      ? "\uD83C\uDFAF O PDF será gerado em formato paisagem com cabeçalho institucional premium e a tabela de pontos faltantes (meta anual de 20 pontos / média 5,0)."
+                      : "\uD83D\uDCC4 O PDF será gerado com o cabeçalho institucional completo (logos e informações da escola) e aberto em uma nova aba para visualização e impressão."}
                   </p>
                 </div>
               </div>

@@ -365,7 +365,7 @@ export default function ListasImpressao() {
 
       const response = await api.get(
         `/api/listas-impressao/notas-faltantes/${turmaSelecionada.id}?${params.toString()}`,
-        { responseType: "blob" }
+        { responseType: "blob", timeout: 120000 }
       );
       const blob = new Blob([response.data], { type: "application/pdf" });
       const url = URL.createObjectURL(blob);
@@ -378,7 +378,9 @@ export default function ListasImpressao() {
         if (err?.response?.data instanceof Blob) {
           const txt = await err.response.data.text();
           const parsed = JSON.parse(txt);
-          if (parsed?.error) detalhe = parsed.error;
+          if (parsed?.error || parsed?.message) detalhe = parsed.error || parsed.message;
+        } else if (err?.code === "ECONNABORTED") {
+          detalhe = "Tempo limite excedido ao gerar o PDF. Tente novamente.";
         }
       } catch {
         // mantém mensagem padrão
@@ -405,22 +407,47 @@ export default function ListasImpressao() {
       if (turmaSelecionada?.id) params.set("turma_id", String(turmaSelecionada.id));
       if (tituloPersonalizado.trim()) params.set("titulo", tituloPersonalizado.trim());
 
-      const response = await api.get(
-        `/api/listas-impressao/ranking?${params.toString()}`,
-        { responseType: "blob" }
-      );
+      let response = null;
+      let ultimoErro = null;
+      for (let tentativa = 1; tentativa <= 2; tentativa++) {
+        try {
+          response = await api.get(
+            `/api/listas-impressao/ranking?${params.toString()}`,
+            { responseType: "blob", timeout: 120000 }
+          );
+          break;
+        } catch (e) {
+          ultimoErro = e;
+          const st = e?.response?.status;
+          // Retenta automaticamente uma vez em oscilação de rede ou 502/503/504 de deploy
+          if (tentativa < 2 && (!st || st >= 502)) {
+            await new Promise((r) => setTimeout(r, 1500));
+            continue;
+          }
+          throw e;
+        }
+      }
+      if (!response) throw ultimoErro;
+
       const blob = new Blob([response.data], { type: "application/pdf" });
       const url = URL.createObjectURL(blob);
       window.open(url, "_blank");
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (err) {
       console.error("Erro ao gerar Lista de Ranking:", err);
-      let detalhe = "Erro ao gerar o PDF de ranking. Verifique se há estudantes e notas cadastradas.";
+      let detalhe = "Erro ao gerar o PDF de ranking. Verifique a conexão e tente novamente.";
       try {
         if (err?.response?.data instanceof Blob) {
           const txt = await err.response.data.text();
           const parsed = JSON.parse(txt);
-          if (parsed?.error) detalhe = parsed.error;
+          if (parsed?.error || parsed?.message) {
+            detalhe =
+              parsed.error === "Turma não encontrada."
+                ? "O servidor está finalizando a atualização desta nova rota. Aguarde cerca de 1 minuto e clique novamente."
+                : parsed.error || parsed.message;
+          }
+        } else if (err?.code === "ECONNABORTED") {
+          detalhe = "Tempo limite excedido ao gerar o PDF de ranking. Tente novamente.";
         }
       } catch {
         // mantém mensagem padrão
@@ -442,7 +469,7 @@ export default function ListasImpressao() {
 
       const response = await api.get(
         `/api/listas-impressao/por-turno/${encodeURIComponent(turnoSelecionado)}?${params.toString()}`,
-        { responseType: "blob" }
+        { responseType: "blob", timeout: 120000 }
       );
       const blob = new Blob([response.data], { type: "application/pdf" });
       const url = URL.createObjectURL(blob);

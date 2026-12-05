@@ -795,8 +795,8 @@ export default function MapaNotaRelatorio() {
                                   nota === undefined || nota === null
                                     ? "Sem nota"
                                     : flagged
-                                      ? `${nota.toFixed(1)} — comportamento sinalizado pelo professor`
-                                      : `${disc.nome}: ${nota.toFixed(1)}`
+                                      ? `${Number(nota).toFixed(2).replace(".", ",")} — comportamento sinalizado pelo professor`
+                                      : `${disc.nome}: ${Number(nota).toFixed(2).replace(".", ",")}`
                                 }
                                 style={{
                                   padding: "7px 4px",
@@ -812,7 +812,7 @@ export default function MapaNotaRelatorio() {
                               >
                                 {nota !== undefined && nota !== null ? (
                                   <>
-                                    {nota.toFixed(1)}
+                                    {Number(nota).toFixed(2).replace(".", ",")}
                                     {flagged && <span style={{ fontSize: "0.55rem", display: "block", lineHeight: 1 }}>⚠️</span>}
                                   </>
                                 ) : (

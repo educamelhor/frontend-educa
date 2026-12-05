@@ -15,6 +15,9 @@ import useEscolaLogos from "../../hooks/useEscolaLogos";
 // Ano letivo padrão (pode ser sobrescrito via prop)
 const ANO_DEFAULT = new Date().getFullYear();
 
+// Arredondamento canônico em 2 casas decimais (imune a deriva binária IEEE-754, ex.: 4.995 -> 5.00)
+const round2 = (v) => Math.round((Number(v) + Number.EPSILON) * 100) / 100;
+
 const normalizeName = (name) => {
   if (!name) return "";
   let n = name
@@ -439,31 +442,32 @@ export default function BoletimAnual({
       const val = x.nota != null && x.nota !== "" ? Number(x.nota) : 0;
       return acc + val;
     }, 0);
-    return (sum / 4).toFixed(2);
+    return round2(sum / 4).toFixed(2);
   };
 
   const fmt = (val) => (val ? String(val).replace(".", ",") : "");
 
   // Soma total das notas do ano
-  const somaNotas = notas
-    .filter((n) => Number(n.ano) === ANO_CORRENTE)
-    .map((n) => n.nota || 0)
-    .reduce((a, b) => Number(a) + Number(b), 0)
-    .toFixed(2);
+  const somaNotas = round2(
+    notas
+      .filter((n) => Number(n.ano) === ANO_CORRENTE)
+      .map((n) => n.nota || 0)
+      .reduce((a, b) => Number(a) + Number(b), 0)
+  ).toFixed(2);
 
-  // Situação final (para um único ano, precisa dos 4 bimestres)
+  // Situação final (para um único ano, precisa dos 4 bimestres; avalia a mesma média arredondada em 2 casas exibida no boletim)
   function getSituacaoFinal(bimestres) {
     const nota4Bim = bimestres[3]?.nota;
     if (nota4Bim == null || nota4Bim === "") {
       return <span className={s.statusCursando}>Cursando...</span>;
     }
     const notasValidas = bimestres
-      .map((x) => Number(x.nota))
+      .map((x) => (x?.nota != null && x?.nota !== "" ? Number(x.nota) : NaN))
       .filter((n) => !isNaN(n));
     if (notasValidas.length < 4) {
       return <span className={s.statusCursando}>Cursando...</span>;
     }
-    const media = notasValidas.reduce((a, b) => a + b, 0) / 4;
+    const media = round2(notasValidas.reduce((a, b) => a + b, 0) / 4);
     return media >= 5 ? (
       <span className={s.statusAprovado}>APROVADO</span>
     ) : (
@@ -627,13 +631,13 @@ export default function BoletimAnual({
                   // Sem 1 logic
                   const bimsSem1 = disc1 ? [1, 2].map((b) => findNota(disc1.id, b)) : [];
                   const mediaSem1 = bimsSem1.some(x => x.nota != null && x.nota !== "") 
-                      ? (bimsSem1.reduce((a, x) => a + Number(x.nota || 0), 0) / 2).toFixed(2) 
+                      ? round2(bimsSem1.reduce((a, x) => a + Number(x.nota || 0), 0) / 2).toFixed(2) 
                       : "";
 
                   // Sem 2 logic
                   const bimsSem2 = disc2 ? [3, 4].map((b) => findNota(disc2.id, b)) : [];
                   const mediaSem2 = bimsSem2.some(x => x.nota != null && x.nota !== "") 
-                      ? (bimsSem2.reduce((a, x) => a + Number(x.nota || 0), 0) / 2).toFixed(2) 
+                      ? round2(bimsSem2.reduce((a, x) => a + Number(x.nota || 0), 0) / 2).toFixed(2) 
                       : "";
 
                   // Result / Final
@@ -643,9 +647,11 @@ export default function BoletimAnual({
                   if (disc2) {
                      const n4 = bimsSem2[1]?.nota;
                      if (n4 != null && n4 !== "") {
-                         const valid = bimsSem2.map(x => Number(x.nota)).filter(n => !isNaN(n));
+                         const valid = bimsSem2
+                           .map(x => (x?.nota != null && x?.nota !== "" ? Number(x.nota) : NaN))
+                           .filter(n => !isNaN(n));
                          if (valid.length >= 2) {
-                             const avg = valid.reduce((a, b) => a + b, 0) / 2;
+                             const avg = round2(valid.reduce((a, b) => a + b, 0) / 2);
                              sitFinal = avg >= 5 ? <span className={s.statusAprovado}>APROVADO</span> : <span className={s.statusRecuperacao}>RECUPERAÇÃO</span>;
                          }
                      }

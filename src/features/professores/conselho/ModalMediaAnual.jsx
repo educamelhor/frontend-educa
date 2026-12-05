@@ -10,22 +10,25 @@
 import React, { useState, useEffect, useCallback } from "react";
 import api from "../../../services/api";
 
+const round2 = (v) => Math.round((Number(v) + Number.EPSILON) * 100) / 100;
+
 // ── Cor da célula de média anual ─────────────────────────────────────────────
 function corCelulaMedia(media) {
-  if (media === null || media === undefined) return { bg: "#f8fafc", text: "#94a3b8", border: "#e2e8f0" };
-  if (media >= 7)  return { bg: "#dcfce7", text: "#15803d", border: "#86efac" }; // verde (destaque)
-  if (media < 5)   return { bg: "#fee2e2", text: "#b91c1c", border: "#fca5a5" }; // vermelho (atenção)
-  return { bg: "#f8fafc", text: "#374151", border: "#e2e8f0" }; // neutro (5.0 a 6.9)
+  if (media === null || media === undefined || Number.isNaN(Number(media))) return { bg: "#f8fafc", text: "#94a3b8", border: "#e2e8f0" };
+  const m = round2(media);
+  if (m >= 7)  return { bg: "#dcfce7", text: "#15803d", border: "#86efac" }; // verde (destaque)
+  if (m < 5)   return { bg: "#fee2e2", text: "#b91c1c", border: "#fca5a5" }; // vermelho (atenção)
+  return { bg: "#f8fafc", text: "#374151", border: "#e2e8f0" }; // neutro (5.00 a 6.99)
 }
 
-// ── Cálculo e cor de pontos faltantes para atingir média 5,0 ─────────────────
-// Meta anual = 20,0 pontos acumulados (5,0 × 4 bimestres)
+// ── Cálculo e cor de pontos faltantes para atingir média 5,00 ────────────────
+// Meta anual = 20,00 pontos acumulados (média arredondada em 2 casas >= 5,00)
 function calcularPontosFaltantes(media, soma) {
-  if (media === null || media === undefined) return null;
-  if (media >= 5.0) return 0; // Meta anual atingida
-  const somaAtual = soma !== undefined && soma !== null ? soma : (media * 4);
-  const faltam = Math.max(0, 20.0 - somaAtual);
-  return Number(faltam.toFixed(1));
+  if (media === null || media === undefined || Number.isNaN(Number(media))) return null;
+  const mediaR = round2(media);
+  if (mediaR >= 5.0) return 0; // Meta anual atingida
+  const somaAtual = soma !== undefined && soma !== null ? Number(soma) : (mediaR * 4);
+  return round2(Math.max(0.01, 20.0 - somaAtual));
 }
 
 function corCelulaPontos(pontosFaltantes, media) {
@@ -372,12 +375,13 @@ export default function ModalMediaAnual({ turma, anoLetivo, onClose }) {
 
                           let title = "Sem notas lançadas";
                           if (media !== undefined && media !== null) {
+                            const mFmt = round2(media).toFixed(2).replace(".", ",");
                             if (modoPontosFaltantes) {
                               title = pontosFaltantes === 0
-                                ? `Meta atingida! Média atual: ${media.toFixed(1)}`
-                                : `Faltam ${pontosFaltantes.toFixed(1)} pontos para atingir média 5,0 (Média atual: ${media.toFixed(1)})`;
+                                ? `Meta atingida! Média atual: ${mFmt}`
+                                : `Faltam ${pontosFaltantes.toFixed(2).replace(".", ",")} pontos para atingir média 5,00 (Média atual: ${mFmt})`;
                             } else {
-                              title = `Média Anual: ${media.toFixed(1)}`;
+                              title = `Média Anual: ${mFmt}`;
                             }
                           }
 
@@ -404,10 +408,10 @@ export default function ModalMediaAnual({ turma, anoLetivo, onClose }) {
                                       ✓
                                     </span>
                                   ) : (
-                                    pontosFaltantes.toFixed(1)
+                                    pontosFaltantes.toFixed(2).replace(".", ",")
                                   )
                                 ) : (
-                                  media.toFixed(1)
+                                  round2(media).toFixed(2).replace(".", ",")
                                 )
                               ) : (
                                 <span style={{ color: "#cbd5e1", fontSize: "0.7rem" }}>—</span>

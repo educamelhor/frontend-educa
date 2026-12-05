@@ -495,12 +495,16 @@ export default function ModalMapaNotaPedagogico({ turma, anoLetivo, onClose }) {
                           const discBloqueada = Boolean(bloqueiosDisciplinas?.[disc.id]?.bloqueado);
                           const celulaEditavel = podeEditarConselho && discBloqueada;
 
+                          const notaFmt = nota !== undefined && nota !== null
+                            ? Number(nota).toFixed(2).replace(".", ",")
+                            : null;
+
                           const baseNotaTexto =
-                            nota === undefined || nota === null
+                            notaFmt === null
                               ? "Sem nota"
                               : flagged
-                              ? `${nota.toFixed(1)} — comportamento sinalizado pelo professor`
-                              : nota.toFixed(1);
+                              ? `${notaFmt} — comportamento sinalizado pelo professor`
+                              : notaFmt;
 
                           const tooltipCelula = celulaEditavel
                             ? `${baseNotaTexto} · Clique para ajustar no Conselho de Classe (${disc.nome})`
@@ -536,9 +540,9 @@ export default function ModalMapaNotaPedagogico({ turma, anoLetivo, onClose }) {
                                 transition: "filter 0.12s ease",
                               }}
                             >
-                              {nota !== undefined && nota !== null ? (
+                              {notaFmt !== null ? (
                                 <>
-                                  {nota.toFixed(1)}
+                                  {notaFmt}
                                   {flagged && (
                                     <span style={{ fontSize: "0.55rem", display: "block", lineHeight: 1 }}>
                                       ⚠️
@@ -620,7 +624,7 @@ export default function ModalMapaNotaPedagogico({ turma, anoLetivo, onClose }) {
               message ||
                 `Nota de ${celulaEmEdicao.aluno.nome} em ${celulaEmEdicao.disciplina.nome} atualizada para ${Number(
                   nota_nova
-                ).toFixed(1)}.`
+                ).toFixed(2).replace(".", ",")}.`
             );
           }}
         />

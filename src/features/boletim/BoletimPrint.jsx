@@ -366,6 +366,8 @@ export default function BoletimPrint({
     );
   };
 
+  const round2 = (v) => Math.round((Number(v) + Number.EPSILON) * 100) / 100;
+
   const calcMedia = (arr) => {
     const hasAnyGrade = arr.some((x) => x.nota != null && x.nota !== "");
     if (!hasAnyGrade) return "";
@@ -373,13 +375,14 @@ export default function BoletimPrint({
       const val = x.nota != null && x.nota !== "" ? Number(x.nota) : 0;
       return acc + val;
     }, 0);
-    return (sum / 4).toFixed(2);
+    return round2(sum / 4).toFixed(2);
   };
 
-  const somaNotas = notas
-    .map((n) => n.nota || 0)
-    .reduce((a, b) => Number(a) + Number(b), 0)
-    .toFixed(2);
+  const somaNotas = round2(
+    notas
+      .map((n) => n.nota || 0)
+      .reduce((a, b) => Number(a) + Number(b), 0)
+  ).toFixed(2);
 
   // ── Detecta dinamicamente os dois anos mais recentes das notas ──
   // Garante que o boletim sempre exibe as notas corretas, independente
@@ -400,20 +403,20 @@ export default function BoletimPrint({
     ? anosPresentes[anosPresentes.length - 1]          // último ano
     : anoAtualDefault;                                 // fallback
 
-  function getSituacaoFinal(bA, bB) {
-    // Só decide situação quando o 4º bim do ano mais recente existe
+  function getSituacaoFinal(_bA, bB) {
+    // Só decide situação quando os 4 bimestres do ano letivo atual (anoB) existem
     const nota4BimB = bB[3]?.nota;
     if (nota4BimB == null || nota4BimB === "")
       return <span style={{ color: "#888" }}>Cursando...</span>;
 
-    const notasValidas = [...bA, ...bB]
-      .map((x) => Number(x.nota))
+    const notasValidas = bB
+      .map((x) => (x?.nota != null && x?.nota !== "" ? Number(x.nota) : NaN))
       .filter((n) => !isNaN(n));
 
-    if (notasValidas.length < 8)
+    if (notasValidas.length < 4)
       return <span style={{ color: "#888" }}>Cursando...</span>;
 
-    const mediaFinal = notasValidas.reduce((a, b) => a + b, 0) / 8;
+    const mediaFinal = round2(notasValidas.reduce((a, b) => a + b, 0) / 4);
     return mediaFinal >= 5 ? (
       <span style={{ color: "green", fontWeight: "bold" }}>APROVADO</span>
     ) : (

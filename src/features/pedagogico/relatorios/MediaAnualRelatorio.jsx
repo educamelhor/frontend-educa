@@ -24,20 +24,23 @@ function normalizaTexto(str) {
   return str.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
 }
 
+const round2 = (v) => Math.round((Number(v) + Number.EPSILON) * 100) / 100;
+
 function calcularPontosFaltantes(media, soma) {
   if (media === null || media === undefined || isNaN(media)) return null;
-  if (media >= 5.0) return 0;
-  const somaAtual = soma !== undefined && soma !== null ? soma : (media * 4);
-  const faltam = Math.max(0, 20.0 - somaAtual);
-  return Number(faltam.toFixed(1));
+  const mediaR = round2(media);
+  if (mediaR >= 5.0) return 0;
+  const somaAtual = soma !== undefined && soma !== null ? Number(soma) : (mediaR * 4);
+  return round2(Math.max(0.01, 20.0 - somaAtual));
 }
 
 function corCelulaMedia(media) {
   if (media === null || media === undefined || isNaN(media)) {
     return { bg: "#f8fafc", text: "#94a3b8", border: "#e2e8f0" };
   }
-  if (media >= 7) return { bg: "#dcfce7", text: "#15803d", border: "#86efac" };
-  if (media < 5)  return { bg: "#fee2e2", text: "#b91c1c", border: "#fca5a5" };
+  const m = round2(media);
+  if (m >= 7) return { bg: "#dcfce7", text: "#15803d", border: "#86efac" };
+  if (m < 5)  return { bg: "#fee2e2", text: "#b91c1c", border: "#fca5a5" };
   return { bg: "#f8fafc", text: "#374151", border: "#e2e8f0" };
 }
 
@@ -835,11 +838,12 @@ export default function MediaAnualRelatorio() {
 
                               let cellTitle = "Sem notas lançadas";
                               if (media !== undefined && media !== null) {
+                                const mFmt = round2(media).toFixed(2).replace(".", ",");
                                 cellTitle = modoPontosFaltantes
                                   ? pontosFaltantes === 0
-                                    ? `Meta atingida! Média atual: ${media.toFixed(1)}`
-                                    : `Faltam ${pontosFaltantes.toFixed(1)} pontos para atingir média 5,0 (Média atual: ${media.toFixed(1)})`
-                                  : `Média Anual: ${media.toFixed(1)}`;
+                                    ? `Meta atingida! Média atual: ${mFmt}`
+                                    : `Faltam ${pontosFaltantes.toFixed(2).replace(".", ",")} pontos para atingir média 5,00 (Média atual: ${mFmt})`
+                                  : `Média Anual: ${mFmt}`;
                               }
 
                               return (
@@ -864,10 +868,10 @@ export default function MediaAnualRelatorio() {
                                           ✓
                                         </span>
                                       ) : (
-                                        pontosFaltantes.toFixed(1).replace(".", ",")
+                                        pontosFaltantes.toFixed(2).replace(".", ",")
                                       )
                                     ) : (
-                                      media.toFixed(1).replace(".", ",")
+                                      round2(media).toFixed(2).replace(".", ",")
                                     )
                                   ) : (
                                     <span style={{ color: "#cbd5e1", fontSize: "0.7rem" }}>—</span>
@@ -899,7 +903,7 @@ export default function MediaAnualRelatorio() {
                           let countAbaixo = 0;
                           for (const a of alunos) {
                             const val = medias[`${a.id}_${disc.id}`];
-                            if (val !== undefined && val !== null && Number(val) < 5.0) {
+                            if (val !== undefined && val !== null && round2(val) < 5.0) {
                               countAbaixo++;
                             }
                           }

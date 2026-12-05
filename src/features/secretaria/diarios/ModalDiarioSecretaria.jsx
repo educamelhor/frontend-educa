@@ -143,7 +143,7 @@ export default function ModalDiarioSecretaria({ plano, podeGerenciarBloqueio = f
       }
     });
     if (!temNota) return null;
-    return total.toFixed(1);
+    return (Math.round((total + Number.EPSILON) * 100) / 100).toFixed(2);
   }
 
   if (!plano) return null;
@@ -400,7 +400,7 @@ export default function ModalDiarioSecretaria({ plano, podeGerenciarBloqueio = f
                                     borderRadius: "4px",
                                   }}
                                 >
-                                  {nota !== null ? Number(nota).toFixed(1).replace(".", ",") : "—"}
+                                  {nota !== null ? Number(nota).toFixed(2).replace(".", ",") : "—"}
                                 </td>
                               );
                             });
@@ -428,9 +428,9 @@ export default function ModalDiarioSecretaria({ plano, podeGerenciarBloqueio = f
               <div className="flex items-center gap-4 mt-4 px-2 flex-wrap">
                 <span className="text-xs text-slate-500">Legenda:</span>
                 {[
-                  { label: "≥ 7,0 (Aprovado)", bg: "#dcfce7", text: "#15803d" },
-                  { label: "5,0 – 6,9 (Recuperação)", bg: "#fef9c3", text: "#854d0e" },
-                  { label: "< 5,0 (Reprovado)", bg: "#fee2e2", text: "#b91c1c" },
+                  { label: "≥ 7,00 (Destaque)", bg: "#dcfce7", text: "#15803d" },
+                  { label: "5,00 – 6,99 (Aprovado / Regular)", bg: "#fef9c3", text: "#854d0e" },
+                  { label: "< 5,00 (Atenção / Abaixo da média)", bg: "#fee2e2", text: "#b91c1c" },
                   { label: "Sem nota", bg: "transparent", text: "#475569" },
                 ].map(({ label, bg, text }) => (
                   <div key={label} className="flex items-center gap-1.5">

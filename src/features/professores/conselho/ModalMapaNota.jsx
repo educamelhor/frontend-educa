@@ -414,7 +414,7 @@ export default function ModalMapaNota({ turma, anoLetivo, onClose }) {
                                 ? flagged
                                   ? "Clique para remover sinalização de comportamento"
                                   : "Clique para sinalizar: comportamento não merece destaque"
-                                : `${nota.toFixed(1)}`
+                                : `${Number(nota).toFixed(2).replace(".", ",")}`
                             }
                             style={{
                               padding: "7px 6px",
@@ -446,7 +446,7 @@ export default function ModalMapaNota({ turma, anoLetivo, onClose }) {
                               <span style={{ fontSize: "0.7rem" }}>⏳</span>
                             ) : nota !== undefined && nota !== null ? (
                               <>
-                                {nota.toFixed(1)}
+                                {Number(nota).toFixed(2).replace(".", ",")}
                                 {flagged && <span style={{ fontSize: "0.55rem", display: "block", lineHeight: 1 }}>⚠️</span>}
                               </>
                             ) : (

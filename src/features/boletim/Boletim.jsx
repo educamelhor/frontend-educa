@@ -216,6 +216,8 @@ export default function Boletim({ codigo: codigoProp, exibirBotaoImprimir = true
     );
   };
 
+  const round2 = v => Math.round((Number(v) + Number.EPSILON) * 100) / 100;
+
   const calcMedia = arr => {
     const hasAnyGrade = arr.some(x => x.nota != null && x.nota !== "");
     if (!hasAnyGrade) return "";
@@ -223,23 +225,26 @@ export default function Boletim({ codigo: codigoProp, exibirBotaoImprimir = true
       const val = x.nota != null && x.nota !== "" ? Number(x.nota) : 0;
       return acc + val;
     }, 0);
-    return (sum / 4).toFixed(2);
+    return round2(sum / 4).toFixed(2);
   };
 
-  const somaNotas = notas
-    .map(n => n.nota || 0)
-    .reduce((a, b) => Number(a) + Number(b), 0)
-    .toFixed(2);
+  const somaNotas = round2(
+    notas
+      .map(n => n.nota || 0)
+      .reduce((a, b) => Number(a) + Number(b), 0)
+  ).toFixed(2);
 
-  // Função para determinar a situação final da disciplina
-  function getSituacaoFinal(b24, b25) {
+  // Função para determinar a situação final da disciplina (ano corrente)
+  function getSituacaoFinal(_b24, b25) {
     const nota4Bim2025 = b25[3]?.nota;
     if (nota4Bim2025 == null || nota4Bim2025 === "") {
       return <span style={{ color: "#888" }}>Cursando...</span>;
     }
-    const notasValidas = [...b24, ...b25].map(x => Number(x.nota)).filter(n => !isNaN(n));
-    if (notasValidas.length < 8) return <span style={{ color: "#888" }}>Cursando...</span>;
-    const mediaFinal = notasValidas.reduce((a, b) => a + b, 0) / 8;
+    const notasValidas = b25
+      .map(x => (x?.nota != null && x?.nota !== "" ? Number(x.nota) : NaN))
+      .filter(n => !isNaN(n));
+    if (notasValidas.length < 4) return <span style={{ color: "#888" }}>Cursando...</span>;
+    const mediaFinal = round2(notasValidas.reduce((a, b) => a + b, 0) / 4);
     if (mediaFinal >= 5) {
       return <span style={{ color: "green", fontWeight: "bold" }}>APROVADO</span>;
     } else {

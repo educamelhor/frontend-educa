@@ -183,7 +183,7 @@ export default function ModalAjusteNotaConselho({
             data.nota_boletim_atual !== null && data.nota_boletim_atual !== undefined
               ? data.nota_boletim_atual
               : notaAtualMapa;
-          setNotaDiretaInput(refNota !== null && refNota !== undefined ? formatarNotaPt(refNota, 1) : "");
+          setNotaDiretaInput(refNota !== null && refNota !== undefined ? formatarNotaPt(refNota, 2) : "");
         }
       } catch (err) {
         if (cancelado) return;

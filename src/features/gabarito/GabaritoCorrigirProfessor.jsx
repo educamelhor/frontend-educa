@@ -406,7 +406,16 @@ export default function GabaritoCorrigirProfessor() {
     return /\.(pdf|jpg|jpeg|png)$/i.test(nome)
       || /^\d{8}[_\-]/.test(nome)
       || /^ARQ_\d+$/.test(nome)
-      || /^Arquivo \d+$/.test(nome);
+      || /^SCAN_\d+$/.test(nome)
+      || /^Arquivo \d+$/.test(nome)
+      || /^Scan Mobile/i.test(nome);
+  }
+
+  function temAlunoValido(arq) {
+    if (!arq) return false;
+    const cod = String(arq.codigo_aluno || "").trim();
+    if (!cod || /^ARQ_\d+$/i.test(cod) || /^SCAN_\d+$/i.test(cod)) return false;
+    return !pareceNomeArquivo(arq.nome_aluno);
   }
 
 
@@ -571,6 +580,11 @@ export default function GabaritoCorrigirProfessor() {
   async function corrigirArquivo(arq, relerOmr = false) {
     const av = avaliacoes.find(a => a.id === avaliacaoAberta);
     if (!av) return;
+
+    if (!temAlunoValido(arq)) {
+      showToast("⚠️ Este gabarito ainda não possui aluno identificado. Solicite à coordenação o vínculo do estudante antes de corrigir.", "error");
+      return;
+    }
 
     setArquivoSelecionado(arq);
     setCorrecao(null);
@@ -1019,7 +1033,7 @@ export default function GabaritoCorrigirProfessor() {
                                   <div
                                     style={{
                                       fontSize: "0.82rem", fontWeight: 700,
-                                      color: isAnulado ? "#fca5a5" : pareceNomeArquivo(arq.nome_aluno) ? "var(--gab-amber-light, #f59e0b)" : "var(--gab-text-primary)",
+                                      color: isAnulado ? "#fca5a5" : !temAlunoValido(arq) ? "var(--gab-amber-light, #f59e0b)" : "var(--gab-text-primary)",
                                       whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
                                     }}
                                   >
@@ -1034,7 +1048,7 @@ export default function GabaritoCorrigirProfessor() {
                                           {arq.nome_aluno || arq.arquivo_nome}
                                         </span>
                                       </span>
-                                    ) : pareceNomeArquivo(arq.nome_aluno) ? (
+                                    ) : !temAlunoValido(arq) ? (
                                       <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
                                         <span style={{
                                           fontSize: "0.6rem", padding: "1px 5px", borderRadius: 4,
@@ -1049,18 +1063,18 @@ export default function GabaritoCorrigirProfessor() {
                                       arq.nome_aluno || arq.arquivo_nome || "Aluno não identificado"
                                     )}
                                   </div>
-                                  {arq.codigo_aluno && !pareceNomeArquivo(arq.nome_aluno) ? (
+                                  {temAlunoValido(arq) ? (
                                     <div style={{ fontSize: "0.65rem", color: "var(--gab-text-muted)", marginTop: 1 }}>
                                       RE: {arq.codigo_aluno} {isAnulado && arq.motivo_anulacao ? `· ${arq.motivo_anulacao}` : ""}
                                     </div>
-                                  ) : pareceNomeArquivo(arq.nome_aluno) ? (
+                                  ) : !temAlunoValido(arq) ? (
                                     <div
                                       style={{
-                                        fontSize: "0.62rem", color: "var(--gab-text-muted)", marginTop: 2,
-                                        fontStyle: "italic",
+                                        fontSize: "0.62rem", color: "var(--gab-amber-light, #f59e0b)", marginTop: 2,
+                                        fontStyle: "italic", fontWeight: 600,
                                       }}
                                     >
-                                      ℹ️ Solicite ao coordenador a identificação deste aluno
+                                      🔒 Solicite à coordenação a identificação deste aluno antes de corrigir
                                     </div>
                                   ) : null}
                                 </div>
@@ -1110,6 +1124,18 @@ export default function GabaritoCorrigirProfessor() {
                                       ✓ Corrigido
                                     </span>
                                   </div>
+                                ) : !temAlunoValido(arq) ? (
+                                  <span
+                                    title="A correção só é liberada após a coordenação identificar o estudante neste gabarito"
+                                    style={{
+                                      padding: "6px 12px", borderRadius: 8, fontSize: "0.68rem", fontWeight: 700,
+                                      background: "rgba(245,158,11,0.1)", color: "#fbbf24",
+                                      border: "1px solid rgba(245,158,11,0.25)", whiteSpace: "nowrap",
+                                      cursor: "not-allowed",
+                                    }}
+                                  >
+                                    🔒 Sem aluno
+                                  </span>
                                 ) : (
                                   <button
                                     onClick={(e) => { e.stopPropagation(); corrigirArquivo(arq); }}

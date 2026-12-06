@@ -240,11 +240,15 @@ export default function GabaritoCorrigirLote() {
     const corrigidos = lote.total_corrigidos_real || lote.total_corrigidos || 0;
     const anulados = Number(lote.total_anulados) || 0;
     const ausentes = Number(lote.total_ausentes) || 0;
-    const identificados = lote.total_identificados || 0;
-    const erros = lote.total_erros || 0;
-    const pendentes = Math.max(0, total - corrigidos - anulados - ausentes - identificados - erros);
-    if (pendentes > 0) {
-      setAvisoNaoIdentificado({ loteName: lote.turma_nome, pendentes, total });
+    const identificados = Number(lote.total_identificados) || 0;
+    const erros = Number(lote.total_erros) || 0;
+    const semAluno = Number(lote.total_sem_aluno) || 0;
+    const pendentesCalc = Math.max(0, total - corrigidos - anulados - ausentes - identificados - erros);
+    const bloqueiosIdent = lote.total_nao_identificados_reais != null
+      ? Number(lote.total_nao_identificados_reais)
+      : Math.max(semAluno, pendentesCalc + erros);
+    if (bloqueiosIdent > 0) {
+      setAvisoNaoIdentificado({ loteName: lote.turma_nome, pendentes: bloqueiosIdent, total });
       return;
     }
     if (professores.length === 0) fetchProfessores();
@@ -610,8 +614,17 @@ export default function GabaritoCorrigirLote() {
     if (!nome) return true;
     return /\.(pdf|jpg|jpeg|png)$/i.test(nome)
       || /^\d{8}[_\-]/.test(nome)
-      || /^ARQ_\d+$/.test(nome)
-      || /^Arquivo \d+$/.test(nome);
+      || /^ARQ_\d+$/i.test(nome)
+      || /^SCAN_\d+$/i.test(nome)
+      || /^Arquivo \d+$/i.test(nome)
+      || /^Scan Mobile/i.test(nome);
+  }
+
+  function temAlunoValido(arq) {
+    if (!arq) return false;
+    const cod = String(arq.codigo_aluno || "").trim();
+    if (!cod || /^ARQ_\d+$/i.test(cod) || /^SCAN_\d+$/i.test(cod)) return false;
+    return !pareceNomeArquivo(arq.nome_aluno);
   }
 
   // ─── Fechar modal de alunos (limpa tudo) ───
@@ -744,17 +757,31 @@ export default function GabaritoCorrigirLote() {
     const nomeOficial = aluno.estudante_puro || aluno.estudante;
 
     try {
-      await api.put(`/api/gabarito-lotes/arquivos/${vinculoArquivo.id}/vincular-aluno`, {
+      const resp = await api.put(`/api/gabarito-lotes/arquivos/${vinculoArquivo.id}/vincular-aluno`, {
         codigo_aluno: aluno.codigo,
         nome_aluno: nomeOficial,
       });
+      const novoStatus =
+        resp.data?.status ||
+        (["pendente", "erro"].includes(vinculoArquivo.status) ? "identificado" : vinculoArquivo.status);
+      const novoTurmaId = resp.data?.turma_id || aluno.turma_id || vinculoArquivo.turma_id || null;
 
-      // Atualizar na lista do modal
+      // Atualizar imediatamente na lista do modal (promovendo Pendente/Erro -> Identificado e mantendo Corrigido se já corrigido)
       setModalAlunosData(prev => prev.map(a =>
         a.id === vinculoArquivo.id
-          ? { ...a, codigo_aluno: aluno.codigo, nome_aluno: nomeOficial }
+          ? { ...a, codigo_aluno: aluno.codigo, nome_aluno: nomeOficial, status: novoStatus, turma_id: novoTurmaId }
           : a
       ));
+      setArquivos(prev => prev.map(a =>
+        a.id === vinculoArquivo.id
+          ? { ...a, codigo_aluno: aluno.codigo, nome_aluno: nomeOficial, status: novoStatus, turma_id: novoTurmaId }
+          : a
+      ));
+
+      if (avaliacaoAtiva) {
+        carregarLotes(avaliacaoAtiva.id);
+        verificarStatusImportacao(avaliacaoAtiva.id);
+      }
 
       showToast(`Aluno "${nomeOficial}" vinculado com sucesso!`, "success");
       setVinculoArquivo(null);
@@ -960,6 +987,10 @@ export default function GabaritoCorrigirLote() {
   // ─── Corrigir arquivo individual ───
 
   async function corrigirArquivo(arq) {
+    if (!temAlunoValido(arq) && arq.status !== "corrigido") {
+      showToast("⚠️ Identifique o estudante neste gabarito antes de corrigir.", "error");
+      return;
+    }
     setArquivoSelecionado(arq);
     setCorrecao(null);
     setLoadingCorrecao(true);
@@ -989,7 +1020,7 @@ export default function GabaritoCorrigirLote() {
 
   // ─── Corrigir todos automaticamente ───
   async function corrigirTodos() {
-    const naoCorrigidos = arquivos.filter(a => a.status === "identificado");
+    const naoCorrigidos = arquivos.filter(a => a.status === "identificado" && temAlunoValido(a));
     if (naoCorrigidos.length === 0) {
       showToast("Todos os gabaritos já foram corrigidos!", "success");
       return;
@@ -1492,13 +1523,18 @@ export default function GabaritoCorrigirLote() {
                   const anulados = Number(lote.total_anulados) || 0;
                   const ausentes = Number(lote.total_ausentes) || 0;
                   const resolvidos = corrigidos + anulados + ausentes;
-                  const identificados = lote.total_identificados || 0;
-                  const pendentes = Math.max(0, total - resolvidos - identificados - (lote.total_erros || 0));
+                  const identificados = Number(lote.total_identificados) || 0;
+                  const semAluno = Number(lote.total_sem_aluno) || 0;
+                  const errosLote = Number(lote.total_erros) || 0;
+                  const naoIdentReais = lote.total_nao_identificados_reais != null
+                    ? Number(lote.total_nao_identificados_reais)
+                    : Math.max(semAluno, Math.max(0, total - resolvidos - identificados));
+                  const pendentes = Math.max(0, total - resolvidos - identificados - errosLote - semAluno);
                   const pct = total > 0 ? Math.round((resolvidos / total) * 100) : 0;
                   const pctIdent = total > 0 ? Math.round((identificados / total) * 100) : 0;
-                  const isFinalizado = lote.status === "finalizado";
+                  const isFinalizado = lote.status === "finalizado" && naoIdentReais === 0;
                   // PA4: label especial quando todos identificados mas nenhum corrigido
-                  const todosProntos = identificados > 0 && (identificados + anulados + ausentes) === total && corrigidos === 0;
+                  const todosProntos = naoIdentReais === 0 && identificados > 0 && (identificados + anulados + ausentes) === total && corrigidos === 0;
 
                   return (
                     <div key={lote.id} className="gab-lote-card" onClick={() => abrirLote(lote)}>
@@ -1587,6 +1623,8 @@ export default function GabaritoCorrigirLote() {
                           {total} gabaritos
                           {identificados > 0 && <> · <span style={{ color: "var(--gab-cyan-light, #22d3ee)" }}>{identificados} identificados</span></>}
                           {corrigidos > 0 && <> · <span style={{ color: "var(--gab-green-light, #10b981)" }}>{corrigidos} corrigidos</span></>}
+                          {semAluno > 0 && <> · <span style={{ color: "var(--gab-amber-light, #f59e0b)", fontWeight: 600 }}>⚠️ {semAluno} sem aluno</span></>}
+                          {errosLote > 0 && <> · <span style={{ color: "#f87171", fontWeight: 600 }}>❌ {errosLote} erro{errosLote > 1 ? "s" : ""}</span></>}
                           {anulados > 0 && <> · <span style={{ color: "#f87171", fontWeight: 600 }}>🚫 {anulados} anulado{anulados > 1 ? "s" : ""}</span></>}
                           {ausentes > 0 && <> · <span style={{ color: "#94a3b8" }}>{ausentes} ausente{ausentes > 1 ? "s" : ""}</span></>}
                           {pendentes > 0 && <> · <span style={{ color: "var(--gab-amber-light, #f59e0b)" }}>{pendentes} pendentes</span></>}
@@ -2189,7 +2227,7 @@ export default function GabaritoCorrigirLote() {
                       {Number(arq.nota).toFixed(1)}
                     </div>
                   )}
-                  {arq.status === "identificado" && (
+                  {arq.status === "identificado" && temAlunoValido(arq) && (
                     <button
                       className="gab-btn gab-btn-primary gab-btn-sm"
                       onClick={(e) => { e.stopPropagation(); corrigirArquivo(arq); }}
@@ -2197,6 +2235,15 @@ export default function GabaritoCorrigirLote() {
                     >
                       Corrigir
                     </button>
+                  )}
+                  {!temAlunoValido(arq) && arq.status !== "anulado" && arq.status !== "ausente" && (
+                    <span style={{
+                      padding: "3px 8px", borderRadius: 6, fontSize: "0.62rem", fontWeight: 700,
+                      background: "rgba(245,158,11,0.12)", color: "#fbbf24", border: "1px solid rgba(245,158,11,0.25)",
+                      whiteSpace: "nowrap",
+                    }}>
+                      🔒 Sem aluno
+                    </span>
                   )}
                 </div>
               ))}
@@ -2602,14 +2649,16 @@ export default function GabaritoCorrigirLote() {
                     {(() => {
                       const total = modalAlunosData.length;
                       const corr = modalAlunosData.filter(a => a.status === "corrigido").length;
-                      const ident = modalAlunosData.filter(a => a.status === "identificado" && a.codigo_aluno && !pareceNomeArquivo(a.nome_aluno)).length;
-                      const semQr = modalAlunosData.filter(a => a.status !== "ausente" && a.status !== "anulado" && (!a.codigo_aluno || pareceNomeArquivo(a.nome_aluno) || a.status === "erro")).length;
+                      const ident = modalAlunosData.filter(a => a.status === "identificado" && temAlunoValido(a)).length;
+                      const semQr = modalAlunosData.filter(a => a.status !== "ausente" && a.status !== "anulado" && !temAlunoValido(a)).length;
+                      const errs = modalAlunosData.filter(a => a.status === "erro").length;
                       const pend = modalAlunosData.filter(a => a.status === "pendente").length;
                       const anul = modalAlunosData.filter(a => a.status === "anulado").length;
                       const parts = [`${total} gabarito${total !== 1 ? "s" : ""}`];
                       if (ident > 0) parts.push(`${ident} identificado${ident !== 1 ? "s" : ""}`);
                       if (corr > 0) parts.push(`${corr} corrigido${corr !== 1 ? "s" : ""}`);
                       if (semQr > 0) parts.push(`⚠️ ${semQr} sem aluno`);
+                      if (errs > 0) parts.push(`❌ ${errs} com erro`);
                       if (pend > 0) parts.push(`${pend} pendente${pend !== 1 ? "s" : ""}`);
                       if (anul > 0) parts.push(`${anul} anulado${anul !== 1 ? "s" : ""}`);
                       return parts.join(" · ");
@@ -2717,7 +2766,7 @@ export default function GabaritoCorrigirLote() {
               ) : (
                 // Dedup por id antes de renderizar (evita duplicação ao re-abrir lote com arquivos novos)
                 Array.from(new Map(modalAlunosData.map(a => [a.id, a])).values()).map((arq, idx) => {
-                  const naoIdentificado = pareceNomeArquivo(arq.nome_aluno);
+                  const naoIdentificado = !temAlunoValido(arq);
                   const isAnulado = arq.status === "anulado";
                   const statusMap = {
                     corrigido: { label: "Corrigido", bg: "rgba(16,185,129,0.12)", color: "#34d399", border: "rgba(16,185,129,0.25)" },
@@ -2837,26 +2886,38 @@ export default function GabaritoCorrigirLote() {
                         </div>
                       ) : null}
 
-                      {/* Badge: Visualizar (para não identificados) ou status normal */}
-                      {naoIdentificado && (arq.status === "identificado" || arq.status === "pendente" || arq.status === "erro") ? (
-                        <button
-                          onClick={(e) => { e.stopPropagation(); abrirPreviewVinculo(arq); }}
-                          style={{
-                            padding: "4px 12px", borderRadius: 8, fontSize: "0.65rem", fontWeight: 700,
-                            background: isPreviewAtivo
-                              ? "linear-gradient(135deg, #f59e0b, #d97706)"
-                              : "rgba(245,158,11,0.12)",
-                            color: isPreviewAtivo ? "#fff" : "#fbbf24",
-                            border: `1px solid ${isPreviewAtivo ? "transparent" : "rgba(245,158,11,0.25)"}`,
-                            whiteSpace: "nowrap", flexShrink: 0,
-                            cursor: "pointer", transition: "all 0.2s",
-                            fontFamily: "var(--gab-font-body)",
-                            display: "flex", alignItems: "center", gap: 4,
-                            boxShadow: isPreviewAtivo ? "0 2px 8px rgba(245,158,11,0.3)" : "none",
-                          }}
-                        >
-                          👁 Visualizar
-                        </button>
+                      {/* Badge: Visualizar SEMPRE disponível p/ qualquer folha sem aluno identificado (inclusive já corrigida!) */}
+                      {naoIdentificado && !isAnulado && arq.status !== "ausente" ? (
+                        <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                          <button
+                            onClick={(e) => { e.stopPropagation(); abrirPreviewVinculo(arq); }}
+                            title="Visualizar gabarito escaneado para identificar o estudante"
+                            style={{
+                              padding: "4px 12px", borderRadius: 8, fontSize: "0.65rem", fontWeight: 700,
+                              background: isPreviewAtivo
+                                ? "linear-gradient(135deg, #f59e0b, #d97706)"
+                                : "rgba(245,158,11,0.12)",
+                              color: isPreviewAtivo ? "#fff" : "#fbbf24",
+                              border: `1px solid ${isPreviewAtivo ? "transparent" : "rgba(245,158,11,0.25)"}`,
+                              whiteSpace: "nowrap", flexShrink: 0,
+                              cursor: "pointer", transition: "all 0.2s",
+                              fontFamily: "var(--gab-font-body)",
+                              display: "flex", alignItems: "center", gap: 4,
+                              boxShadow: isPreviewAtivo ? "0 2px 8px rgba(245,158,11,0.3)" : "none",
+                            }}
+                          >
+                            👁 Visualizar
+                          </button>
+                          {arq.status === "corrigido" && (
+                            <span style={{
+                              padding: "3px 9px", borderRadius: 8, fontSize: "0.63rem", fontWeight: 700,
+                              background: st.bg, color: st.color, border: `1px solid ${st.border}`,
+                              whiteSpace: "nowrap", flexShrink: 0,
+                            }}>
+                              {st.label}
+                            </span>
+                          )}
+                        </div>
                       ) : (
                         <span style={{
                           padding: "3px 10px", borderRadius: 8, fontSize: "0.65rem", fontWeight: 700,
@@ -3052,14 +3113,32 @@ export default function GabaritoCorrigirLote() {
                       </div>
                     </div>
                   </div>
-                  <button
-                    onClick={() => setVinculoArquivo(null)}
-                    style={{
-                      background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.15)",
-                      color: "#f87171", fontSize: "0.75rem", fontWeight: 700, cursor: "pointer",
-                      borderRadius: 6, padding: "4px 10px", fontFamily: "var(--gab-font-body)",
-                    }}
-                  >✕ Cancelar</button>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <button
+                      onClick={() => abrirPreviewVinculo(vinculoArquivo)}
+                      title="Abrir imagem do gabarito escaneado para conferir o nome do aluno"
+                      style={{
+                        padding: "4px 10px", borderRadius: 6, fontSize: "0.7rem", fontWeight: 700,
+                        background: previewArquivo?.id === vinculoArquivo?.id
+                          ? "linear-gradient(135deg, #f59e0b, #d97706)"
+                          : "rgba(245,158,11,0.12)",
+                        color: previewArquivo?.id === vinculoArquivo?.id ? "#fff" : "#fbbf24",
+                        border: `1px solid ${previewArquivo?.id === vinculoArquivo?.id ? "transparent" : "rgba(245,158,11,0.28)"}`,
+                        cursor: "pointer", fontFamily: "var(--gab-font-body)",
+                        display: "flex", alignItems: "center", gap: 4,
+                      }}
+                    >
+                      👁 Ver Gabarito
+                    </button>
+                    <button
+                      onClick={() => setVinculoArquivo(null)}
+                      style={{
+                        background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.15)",
+                        color: "#f87171", fontSize: "0.75rem", fontWeight: 700, cursor: "pointer",
+                        borderRadius: 6, padding: "4px 10px", fontFamily: "var(--gab-font-body)",
+                      }}
+                    >✕ Cancelar</button>
+                  </div>
                 </div>
 
                 {/* Busca */}

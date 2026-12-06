@@ -22,6 +22,8 @@ import {
   EyeIcon,
   CalendarDaysIcon,
   ArrowRightIcon,
+  ShieldExclamationIcon,
+  PencilSquareIcon,
 } from "@heroicons/react/24/outline";
 import api from "../../services/api";
 import {
@@ -95,6 +97,7 @@ export default function ModalDespesaPdaf({
   dadosTrimestre = null,
   todosTrimestres = null,
   onMudarTrimestreExercicio = null,
+  onAbrirDespesaExistente = null,
   despesaEdicao = null,
   despesasExistentes = [],
   modoRateioInicial = false,
@@ -125,6 +128,10 @@ export default function ModalDespesaPdaf({
   const [destacarCampoData, setDestacarCampoData] = useState(false);
   const [verificandoTrimestre, setVerificandoTrimestre] = useState(false);
   const [aplicandoCorrecaoTri, setAplicandoCorrecaoTri] = useState(false);
+
+  // Modal Prêmium Anti-Duplicidade (Bloqueia reuso de OS, NF ou Comprovante)
+  const [modalDuplicidade, setModalDuplicidade] = useState(null);
+  const [verificandoCardDup, setVerificandoCardDup] = useState(null);
 
   const sessaoInicializadaRef = useRef(null);
   const ultimaAssinaturaAnalisadaRef = useRef("");
@@ -203,6 +210,8 @@ export default function ModalDespesaPdaf({
     if (!aberto) {
       sessaoInicializadaRef.current = null;
       setModalDivergenciaTri(null);
+      setModalDuplicidade(null);
+      setVerificandoCardDup(null);
       setDestacarCampoData(false);
       return;
     }
@@ -221,6 +230,8 @@ export default function ModalDespesaPdaf({
     setAnalisando(false);
     setResultadoExtracao(null);
     setModalDivergenciaTri(null);
+    setModalDuplicidade(null);
+    setVerificandoCardDup(null);
     setDestacarCampoData(false);
     ultimaAssinaturaAnalisadaRef.current = "";
 
@@ -566,7 +577,7 @@ export default function ModalDespesaPdaf({
     }, 80);
   }
 
-  function adicionarArquivosCard(tipo, fileList) {
+  async function adicionarArquivosCard(tipo, fileList) {
     const novos = Array.from(fileList || []);
     if (novos.length === 0) return;
 
@@ -576,6 +587,59 @@ export default function ModalDespesaPdaf({
         : tipo === "NF"
         ? setNfFiles
         : setCpFiles;
+
+    const fieldMultipart =
+      tipo === "OS"
+        ? "os_files"
+        : tipo === "NF"
+        ? "nf_files"
+        : "cp_files";
+
+    // Checagem instantânea anti-duplicidade antes de permitir o arquivo no card
+    setVerificandoCardDup(tipo);
+    try {
+      const fd = new FormData();
+      if (despesaEdicao?.id) {
+        fd.append("ignorar_despesa_id", String(despesaEdicao.id));
+      }
+      novos.forEach((f) => fd.append(fieldMultipart, f));
+
+      const { data } = await api.post(
+        "/api/financeiro/pdaf/documentos/verificar-duplicidade",
+        fd,
+        { timeout: 30000 }
+      );
+
+      if (data?.tem_duplicidade && Array.isArray(data.duplicidades) && data.duplicidades.length > 0) {
+        const nomesBloqueados = new Set(
+          data.duplicidades.map((d) => String(d.nome_arquivo || "").trim())
+        );
+        const aprovados = novos.filter(
+          (f) => !nomesBloqueados.has(String(f.name || "").trim())
+        );
+
+        if (aprovados.length > 0) {
+          setter((prev) => {
+            const mapa = new Map(prev.map((f) => [`${f.name}:${f.size}`, f]));
+            for (const f of aprovados) {
+              mapa.set(`${f.name}:${f.size}`, f);
+            }
+            return Array.from(mapa.values()).slice(0, 6);
+          });
+        }
+
+        setModalDuplicidade({
+          aberto: true,
+          conflitos: data.duplicidades,
+          cardOrigem: tipo,
+        });
+        return;
+      }
+    } catch {
+      // Caso haja oscilação momentânea de rede, a trava do analisar-arquivos e do POST/PUT garante a proteção
+    } finally {
+      setVerificandoCardDup(null);
+    }
 
     setter((prev) => {
       const mapa = new Map(prev.map((f) => [`${f.name}:${f.size}`, f]));
@@ -639,6 +703,9 @@ export default function ModalDespesaPdaf({
       const fd = new FormData();
       fd.append("exercicio", String(exercicio));
       fd.append("trimestre", String(trimestre));
+      if (despesaEdicao?.id) {
+        fd.append("ignorar_despesa_id", String(despesaEdicao.id));
+      }
       listaOs.forEach((f) => fd.append("os_files", f));
       listaNf.forEach((f) => fd.append("nf_files", f));
       listaCp.forEach((f) => fd.append("cp_files", f));
@@ -648,6 +715,32 @@ export default function ModalDespesaPdaf({
         fd,
         { timeout: 90000 }
       );
+
+      // Se a leitura óptica identificou documento já lançado em outra compra (ex.: scan novo da mesma NF/OS),
+      // remove imediatamente os arquivos conflitantes dos cards e abre o Modal Prêmium!
+      if (
+        data?.tem_duplicidade &&
+        Array.isArray(data.duplicidades_detectadas) &&
+        data.duplicidades_detectadas.length > 0
+      ) {
+        const tiposConflito = new Set(
+          data.duplicidades_detectadas.map((c) => c.tipo_doc)
+        );
+        if (tiposConflito.has("OS_ORCAMENTOS")) setOsFiles([]);
+        if (tiposConflito.has("NOTA_FISCAL")) setNfFiles([]);
+        if (tiposConflito.has("COMPROVANTE")) setCpFiles([]);
+
+        setModalDuplicidade({
+          aberto: true,
+          conflitos: data.duplicidades_detectadas,
+          cardOrigem: tiposConflito.has("NOTA_FISCAL")
+            ? "NF"
+            : tiposConflito.has("OS_ORCAMENTOS")
+            ? "OS"
+            : "CP",
+        });
+        return;
+      }
 
       setResultadoExtracao(data);
       const s = data?.campos_sugeridos || {};
@@ -867,7 +960,28 @@ export default function ModalDespesaPdaf({
       if (onSalvo) await onSalvo();
       onFechar();
     } catch (err) {
-      toast.error(err?.response?.data?.message || "Erro ao salvar despesa.");
+      const respData = err?.response?.data;
+      if (
+        err?.response?.status === 409 &&
+        respData?.code === "DOCUMENTO_DUPLICADO" &&
+        Array.isArray(respData.duplicidades) &&
+        respData.duplicidades.length > 0
+      ) {
+        const tiposConflito = new Set(
+          respData.duplicidades.map((c) => c.tipo_doc)
+        );
+        if (tiposConflito.has("OS_ORCAMENTOS")) setOsFiles([]);
+        if (tiposConflito.has("NOTA_FISCAL")) setNfFiles([]);
+        if (tiposConflito.has("COMPROVANTE")) setCpFiles([]);
+
+        setModalDuplicidade({
+          aberto: true,
+          conflitos: respData.duplicidades,
+          cardOrigem: null,
+        });
+      } else {
+        toast.error(respData?.message || "Erro ao salvar despesa.");
+      }
     } finally {
       setSalvando(false);
     }
@@ -998,11 +1112,16 @@ export default function ModalDespesaPdaf({
           />
           <button
             type="button"
+            disabled={verificandoCardDup === codigoCurto}
             onClick={() => inputRef.current?.click()}
-            className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-blue-600 hover:text-white text-slate-700 transition cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-blue-600 hover:text-white text-slate-700 transition cursor-pointer disabled:opacity-50"
           >
             <ArrowUpTrayIcon className="w-3.5 h-3.5" />
-            {temAlgum ? "Adicionar / Trocar" : "Importar Arquivo"}
+            {verificandoCardDup === codigoCurto
+              ? "Verificando..."
+              : temAlgum
+              ? "Adicionar / Trocar"
+              : "Importar Arquivo"}
           </button>
         </div>
       </div>
@@ -1697,6 +1816,190 @@ export default function ModalDespesaPdaf({
             </div>
           </div>
         )}
+
+        {/* ══════════════════════════════════════════════════════════════════════
+            MODAL PRÊMIUM ANTI-DUPLICIDADE — BLOQUEIO DE OS / NF / COMPROVANTE JÁ VINCULADO
+           ══════════════════════════════════════════════════════════════════════ */}
+        {modalDuplicidade?.aberto &&
+          Array.isArray(modalDuplicidade.conflitos) &&
+          modalDuplicidade.conflitos.length > 0 && (() => {
+            const principal = modalDuplicidade.conflitos[0];
+            const vinculo = principal?.vinculo || {};
+            const mesmoLanc = Boolean(principal?.mesmo_lancamento);
+
+            return (
+              <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
+                <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden">
+                  {/* Cabeçalho Institucional Escudo Anti-Duplicidade */}
+                  <div className="px-5 py-4 bg-gradient-to-r from-rose-700 via-rose-600 to-red-600 text-white flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center shrink-0">
+                        <ShieldExclamationIcon className="w-6 h-6 text-white" />
+                      </div>
+                      <div>
+                        <span className="block text-[10px] font-extrabold uppercase tracking-wider text-rose-100">
+                          Proteção Inteligente • Zero Duplicidade
+                        </span>
+                        <h3 className="text-base font-extrabold leading-tight">
+                          {mesmoLanc
+                            ? "Arquivo Já Anexado Nesta Compra"
+                            : "Documento Já Vinculado em Outro Lançamento"}
+                        </h3>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setModalDuplicidade(null)}
+                      className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                      title="Fechar"
+                    >
+                      <XMarkIcon className="w-4 h-4 text-white" />
+                    </button>
+                  </div>
+
+                  {/* Corpo do Diagnóstico */}
+                  <div className="p-5 space-y-4">
+                    {/* Identificação do(s) documento(s) bloqueado(s) */}
+                    <div className="space-y-2">
+                      {modalDuplicidade.conflitos.map((conf, idx) => (
+                        <div
+                          key={idx}
+                          className="rounded-xl bg-rose-50/80 border border-rose-200 p-3 flex items-start justify-between gap-2.5"
+                        >
+                          <div className="min-w-0">
+                            <span className="inline-block text-[10px] font-extrabold uppercase tracking-wider text-rose-800">
+                              {conf.tipo_label || "Documento"}
+                            </span>
+                            <div
+                              className="text-xs font-extrabold text-slate-900 truncate"
+                              title={conf.nome_arquivo}
+                            >
+                              {conf.nome_arquivo}
+                            </div>
+                            <p className="text-[11px] text-rose-900 mt-0.5 leading-snug">
+                              {conf.motivo}
+                            </p>
+                          </div>
+                          <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-600 text-white">
+                            Bloqueado
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* 3 Cards Prêmium destacando ANO / TRIMESTRE / Nº DA COMPRA */}
+                    {vinculo?.exercicio && (
+                      <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-3">
+                        <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 text-center">
+                          Localização Exata do Vínculo Existente
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2.5 text-center">
+                          <div className="bg-white rounded-xl border border-slate-200 p-2.5 shadow-sm">
+                            <span className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                              Ano
+                            </span>
+                            <strong className="block text-base font-extrabold text-blue-950 mt-0.5">
+                              {vinculo.exercicio}
+                            </strong>
+                          </div>
+
+                          <div className="bg-white rounded-xl border border-slate-200 p-2.5 shadow-sm">
+                            <span className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                              Trimestre
+                            </span>
+                            <strong className="block text-base font-extrabold text-blue-950 mt-0.5">
+                              {vinculo.trimestre}º Trimestre
+                            </strong>
+                          </div>
+
+                          <div className="bg-amber-50 rounded-xl border-2 border-amber-400 p-2.5 shadow-sm">
+                            <span className="block text-[10px] font-extrabold uppercase tracking-wider text-amber-800">
+                              Nº da Compra
+                            </span>
+                            <strong className="block text-base font-extrabold text-amber-950 mt-0.5">
+                              {vinculo.compra}
+                            </strong>
+                          </div>
+                        </div>
+
+                        {(vinculo.fornecedor || vinculo.valor_total > 0) && (
+                          <div className="pt-2 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                            <span className="font-semibold text-slate-800 truncate max-w-[65%]">
+                              {vinculo.fornecedor}
+                            </span>
+                            <span className="font-extrabold text-slate-900">
+                              {formatBRL(vinculo.valor_total || 0)}
+                              {vinculo.data_pagamento
+                                ? ` • ${formatDataBR(vinculo.data_pagamento)}`
+                                : ""}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Sugestão Executiva de Edição ou Correção */}
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      {mesmoLanc ? (
+                        <>
+                          Este arquivo já consta salvo nesta mesma compra e não foi duplicado. Se deseja substituí-lo por uma nova versão (ex.: nota carimbada), remova o anexo anterior ou selecione o novo arquivo.
+                        </>
+                      ) : (
+                        <>
+                          O sistema bloqueou automaticamente a duplicação deste documento. Caso queira{" "}
+                          <strong className="text-slate-900">
+                            editar, complementar anexos ou corrigir
+                          </strong>{" "}
+                          o lançamento original, abra diretamente a{" "}
+                          <strong className="text-slate-900">
+                            Compra {vinculo.compra}
+                          </strong>
+                          ; ou selecione outro arquivo caso tenha clicado no documento errado.
+                        </>
+                      )}
+                    </p>
+
+                    {/* Botões de Ação */}
+                    <div className="flex flex-col sm:flex-row-reverse gap-2.5 pt-1">
+                      {!mesmoLanc && vinculo?.despesa_id && onAbrirDespesaExistente && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const alvo = { ...vinculo };
+                            setModalDuplicidade(null);
+                            await onAbrirDespesaExistente(alvo);
+                          }}
+                          className="w-full sm:flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-xl text-xs font-extrabold text-white bg-blue-700 hover:bg-blue-800 shadow-md transition cursor-pointer"
+                        >
+                          <PencilSquareIcon className="w-4 h-4" />
+                          {vinculo.bloqueado_edicao
+                            ? `Ver Compra ${vinculo.compra} (${vinculo.trimestre}º Tri/${vinculo.exercicio})`
+                            : `Editar Compra ${vinculo.compra} (${vinculo.trimestre}º Tri/${vinculo.exercicio})`}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const origem = modalDuplicidade.cardOrigem;
+                          setModalDuplicidade(null);
+                          if (origem === "OS") inputOsRef.current?.click();
+                          else if (origem === "NF") inputNfRef.current?.click();
+                          else if (origem === "CP") inputCpRef.current?.click();
+                        }}
+                        className="w-full sm:flex-1 py-2.5 px-4 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 transition cursor-pointer"
+                      >
+                        {modalDuplicidade.cardOrigem
+                          ? "Corrigir / Importar Outro Arquivo"
+                          : "Voltar e Corrigir"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
       </div>
     </div>
   );

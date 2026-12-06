@@ -140,17 +140,59 @@ export default function PdafPage() {
           ) {
             setExerciciosDisponiveis(data.exercicios_disponiveis);
           }
+          return data;
         }
+        return null;
       } catch (err) {
         toast.error(
           err?.response?.data?.message || "Erro ao carregar dados do PDAF."
         );
+        return null;
       } finally {
         setCarregando(false);
       }
     },
     [exercicio]
   );
+
+  async function handleAbrirDespesaExistente(vinculo) {
+    if (!vinculo) return;
+    const anoAlvo = Number(vinculo.exercicio || exercicio);
+    const triAlvo = Number(vinculo.trimestre || 1);
+
+    let dadosRef = dados;
+    if (anoAlvo !== Number(exercicio) || !dadosRef) {
+      setExercicio(anoAlvo);
+      dadosRef = await carregarPdaf(anoAlvo);
+    }
+
+    setTrimestreSelecionado(triAlvo);
+    setEtapaAtiva("despesas");
+
+    if (vinculo.bloqueado_edicao) {
+      setModalDespesa({ aberto: false, item: null, rateio: false });
+      toast(
+        `Exibindo Compra ${vinculo.compra} no ${triAlvo}º Trimestre/${anoAlvo} (trimestre enviado/validado pela UNIAG).`,
+        { icon: "🔒" }
+      );
+      return;
+    }
+
+    const listaBusca =
+      dadosRef?.trimestres?.[triAlvo]?.despesas || dadosRef?.despesas || [];
+    const encontrada = listaBusca.find(
+      (d) => Number(d.id) === Number(vinculo.despesa_id)
+    );
+
+    if (encontrada) {
+      setModalDespesa({ aberto: true, item: encontrada, rateio: false });
+      toast.success(
+        `Editando Compra ${encontrada.compra} (${triAlvo}º Trimestre/${anoAlvo}).`
+      );
+    } else {
+      setModalDespesa({ aberto: false, item: null, rateio: false });
+    }
+  }
 
   useEffect(() => {
     carregarPdaf(exercicio);
@@ -1765,6 +1807,7 @@ export default function PdafPage() {
             setEtapaAtiva("despesas");
           }
         }}
+        onAbrirDespesaExistente={handleAbrirDespesaExistente}
         despesaEdicao={modalDespesa.item}
         despesasExistentes={dados?.despesas || []}
         modoRateioInicial={modalDespesa.rateio}

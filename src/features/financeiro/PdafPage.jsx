@@ -1666,7 +1666,7 @@ export default function PdafPage() {
         despesaEdicao={modalDespesa.item}
         despesasExistentes={dados?.despesas || []}
         modoRateioInicial={modalDespesa.rateio}
-        onSalvo={() => carregarPdaf(exercicio)}
+        onSalvo={(anoAlvo) => carregarPdaf(anoAlvo || exercicio)}
       />
     </div>
   );

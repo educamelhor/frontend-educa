@@ -23,6 +23,7 @@ import {
 } from "@heroicons/react/24/outline";
 import api from "../../services/api";
 import { formatBRL, formatDataBR } from "../financeiro/financeiroUtils";
+import PillsDossiePdaf from "../financeiro/PillsDossiePdaf";
 
 const STATUS_META = {
   EM_ELABORACAO: {
@@ -826,7 +827,7 @@ export default function CreUniagPage() {
                   {/* ── ABA 2: RELAÇÃO DE DESPESAS REALIZADAS ── */}
                   {abaAtiva === "despesas" && (
                     <div className="overflow-x-auto">
-                      <table className="w-full text-left border-collapse min-w-[1020px] text-xs sm:text-sm">
+                      <table className="w-full text-left border-collapse min-w-[1120px] text-xs sm:text-sm">
                         <thead>
                           <tr className="bg-slate-800 text-white text-[11px] font-bold uppercase">
                             <th className="py-2.5 px-3">Compra</th>
@@ -840,13 +841,14 @@ export default function CreUniagPage() {
                             <th className="py-2.5 px-3">Proc. Incorporação</th>
                             <th className="py-2.5 px-3 text-right">Custeio</th>
                             <th className="py-2.5 px-3 text-right">Capital</th>
+                            <th className="py-2.5 px-3 text-center">Dossiê</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-200">
                           {(dadosTriEscola.despesas || []).length === 0 ? (
                             <tr>
                               <td
-                                colSpan={11}
+                                colSpan={12}
                                 className="py-10 text-center text-slate-400"
                               >
                                 Nenhuma despesa registrada pela escola neste trimestre.
@@ -891,6 +893,13 @@ export default function CreUniagPage() {
                                   {Number(d.valor_capital || 0) > 0
                                     ? formatBRL(d.valor_capital)
                                     : "—"}
+                                </td>
+                                <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                  <PillsDossiePdaf
+                                    isCre
+                                    escolaId={d.escola_id || escolaSelecionadaId}
+                                    documentos={d.documentos}
+                                  />
                                 </td>
                               </tr>
                             ))

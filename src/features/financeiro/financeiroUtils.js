@@ -128,3 +128,61 @@ export function sugerirProximaCompra(despesas = []) {
   }
   return String(maxNum + 1).padStart(2, "0");
 }
+
+/**
+ * Abre documento comprobatório do dossiê PDAF (OS, NF ou CP) em nova aba segura:
+ * - Em Produção (DigitalOcean Spaces S3): redireciona para URL Pré-Assinada temporária (15 min)
+ * - Em Ambiente Local: carrega via Blob autenticado com JWT sem expor rota pública
+ */
+export async function abrirDocumentoDossiePdaf(
+  apiClient,
+  docId,
+  { escolaId = null, isCre = false } = {}
+) {
+  const novaAba = window.open("", "_blank");
+  if (novaAba) {
+    try {
+      novaAba.opener = null;
+      novaAba.document.title = "Carregando documento comprobatório...";
+      novaAba.document.body.innerHTML =
+        '<div style="font-family:system-ui,sans-serif;padding:32px;color:#334155;font-size:14px;">Gerando acesso seguro ao documento...</div>';
+    } catch {
+      // ignore cross-origin restrictions
+    }
+  }
+
+  const baseEndpoint = isCre
+    ? `/api/cre/uniag/escolas/${escolaId}/documentos/${docId}`
+    : `/api/financeiro/pdaf/documentos/${docId}`;
+
+  try {
+    const { data } = await apiClient.get(`${baseEndpoint}/abrir`);
+    if (data?.modo === "PRESIGNED_URL" && data?.url) {
+      if (novaAba) {
+        novaAba.location.href = data.url;
+      } else {
+        window.open(data.url, "_blank", "noopener,noreferrer");
+      }
+      return;
+    }
+
+    const blobResp = await apiClient.get(`${baseEndpoint}/conteudo`, {
+      responseType: "blob",
+    });
+    const blobUrl = URL.createObjectURL(blobResp.data);
+    if (novaAba) {
+      novaAba.location.href = blobUrl;
+    } else {
+      window.open(blobUrl, "_blank");
+    }
+  } catch (err) {
+    if (novaAba) {
+      try {
+        novaAba.close();
+      } catch {
+        // ignore
+      }
+    }
+    throw err;
+  }
+}

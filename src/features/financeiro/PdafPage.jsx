@@ -38,6 +38,7 @@ import {
 import ModalUexPdaf from "./ModalUexPdaf";
 import ModalPortariaPdaf from "./ModalPortariaPdaf";
 import ModalDespesaPdaf from "./ModalDespesaPdaf";
+import PillsDossiePdaf from "./PillsDossiePdaf";
 
 const ANO_MARCO_ZERO = 2025;
 
@@ -1367,12 +1368,12 @@ export default function PdafPage() {
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[1050px] text-xs sm:text-sm">
+                <table className="w-full text-left border-collapse min-w-[1140px] text-xs sm:text-sm">
                   <thead>
                     <tr className="bg-slate-800 text-white text-[11px] font-bold uppercase">
                       <th className="py-2.5 px-3">Compra</th>
                       <th className="py-2.5 px-3">Data Pagto</th>
-                      <th className="py-2.5 px-3">Nº OS / 3 Orçamentos</th>
+                      <th className="py-2.5 px-3">Nº OS / Doc. Fiscal</th>
                       <th className="py-2.5 px-3">Fornecedor</th>
                       <th className="py-2.5 px-3">CNPJ / CPF</th>
                       <th className="py-2.5 px-3">Descrição Geral</th>
@@ -1380,6 +1381,7 @@ export default function PdafPage() {
                       <th className="py-2.5 px-3">Proc. Incorporação</th>
                       <th className="py-2.5 px-3 text-right">Custeio</th>
                       <th className="py-2.5 px-3 text-right">Capital</th>
+                      <th className="py-2.5 px-3 text-center">Dossiê</th>
                       {!bloqueado && (
                         <th className="py-2.5 px-3 text-center">Ações</th>
                       )}
@@ -1389,7 +1391,7 @@ export default function PdafPage() {
                     {(dadosTri.despesas || []).length === 0 ? (
                       <tr>
                         <td
-                          colSpan={bloqueado ? 10 : 11}
+                          colSpan={bloqueado ? 11 : 12}
                           className="py-10 text-center text-slate-400"
                         >
                           Nenhuma despesa lançada no {trimestreSelecionado}º Trimestre.
@@ -1405,7 +1407,14 @@ export default function PdafPage() {
                             {formatDataBR(d.data_pagamento)}
                           </td>
                           <td className="py-2.5 px-3">
-                            {d.ordem_servico_orcamentos || "—"}
+                            <div className="font-semibold text-slate-800">
+                              {d.ordem_servico_orcamentos || "—"}
+                            </div>
+                            {d.documento_fiscal && (
+                              <div className="text-[11px] text-slate-500 font-mono">
+                                {d.documento_fiscal}
+                              </div>
+                            )}
                           </td>
                           <td className="py-2.5 px-3 font-semibold text-slate-900">
                             {d.fornecedor}
@@ -1431,6 +1440,21 @@ export default function PdafPage() {
                             {Number(d.valor_capital || 0) > 0
                               ? formatBRL(d.valor_capital)
                               : "—"}
+                          </td>
+                          <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                            <PillsDossiePdaf
+                              documentos={d.documentos}
+                              onAnexarFaltante={
+                                !bloqueado
+                                  ? () =>
+                                      setModalDespesa({
+                                        aberto: true,
+                                        item: d,
+                                        rateio: false,
+                                      })
+                                  : null
+                              }
+                            />
                           </td>
                           {!bloqueado && (
                             <td className="py-2.5 px-3 text-center whitespace-nowrap">

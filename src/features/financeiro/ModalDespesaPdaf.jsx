@@ -175,15 +175,24 @@ export default function ModalDespesaPdaf({
         saldo_capital: Number(p.saldo_capital || 0),
       });
     }
-    const saldoRend = Number(dadosTrimestre?.rendimentos?.saldo_final || 0);
+    const saldoRendCust =
+      dadosTrimestre?.rendimentos?.saldo_custeio !== undefined
+        ? Number(dadosTrimestre.rendimentos.saldo_custeio || 0)
+        : Number(dadosTrimestre?.rendimentos?.saldo_final || 0);
+    const saldoRendCap =
+      dadosTrimestre?.rendimentos?.saldo_capital !== undefined
+        ? Number(dadosTrimestre.rendimentos.saldo_capital || 0)
+        : 0;
     lista.push({
       key: "RENDIMENTO",
       fonte_recurso: "RENDIMENTO",
       portaria_id: null,
       numero_portaria: null,
-      label: `Rendimentos de Aplicação (Disp.: ${formatBRL(saldoRend)})`,
-      saldo_custeio: saldoRend,
-      saldo_capital: saldoRend,
+      label: `Rendimentos de Aplicação (Disp. Cust: ${formatBRL(
+        saldoRendCust
+      )} | Cap: ${formatBRL(saldoRendCap)})`,
+      saldo_custeio: saldoRendCust,
+      saldo_capital: saldoRendCap,
     });
     return lista;
   }, [dadosTrimestre, exercicio]);

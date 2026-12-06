@@ -111,10 +111,12 @@ export default function PdafPage() {
 
   // Estado local da etapa 0 (Rendimento Reprogramado de 2024 — exclusivo de 2025 / 1º Tri)
   const [rendReprog2024Str, setRendReprog2024Str] = useState("");
+  const [rendReprog2024Nat, setRendReprog2024Nat] = useState("CUSTEIO");
   const [salvandoRend2024, setSalvandoRend2024] = useState(false);
 
-  // Estado local da etapa 2 (Rendimentos Mensais do Trimestre)
+  // Estado local da etapa 2 (Rendimentos Mensais do Trimestre + Natureza Custeio/Capital)
   const [rendMesesStr, setRendMesesStr] = useState({});
+  const [rendMesesNat, setRendMesesNat] = useState({});
   const [salvandoRend, setSalvandoRend] = useState(false);
 
   // Estado local da etapa 4 (Envio Pré-SEI UNIAG)
@@ -165,11 +167,22 @@ export default function PdafPage() {
   useEffect(() => {
     if (!dadosTri || !dados) return;
     setRendReprog2024Str(numberToMoedaInput(dados.rendimentos_mensais?.[0] || 0));
+    setRendReprog2024Nat(
+      String(dados.rendimentos_natureza?.[0] || "CUSTEIO").toUpperCase() === "CAPITAL"
+        ? "CAPITAL"
+        : "CUSTEIO"
+    );
     const mapM = {};
+    const mapNat = {};
     for (const m of dadosTri.rendimentos?.meses || []) {
       mapM[m.mes] = numberToMoedaInput(m.valor || 0);
+      mapNat[m.mes] =
+        String(m.natureza || "CUSTEIO").toUpperCase() === "CAPITAL"
+          ? "CAPITAL"
+          : "CUSTEIO";
     }
     setRendMesesStr(mapM);
+    setRendMesesNat(mapNat);
     setProcessoSeiPrestacao(dadosTri.prestacao?.processo_sei_prestacao || "");
     setObservacoesEscola(dadosTri.prestacao?.observacoes_escola || "");
   }, [trimestreSelecionado, dados, dadosTri]);
@@ -197,6 +210,7 @@ export default function PdafPage() {
           {
             mes: 0,
             valor: parseMoedaInput(rendReprog2024Str),
+            natureza: rendReprog2024Nat,
           },
         ],
       });
@@ -220,6 +234,7 @@ export default function PdafPage() {
       const itens = (dadosTri.rendimentos?.meses || []).map((m) => ({
         mes: m.mes,
         valor: parseMoedaInput(rendMesesStr[m.mes] || ""),
+        natureza: rendMesesNat[m.mes] === "CAPITAL" ? "CAPITAL" : "CUSTEIO",
       }));
       await api.put("/api/financeiro/pdaf/rendimentos", {
         exercicio,
@@ -814,18 +829,46 @@ export default function PdafPage() {
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    disabled={bloqueado}
-                    value={rendReprog2024Str}
-                    onChange={(e) =>
-                      setRendReprog2024Str(maskMoedaInput(e.target.value))
-                    }
-                    placeholder="0,00"
-                    className="w-44 rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-sm font-extrabold text-right text-slate-900 disabled:bg-slate-100 focus:border-amber-600 focus:outline-none"
-                  />
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="space-y-2">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      disabled={bloqueado}
+                      value={rendReprog2024Str}
+                      onChange={(e) =>
+                        setRendReprog2024Str(maskMoedaInput(e.target.value))
+                      }
+                      placeholder="0,00"
+                      className="w-48 rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-sm font-extrabold text-right text-slate-900 disabled:bg-slate-100 focus:border-amber-600 focus:outline-none"
+                    />
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={bloqueado}
+                        onClick={() => setRendReprog2024Nat("CUSTEIO")}
+                        className={`flex-1 py-1 px-2.5 rounded-full text-[11px] font-extrabold tracking-wide border transition ${
+                          rendReprog2024Nat === "CUSTEIO"
+                            ? "bg-blue-600 text-white border-blue-600 shadow-sm"
+                            : "bg-white text-slate-500 border-slate-300 hover:border-blue-400 hover:text-blue-700"
+                        } ${bloqueado ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
+                      >
+                        Custeio
+                      </button>
+                      <button
+                        type="button"
+                        disabled={bloqueado}
+                        onClick={() => setRendReprog2024Nat("CAPITAL")}
+                        className={`flex-1 py-1 px-2.5 rounded-full text-[11px] font-extrabold tracking-wide border transition ${
+                          rendReprog2024Nat === "CAPITAL"
+                            ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
+                            : "bg-white text-slate-500 border-slate-300 hover:border-emerald-400 hover:text-emerald-700"
+                        } ${bloqueado ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
+                      >
+                        Capital
+                      </button>
+                    </div>
+                  </div>
                   {!bloqueado && (
                     <button
                       type="submit"
@@ -1247,30 +1290,81 @@ export default function PdafPage() {
                 )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                  {(dadosTri.rendimentos?.meses || []).map((m) => (
-                    <div
-                      key={m.mes}
-                      className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5"
-                    >
-                      <label className="block text-xs font-extrabold text-slate-700 mb-1.5">
-                        Rendimento {m.label} (R$)
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        disabled={bloqueado}
-                        value={rendMesesStr[m.mes] ?? ""}
-                        onChange={(e) =>
-                          setRendMesesStr((prev) => ({
-                            ...prev,
-                            [m.mes]: maskMoedaInput(e.target.value),
-                          }))
-                        }
-                        placeholder="0,00"
-                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-right text-slate-900 disabled:bg-slate-100"
-                      />
-                    </div>
-                  ))}
+                  {(dadosTri.rendimentos?.meses || []).map((m) => {
+                    const natAtual =
+                      rendMesesNat[m.mes] === "CAPITAL" ? "CAPITAL" : "CUSTEIO";
+                    return (
+                      <div
+                        key={m.mes}
+                        className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5"
+                      >
+                        <label className="block text-xs font-extrabold text-slate-700 mb-1.5">
+                          Rendimento {m.label} (R$)
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          disabled={bloqueado}
+                          value={rendMesesStr[m.mes] ?? ""}
+                          onChange={(e) =>
+                            setRendMesesStr((prev) => ({
+                              ...prev,
+                              [m.mes]: maskMoedaInput(e.target.value),
+                            }))
+                          }
+                          placeholder="0,00"
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-right text-slate-900 disabled:bg-slate-100"
+                        />
+
+                        {/* Pills de Destinação Mensal (Custeio vs Capital) */}
+                        <div className="mt-2.5 flex items-center justify-center gap-2">
+                          <button
+                            type="button"
+                            disabled={bloqueado}
+                            onClick={() =>
+                              setRendMesesNat((prev) => ({
+                                ...prev,
+                                [m.mes]: "CUSTEIO",
+                              }))
+                            }
+                            className={`flex-1 py-1 px-2.5 rounded-full text-[11px] font-extrabold tracking-wide border transition ${
+                              natAtual === "CUSTEIO"
+                                ? "bg-blue-600 text-white border-blue-600 shadow-sm"
+                                : "bg-white text-slate-500 border-slate-300 hover:border-blue-400 hover:text-blue-700"
+                            } ${
+                              bloqueado
+                                ? "opacity-60 cursor-not-allowed"
+                                : "cursor-pointer"
+                            }`}
+                          >
+                            Custeio
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={bloqueado}
+                            onClick={() =>
+                              setRendMesesNat((prev) => ({
+                                ...prev,
+                                [m.mes]: "CAPITAL",
+                              }))
+                            }
+                            className={`flex-1 py-1 px-2.5 rounded-full text-[11px] font-extrabold tracking-wide border transition ${
+                              natAtual === "CAPITAL"
+                                ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
+                                : "bg-white text-slate-500 border-slate-300 hover:border-emerald-400 hover:text-emerald-700"
+                            } ${
+                              bloqueado
+                                ? "opacity-60 cursor-not-allowed"
+                                : "cursor-pointer"
+                            }`}
+                          >
+                            Capital
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
 
                 {/* Quadro Resumo de Rendimentos igual à Linha 24 do Excel */}
@@ -1281,6 +1375,10 @@ export default function PdafPage() {
                     </div>
                     <div className="text-sm font-extrabold text-slate-900">
                       {formatBRL(dadosTri.rendimentos?.credito_disponivel || 0)}
+                    </div>
+                    <div className="text-[10px] font-semibold text-slate-500 mt-0.5">
+                      Cust: {formatBRL(dadosTri.rendimentos?.credito_custeio || 0)} • Cap:{" "}
+                      {formatBRL(dadosTri.rendimentos?.credito_capital || 0)}
                     </div>
                   </div>
                   <div>
@@ -1305,6 +1403,10 @@ export default function PdafPage() {
                     </div>
                     <div className="text-base font-extrabold text-emerald-900">
                       {formatBRL(dadosTri.rendimentos?.saldo_final || 0)}
+                    </div>
+                    <div className="text-[10px] font-bold text-emerald-800/90 mt-0.5">
+                      Cust: {formatBRL(dadosTri.rendimentos?.saldo_custeio || 0)} • Cap:{" "}
+                      {formatBRL(dadosTri.rendimentos?.saldo_capital || 0)}
                     </div>
                   </div>
                 </div>

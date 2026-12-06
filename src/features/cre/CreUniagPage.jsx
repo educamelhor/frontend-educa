@@ -798,19 +798,37 @@ export default function CreUniagPage() {
                               {formatBRL(dadosTriEscola.rendimentos?.saldo_anterior || 0)}
                             </strong>
                           </div>
-                          {(dadosTriEscola.rendimentos?.meses || []).map((m) => (
-                            <div
-                              key={m.mes}
-                              className="bg-white rounded-lg p-2.5 border border-amber-200"
-                            >
-                              <span className="block text-[10px] font-bold uppercase text-slate-500">
-                                Mês {m.label}
-                              </span>
-                              <strong className="text-sm text-slate-900">
-                                {formatBRL(m.valor || 0)}
-                              </strong>
-                            </div>
-                          ))}
+                          {(dadosTriEscola.rendimentos?.meses || []).map((m) => {
+                            const ehCapital =
+                              String(m.natureza || "CUSTEIO").toUpperCase() ===
+                              "CAPITAL";
+                            return (
+                              <div
+                                key={m.mes}
+                                className="bg-white rounded-lg p-2.5 border border-amber-200 flex flex-col justify-between gap-1"
+                              >
+                                <div>
+                                  <span className="block text-[10px] font-bold uppercase text-slate-500">
+                                    Mês {m.label}
+                                  </span>
+                                  <strong className="text-sm text-slate-900">
+                                    {formatBRL(m.valor || 0)}
+                                  </strong>
+                                </div>
+                                <div>
+                                  <span
+                                    className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                                      ehCapital
+                                        ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                        : "bg-blue-50 text-blue-800 border-blue-200"
+                                    }`}
+                                  >
+                                    {ehCapital ? "Capital" : "Custeio"}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
                           <div className="bg-emerald-50 rounded-lg p-2.5 border border-emerald-300">
                             <span className="block text-[10px] font-bold uppercase text-emerald-800">
                               Saldo Final Rend.

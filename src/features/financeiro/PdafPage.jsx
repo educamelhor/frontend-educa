@@ -1653,6 +1653,16 @@ export default function PdafPage() {
         exercicio={exercicio}
         trimestre={trimestreSelecionado || 1}
         dadosTrimestre={dadosTri}
+        todosTrimestres={dados?.trimestres || null}
+        onMudarTrimestreExercicio={(novoAno, novoTri) => {
+          if (Number(novoAno) && Number(novoAno) !== Number(exercicio)) {
+            setExercicio(Number(novoAno));
+          }
+          if ([1, 2, 3, 4].includes(Number(novoTri))) {
+            setTrimestreSelecionado(Number(novoTri));
+            setEtapaAtiva("despesas");
+          }
+        }}
         despesaEdicao={modalDespesa.item}
         despesasExistentes={dados?.despesas || []}
         modoRateioInicial={modalDespesa.rateio}

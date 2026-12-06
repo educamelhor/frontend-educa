@@ -3,6 +3,7 @@
 // Modal Clean — Lançamento Automatizado por 3 Documentos (OS + NF c/ Carimbo + CP)
 // - Extração automática híbrida + Leitura Óptica do Carimbo PDAF na Nota Fiscal
 // - Conciliação cruzada (CNPJ, Valores, Datas e Vínculo Automático de Portaria)
+// - Mini-Modal Prêmium para confirmação de Trimestre Divergente identificado
 // - Fallback seguro manual e suporte nativo a Rateio (2+ Portarias/Fontes)
 // ============================================================================
 
@@ -19,10 +20,13 @@ import {
   ArrowUpTrayIcon,
   DocumentTextIcon,
   EyeIcon,
+  CalendarDaysIcon,
+  ArrowRightIcon,
 } from "@heroicons/react/24/outline";
 import api from "../../services/api";
 import {
   formatBRL,
+  formatDataBR,
   maskMoedaInput,
   numberToMoedaInput,
   parseMoedaInput,
@@ -30,6 +34,8 @@ import {
   sugerirProximaCompra,
   abrirDocumentoDossiePdaf,
 } from "./financeiroUtils";
+
+const ANO_MARCO_ZERO = 2025;
 
 function dataPadraoTrimestre(exercicio, trimestre) {
   const hoje = new Date();
@@ -49,12 +55,46 @@ function assinaturaArquivos(osList, nfList, cpList) {
   return `OS[${fmt(osList)}]#NF[${fmt(nfList)}]#CP[${fmt(cpList)}]`;
 }
 
+function extrairCompetenciaDeDataIso(dataIso) {
+  const s = String(dataIso || "").trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const ano = Number(s.slice(0, 4));
+  const mes = Number(s.slice(5, 7));
+  if (!ano || mes < 1 || mes > 12) return null;
+  return { ano, trimestre: Math.ceil(mes / 3) };
+}
+
+function encontrarOpcaoPortariaPorCarimbo(portariaLida, portariaIdSugerido, opcoes = []) {
+  if (portariaIdSugerido) {
+    const porId = opcoes.find(
+      (o) => Number(o.portaria_id) === Number(portariaIdSugerido)
+    );
+    if (porId) return porId.key;
+  }
+  const texto = String(portariaLida || "")
+    .replace(/portaria|emenda|n[º°o.]?/gi, "")
+    .trim();
+  if (!texto) return null;
+  const m = texto.match(/(\d{1,6})/);
+  if (!m) return null;
+  const numBase = String(Number(m[1]));
+
+  const candidatas = opcoes.filter((o) => {
+    if (!o.numero_portaria) return false;
+    const mp = String(o.numero_portaria).match(/(\d{1,6})/);
+    return mp && String(Number(mp[1])) === numBase;
+  });
+  return candidatas.length === 1 ? candidatas[0].key : null;
+}
+
 export default function ModalDespesaPdaf({
   aberto,
   onFechar,
   exercicio,
   trimestre = 1,
   dadosTrimestre = null,
+  todosTrimestres = null,
+  onMudarTrimestreExercicio = null,
   despesaEdicao = null,
   despesasExistentes = [],
   modoRateioInicial = false,
@@ -80,10 +120,16 @@ export default function ModalDespesaPdaf({
   const [resultadoExtracao, setResultadoExtracao] = useState(null);
   const [dragCardAtivo, setDragCardAtivo] = useState(null);
 
+  // Mini-Modal Prêmium de Confirmação de Trimestre Divergente
+  const [modalDivergenciaTri, setModalDivergenciaTri] = useState(null);
+  const [destacarCampoData, setDestacarCampoData] = useState(false);
+
+  const sessaoInicializadaRef = useRef(null);
   const ultimaAssinaturaAnalisadaRef = useRef("");
   const inputOsRef = useRef(null);
   const inputNfRef = useRef(null);
   const inputCpRef = useRef(null);
+  const inputDataPagtoRef = useRef(null);
 
   // Opções de fontes disponíveis neste trimestre (Portarias ativas + Rendimentos)
   const opcoesFonte = useMemo(() => {
@@ -101,6 +147,7 @@ export default function ModalDespesaPdaf({
         key: `PORT_${p.portaria_id}`,
         fonte_recurso: "ORDINARIO",
         portaria_id: p.portaria_id,
+        numero_portaria: p.numero_portaria,
         label: `Ordinário • ${p.numero_portaria}${tagOrigem} (Disp. Cust: ${formatBRL(
           p.saldo_custeio
         )} | Cap: ${formatBRL(p.saldo_capital)})`,
@@ -118,6 +165,7 @@ export default function ModalDespesaPdaf({
         key: `PORT_${p.portaria_id}`,
         fonte_recurso: "EMENDA",
         portaria_id: p.portaria_id,
+        numero_portaria: p.numero_portaria,
         label: `Emenda • ${p.numero_portaria}${tagOrigem} (Disp. Cust: ${formatBRL(
           p.saldo_custeio
         )} | Cap: ${formatBRL(p.saldo_capital)})`,
@@ -130,6 +178,7 @@ export default function ModalDespesaPdaf({
       key: "RENDIMENTO",
       fonte_recurso: "RENDIMENTO",
       portaria_id: null,
+      numero_portaria: null,
       label: `Rendimentos de Aplicação (Disp.: ${formatBRL(saldoRend)})`,
       saldo_custeio: saldoRend,
       saldo_capital: saldoRend,
@@ -137,8 +186,22 @@ export default function ModalDespesaPdaf({
     return lista;
   }, [dadosTrimestre, exercicio]);
 
+  // Inicializa o formulário APENAS ao abrir o modal ou trocar o item em edição
+  // (preserva arquivos e dados extraídos quando o usuário confirma migração de trimestre!)
   useEffect(() => {
-    if (!aberto) return;
+    if (!aberto) {
+      sessaoInicializadaRef.current = null;
+      setModalDivergenciaTri(null);
+      setDestacarCampoData(false);
+      return;
+    }
+
+    const chaveSessao = despesaEdicao?.id ? `EDIT_${despesaEdicao.id}` : "NEW";
+    if (sessaoInicializadaRef.current === chaveSessao) {
+      return;
+    }
+    sessaoInicializadaRef.current = chaveSessao;
+
     const defaultKey = opcoesFonte[0]?.key || "RENDIMENTO";
 
     setOsFiles([]);
@@ -146,6 +209,8 @@ export default function ModalDespesaPdaf({
     setCpFiles([]);
     setAnalisando(false);
     setResultadoExtracao(null);
+    setModalDivergenciaTri(null);
+    setDestacarCampoData(false);
     ultimaAssinaturaAnalisadaRef.current = "";
 
     if (despesaEdicao) {
@@ -207,6 +272,31 @@ export default function ModalDespesaPdaf({
     opcoesFonte,
   ]);
 
+  // Quando o trimestre/exercício muda com o modal aberto (após confirmação no mini-modal),
+  // ressincroniza automaticamente a Portaria do carimbo nas opções do trimestre de destino
+  useEffect(() => {
+    if (!aberto || opcoesFonte.length === 0) return;
+
+    const chaveCarimbo = resultadoExtracao
+      ? encontrarOpcaoPortariaPorCarimbo(
+          resultadoExtracao?.carimbo_nf?.portaria_lida,
+          resultadoExtracao?.campos_sugeridos?.portaria_id,
+          opcoesFonte
+        )
+      : null;
+
+    setParcelas((prev) =>
+      prev.map((p, idx) => {
+        if (idx === 0 && chaveCarimbo) {
+          return { ...p, fonteKey: chaveCarimbo };
+        }
+        const aindaExiste = opcoesFonte.some((o) => o.key === p.fonteKey);
+        if (aindaExiste) return p;
+        return { ...p, fonteKey: opcoesFonte[0]?.key || "RENDIMENTO" };
+      })
+    );
+  }, [opcoesFonte, aberto, resultadoExtracao]);
+
   // Disparo automático quando o usuário completa os 3 cards num novo lançamento
   useEffect(() => {
     if (!aberto || despesaEdicao || analisando) return;
@@ -221,6 +311,81 @@ export default function ModalDespesaPdaf({
   }, [osFiles, nfFiles, cpFiles, aberto, despesaEdicao]);
 
   if (!aberto) return null;
+
+  function abrirMiniModalDivergencia(dataIso, anoRef = exercicio, triRef = trimestre) {
+    const comp = extrairCompetenciaDeDataIso(dataIso);
+    if (!comp) return;
+    if (comp.ano === Number(anoRef) && comp.trimestre === Number(triRef)) return;
+
+    const mesmoAno = comp.ano === Number(anoRef);
+    const triDestinoObj = mesmoAno ? todosTrimestres?.[comp.trimestre] : null;
+    const bloqueadoDestino = Boolean(triDestinoObj?.bloqueado_edicao);
+    const abaixoMarcoZero = comp.ano < ANO_MARCO_ZERO;
+
+    setModalDivergenciaTri({
+      aberto: true,
+      dataIso,
+      dataBR: formatDataBR(dataIso),
+      anoAtual: Number(anoRef),
+      triAtual: Number(triRef),
+      anoIdentificado: comp.ano,
+      triIdentificado: comp.trimestre,
+      bloqueadoDestino,
+      statusDestino: triDestinoObj?.status || null,
+      abaixoMarcoZero,
+    });
+  }
+
+  function handleConfirmarMudancaTrimestre() {
+    if (!modalDivergenciaTri) return;
+    const { anoIdentificado, triIdentificado, dataBR } = modalDivergenciaTri;
+
+    if (onMudarTrimestreExercicio) {
+      onMudarTrimestreExercicio(anoIdentificado, triIdentificado);
+    }
+
+    // Atualiza o alerta de divergência para selo verde de confirmação
+    setResultadoExtracao((prev) => {
+      if (!prev?.conciliacao?.itens) return prev;
+      const novosItens = prev.conciliacao.itens.map((it) =>
+        it.codigo === "DATA_FORA_DO_TRIMESTRE"
+          ? {
+              nivel: "OK",
+              codigo: "TRIMESTRE_AJUSTADO_CONFIRMADO",
+              titulo: `Competência Confirmada (${triIdentificado}º Tri/${anoIdentificado})`,
+              detalhe: `Lançamento transferido automaticamente para o ${triIdentificado}º Trimestre/${anoIdentificado} conforme comprovante (${dataBR}).`,
+            }
+          : it
+      );
+      return {
+        ...prev,
+        conciliacao: {
+          ...prev.conciliacao,
+          itens: novosItens,
+        },
+      };
+    });
+
+    setDestacarCampoData(false);
+    setModalDivergenciaTri(null);
+    toast.success(
+      `Transferido para o ${triIdentificado}º Trimestre / ${anoIdentificado}!`
+    );
+  }
+
+  function handleManterTrimestreAtual() {
+    const triMantido = modalDivergenciaTri?.triAtual || trimestre;
+    const anoMantido = modalDivergenciaTri?.anoAtual || exercicio;
+    setModalDivergenciaTri(null);
+    setDestacarCampoData(true);
+    toast(
+      `Mantido no ${triMantido}º Trimestre/${anoMantido}. Confira o campo Data Pagto se necessário.`,
+      { icon: "ℹ️" }
+    );
+    setTimeout(() => {
+      inputDataPagtoRef.current?.focus();
+    }, 80);
+  }
 
   function adicionarArquivosCard(tipo, fileList) {
     const novos = Array.from(fileList || []);
@@ -318,19 +483,19 @@ export default function ModalDespesaPdaf({
       if (s.descricao_geral) setDescricaoGeral(s.descricao_geral);
 
       // Seleciona automaticamente a Portaria lida no carimbo se ela existir nas opções do trimestre
-      const chavePortariaCarimbo = s.portaria_id
-        ? `PORT_${s.portaria_id}`
-        : null;
-      const temPortariaNaLista =
-        chavePortariaCarimbo &&
-        opcoesFonte.some((o) => o.key === chavePortariaCarimbo);
+      const chavePortariaCarimbo = encontrarOpcaoPortariaPorCarimbo(
+        data?.carimbo_nf?.portaria_lida,
+        s.portaria_id,
+        opcoesFonte
+      );
 
       setParcelas((prev) => {
         if (prev.length <= 1) {
-          const atualKey = prev[0]?.fonteKey || opcoesFonte[0]?.key || "RENDIMENTO";
+          const atualKey =
+            prev[0]?.fonteKey || opcoesFonte[0]?.key || "RENDIMENTO";
           return [
             {
-              fonteKey: temPortariaNaLista ? chavePortariaCarimbo : atualKey,
+              fonteKey: chavePortariaCarimbo || atualKey,
               custeioStr:
                 Number(s.valor_custeio || 0) > 0
                   ? numberToMoedaInput(s.valor_custeio)
@@ -342,7 +507,6 @@ export default function ModalDespesaPdaf({
             },
           ];
         }
-        // Modo rateio com 2+ parcelas: preenche a 1ª parcela se ainda estiver vazia
         const primeiraVazia =
           !parseMoedaInput(prev[0]?.custeioStr) &&
           !parseMoedaInput(prev[0]?.capitalStr);
@@ -350,7 +514,7 @@ export default function ModalDespesaPdaf({
         const copia = [...prev];
         copia[0] = {
           ...copia[0],
-          fonteKey: temPortariaNaLista ? chavePortariaCarimbo : copia[0].fonteKey,
+          fonteKey: chavePortariaCarimbo || copia[0].fonteKey,
           custeioStr:
             Number(s.valor_custeio || 0) > 0
               ? numberToMoedaInput(s.valor_custeio)
@@ -363,7 +527,18 @@ export default function ModalDespesaPdaf({
         return copia;
       });
 
-      toast.success("Dados extraídos e conciliados! Confira antes de confirmar.");
+      // Verifica divergência de trimestre/exercício e aciona o Mini-Modal Prêmium!
+      const comp = extrairCompetenciaDeDataIso(s.data_pagamento);
+      if (
+        comp &&
+        (comp.ano !== Number(exercicio) || comp.trimestre !== Number(trimestre))
+      ) {
+        abrirMiniModalDivergencia(s.data_pagamento, exercicio, trimestre);
+      } else {
+        toast.success(
+          "Dados extraídos e conciliados! Confira antes de confirmar."
+        );
+      }
     } catch (err) {
       toast.error(
         err?.response?.data?.message ||
@@ -673,7 +848,7 @@ export default function ModalDespesaPdaf({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[94vh] flex flex-col overflow-hidden">
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[94vh] flex flex-col overflow-hidden relative">
         {/* Cabeçalho */}
         <div className="px-6 py-4 bg-blue-900 text-white flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
@@ -786,10 +961,12 @@ export default function ModalDespesaPdaf({
                   {resultadoExtracao.conciliacao.itens.map((item, idx) => {
                     const isErro = item.nivel === "ERRO";
                     const isOk = item.nivel === "OK";
+                    const ehDivergenciaTri =
+                      item.codigo === "DATA_FORA_DO_TRIMESTRE";
                     return (
                       <div
                         key={`${item.codigo}-${idx}`}
-                        className={`rounded-xl px-3 py-2 text-xs border flex items-start gap-2 ${
+                        className={`rounded-xl px-3 py-2 text-xs border flex items-center justify-between gap-3 ${
                           isErro
                             ? "bg-rose-50 text-rose-900 border-rose-200"
                             : isOk
@@ -797,21 +974,39 @@ export default function ModalDespesaPdaf({
                             : "bg-amber-50 text-amber-900 border-amber-200"
                         }`}
                       >
-                        {isOk ? (
-                          <CheckCircleIcon className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                        ) : (
-                          <ExclamationTriangleIcon
-                            className={`w-4 h-4 shrink-0 mt-0.5 ${
-                              isErro ? "text-rose-600" : "text-amber-600"
-                            }`}
-                          />
-                        )}
-                        <div>
-                          <strong className="font-extrabold">
-                            {item.titulo}:
-                          </strong>{" "}
-                          <span>{item.detalhe}</span>
+                        <div className="flex items-start gap-2">
+                          {isOk ? (
+                            <CheckCircleIcon className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                          ) : (
+                            <ExclamationTriangleIcon
+                              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                                isErro ? "text-rose-600" : "text-amber-600"
+                              }`}
+                            />
+                          )}
+                          <div>
+                            <strong className="font-extrabold">
+                              {item.titulo}:
+                            </strong>{" "}
+                            <span>{item.detalhe}</span>
+                          </div>
                         </div>
+
+                        {ehDivergenciaTri && dataPagamento && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              abrirMiniModalDivergencia(
+                                dataPagamento,
+                                exercicio,
+                                trimestre
+                              )
+                            }
+                            className="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-amber-600 hover:bg-amber-700 text-white shadow-sm transition cursor-pointer"
+                          >
+                            Confirmar Trimestre
+                          </button>
+                        )}
                       </div>
                     );
                   })}
@@ -839,11 +1034,19 @@ export default function ModalDespesaPdaf({
                 Data Pagto *
               </label>
               <input
+                ref={inputDataPagtoRef}
                 type="date"
                 value={dataPagamento}
-                onChange={(e) => setDataPagamento(e.target.value)}
+                onChange={(e) => {
+                  setDataPagamento(e.target.value);
+                  setDestacarCampoData(false);
+                }}
                 required
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                className={`w-full rounded-xl px-3 py-2 text-sm text-slate-900 transition ${
+                  destacarCampoData
+                    ? "border-2 border-amber-500 bg-amber-50/50 ring-2 ring-amber-200"
+                    : "border border-slate-300"
+                }`}
               />
             </div>
 
@@ -1094,6 +1297,130 @@ export default function ModalDespesaPdaf({
             </div>
           </div>
         </form>
+
+        {/* ══════════════════════════════════════════════════════════════════════
+            MINI-MODAL PRÊMIUM — CONFIRMAÇÃO DE TRIMESTRE DIVERGENTE IDENTIFICADO
+           ══════════════════════════════════════════════════════════════════════ */}
+        {modalDivergenciaTri?.aberto && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4">
+            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+              {/* Header Premium */}
+              <div className="px-5 py-4 bg-gradient-to-r from-amber-600 via-amber-500 to-orange-500 text-white flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center shrink-0">
+                    <CalendarDaysIcon className="w-5 h-5 text-white" />
+                  </div>
+                  <div>
+                    <span className="block text-[10px] font-extrabold uppercase tracking-wider text-amber-100">
+                      Conferência de Competência PDAF
+                    </span>
+                    <h3 className="text-base font-extrabold leading-tight">
+                      Trimestre Divergente Identificado
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleManterTrimestreAtual}
+                  className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                  title="Fechar"
+                >
+                  <XMarkIcon className="w-4 h-4 text-white" />
+                </button>
+              </div>
+
+              {/* Corpo Comparativo */}
+              <div className="p-5 space-y-4">
+                <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                  O comprovante importado registra pagamento em{" "}
+                  <strong className="font-extrabold text-slate-950">
+                    {modalDivergenciaTri.dataBR}
+                  </strong>
+                  , data pertencente a um trimestre diferente do selecionado no painel:
+                </p>
+
+                <div className="grid grid-cols-11 items-center gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-3">
+                  <div className="col-span-5 bg-white rounded-xl border border-slate-200 p-2.5 text-center">
+                    <span className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                      Filtro Atual
+                    </span>
+                    <strong className="block text-sm font-extrabold text-slate-700 mt-0.5">
+                      {modalDivergenciaTri.triAtual}º Trimestre
+                    </strong>
+                    <span className="block text-xs font-semibold text-slate-500">
+                      {modalDivergenciaTri.anoAtual}
+                    </span>
+                  </div>
+
+                  <div className="col-span-1 flex justify-center">
+                    <ArrowRightIcon className="w-4 h-4 text-amber-600 stroke-[2.5]" />
+                  </div>
+
+                  <div className="col-span-5 bg-amber-50 rounded-xl border-2 border-amber-400 p-2.5 text-center shadow-sm">
+                    <span className="block text-[10px] font-extrabold uppercase tracking-wider text-amber-800">
+                      Identificado
+                    </span>
+                    <strong className="block text-sm font-extrabold text-amber-950 mt-0.5">
+                      {modalDivergenciaTri.triIdentificado}º Trimestre
+                    </strong>
+                    <span className="block text-xs font-bold text-amber-800">
+                      {modalDivergenciaTri.anoIdentificado}
+                    </span>
+                  </div>
+                </div>
+
+                {modalDivergenciaTri.abaixoMarcoZero ? (
+                  <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
+                    <strong>Atenção:</strong> O exercício{" "}
+                    <strong>{modalDivergenciaTri.anoIdentificado}</strong> é anterior ao Marco Zero do sistema (2025). Confira se a data lida no comprovante está correta.
+                  </div>
+                ) : modalDivergenciaTri.bloqueadoDestino ? (
+                  <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-900">
+                    <strong>Trimestre bloqueado:</strong> O{" "}
+                    <strong>
+                      {modalDivergenciaTri.triIdentificado}º Trimestre/
+                      {modalDivergenciaTri.anoIdentificado}
+                    </strong>{" "}
+                    já consta como enviado/validado pela UNIAG e não permite novos lançamentos sem reabertura.
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Deseja confirmar a identificação e transferir este lançamento (mantendo todos os arquivos e dados já extraídos) para o{" "}
+                    <strong className="text-slate-900">
+                      {modalDivergenciaTri.triIdentificado}º Trimestre /{" "}
+                      {modalDivergenciaTri.anoIdentificado}
+                    </strong>
+                    ?
+                  </p>
+                )}
+
+                {/* Ações */}
+                <div className="flex flex-col sm:flex-row-reverse gap-2.5 pt-1">
+                  {!modalDivergenciaTri.abaixoMarcoZero &&
+                    !modalDivergenciaTri.bloqueadoDestino && (
+                      <button
+                        type="button"
+                        onClick={handleConfirmarMudancaTrimestre}
+                        className="w-full sm:flex-1 py-2.5 px-4 rounded-xl text-xs font-extrabold text-white bg-blue-700 hover:bg-blue-800 shadow-md transition cursor-pointer"
+                      >
+                        Sim, mudar p/ {modalDivergenciaTri.triIdentificado}º Tri/
+                        {modalDivergenciaTri.anoIdentificado}
+                      </button>
+                    )}
+
+                  <button
+                    type="button"
+                    onClick={handleManterTrimestreAtual}
+                    className="w-full sm:flex-1 py-2.5 px-4 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 transition cursor-pointer"
+                  >
+                    Não, manter no {modalDivergenciaTri.triAtual}º Tri/
+                    {modalDivergenciaTri.anoAtual}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

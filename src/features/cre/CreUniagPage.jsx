@@ -260,34 +260,51 @@ export default function CreUniagPage() {
     }
   }
 
-  async function handleBaixarPlanilhaEscola() {
+  async function handleExportarPdfEscola({ visualizar = false } = {}) {
     if (!escolaSelecionadaId) return;
     setBaixandoPlanilha(true);
+    const tri = trimestreSelecionado || 1;
     try {
       const response = await api.get(
-        `/api/cre/uniag/escolas/${escolaSelecionadaId}/exportar-xlsx`,
+        `/api/cre/uniag/escolas/${escolaSelecionadaId}/exportar-pdf`,
         {
-          params: { exercicio },
+          params: {
+            exercicio,
+            trimestre: tri,
+            disposition: visualizar ? "inline" : "attachment",
+          },
           responseType: "blob",
+          timeout: 90000,
         }
       );
       const apelido = String(dadosEscola?.escola?.apelido || `ESCOLA_${escolaSelecionadaId}`)
         .replace(/[^a-zA-Z0-9_-]+/g, "_")
         .toUpperCase();
-      const blob = new Blob([response.data], {
-        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      });
+      const blob = new Blob([response.data], { type: "application/pdf" });
       const url = window.URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.setAttribute("download", `UEx_CONTROLE_DE_DESPESAS_${exercicio}_${apelido}.xlsx`);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
-      toast.success("Planilha oficial (.xlsx) baixada com sucesso!");
+      if (visualizar) {
+        const win = window.open(url, "_blank", "noopener,noreferrer");
+        if (!win) {
+          const link = document.createElement("a");
+          link.href = url;
+          link.setAttribute("download", `SEI_PDAF_${exercicio}_${tri}TRI_${apelido}.pdf`);
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        }
+        setTimeout(() => window.URL.revokeObjectURL(url), 60000);
+      } else {
+        const link = document.createElement("a");
+        link.href = url;
+        link.setAttribute("download", `SEI_PDAF_${exercicio}_${tri}TRI_${apelido}.pdf`);
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.URL.revokeObjectURL(url);
+        toast.success("Demonstrativo oficial (.pdf) baixado com sucesso!");
+      }
     } catch {
-      toast.error("Erro ao gerar a planilha oficial .xlsx da unidade escolar.");
+      toast.error("Erro ao gerar o demonstrativo oficial .pdf da unidade escolar.");
     } finally {
       setBaixandoPlanilha(false);
     }
@@ -528,7 +545,7 @@ export default function CreUniagPage() {
                             : "border-emerald-500 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
                         }`}
                       >
-                        ⚖️ PARECER PRÉ-SEI & PLANILHA
+                        ⚖️ PARECER PRÉ-SEI &amp; PDF SEI
                       </button>
                     </div>
 
@@ -1124,19 +1141,32 @@ export default function CreUniagPage() {
                         </div>
                       </div>
 
-                      {/* Barra de Ações Oficiais da UNIAG + Download da Planilha 5 Abas */}
+                      {/* Barra de Ações Oficiais da UNIAG + Download do Demonstrativo PDF Oficial SEI-GDF */}
                       <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                        <button
-                          type="button"
-                          disabled={baixandoPlanilha}
-                          onClick={handleBaixarPlanilhaEscola}
-                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-violet-950 bg-violet-50 border border-violet-300 hover:bg-violet-100 disabled:opacity-50 transition cursor-pointer"
-                        >
-                          <ArrowDownTrayIcon className="w-4 h-4" />
-                          {baixandoPlanilha
-                            ? "Gerando .xlsx..."
-                            : `Baixar Planilha Oficial SEI (${exercicio}).xlsx`}
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={baixandoPlanilha}
+                            onClick={() => handleExportarPdfEscola({ visualizar: false })}
+                            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-violet-950 bg-violet-50 border border-violet-300 hover:bg-violet-100 disabled:opacity-50 transition cursor-pointer"
+                          >
+                            <ArrowDownTrayIcon className="w-4 h-4" />
+                            {baixandoPlanilha
+                              ? "Gerando .pdf..."
+                              : `Baixar Planilha Oficial SEI — ${trimestreSelecionado}º Tri/${exercicio} (.pdf)`}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={baixandoPlanilha}
+                            onClick={() => handleExportarPdfEscola({ visualizar: true })}
+                            title="Abrir prévia do PDF oficial da unidade escolar em nova aba"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-50 transition cursor-pointer"
+                          >
+                            <EyeIcon className="w-4 h-4 text-violet-700" />
+                            Visualizar PDF
+                          </button>
+                        </div>
 
                         <div className="flex flex-wrap items-center gap-2.5">
                           <button

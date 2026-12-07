@@ -402,27 +402,48 @@ export default function PdafPage() {
     }
   }
 
-  async function handleBaixarPlanilhaXlsx() {
+  async function handleExportarPdfSei({ visualizar = false } = {}) {
     setBaixandoPlanilha(true);
+    const tri = trimestreSelecionado || 1;
     try {
-      const response = await api.get("/api/financeiro/pdaf/exportar-xlsx", {
-        params: { exercicio },
+      const response = await api.get("/api/financeiro/pdaf/exportar-pdf", {
+        params: {
+          exercicio,
+          trimestre: tri,
+          disposition: visualizar ? "inline" : "attachment",
+        },
         responseType: "blob",
+        timeout: 90000,
       });
-      const blob = new Blob([response.data], {
-        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      });
+      const blob = new Blob([response.data], { type: "application/pdf" });
       const url = window.URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.setAttribute("download", `UEx_CONTROLE_DE_DESPESAS_${exercicio}.xlsx`);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
-      toast.success("Planilha oficial (.xlsx) gerada com sucesso!");
-    } catch {
-      toast.error("Erro ao baixar a planilha oficial do exercício.");
+      if (visualizar) {
+        const win = window.open(url, "_blank", "noopener,noreferrer");
+        if (!win) {
+          const link = document.createElement("a");
+          link.href = url;
+          link.setAttribute("download", `SEI_PDAF_${exercicio}_${tri}TRI.pdf`);
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        }
+        setTimeout(() => window.URL.revokeObjectURL(url), 60000);
+      } else {
+        const link = document.createElement("a");
+        link.href = url;
+        link.setAttribute("download", `SEI_PDAF_${exercicio}_${tri}TRI.pdf`);
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.URL.revokeObjectURL(url);
+      }
+    } catch (err) {
+      setErroExclusaoRp({
+        titulo: "Erro ao Gerar PDF Oficial para o SEI-GDF",
+        mensagem:
+          err?.response?.data?.message ||
+          "Não foi possível gerar o demonstrativo oficial em PDF deste trimestre. Tente novamente em instantes.",
+      });
     } finally {
       setBaixandoPlanilha(false);
     }
@@ -2048,17 +2069,30 @@ export default function PdafPage() {
               </div>
 
               <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
-                <button
-                  type="button"
-                  disabled={baixandoPlanilha}
-                  onClick={handleBaixarPlanilhaXlsx}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-blue-900 bg-blue-50 border border-blue-300 hover:bg-blue-100 disabled:opacity-50 transition cursor-pointer"
-                >
-                  <ArrowDownTrayIcon className="w-4 h-4" />
-                  {baixandoPlanilha
-                    ? "Gerando Excel..."
-                    : `Baixar Planilha Oficial SEI (${exercicio}).xlsx`}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={baixandoPlanilha}
+                    onClick={() => handleExportarPdfSei({ visualizar: false })}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-blue-900 bg-blue-50 border border-blue-300 hover:bg-blue-100 disabled:opacity-50 transition cursor-pointer"
+                  >
+                    <ArrowDownTrayIcon className="w-4 h-4" />
+                    {baixandoPlanilha
+                      ? "Gerando PDF Oficial..."
+                      : `Baixar Planilha Oficial SEI — ${trimestreSelecionado}º Tri/${exercicio} (.pdf)`}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={baixandoPlanilha}
+                    onClick={() => handleExportarPdfSei({ visualizar: true })}
+                    title="Abrir prévia do PDF oficial em nova aba para conferência antes de anexar no SEI-GDF"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-50 transition cursor-pointer"
+                  >
+                    <EyeIcon className="w-4 h-4 text-blue-700" />
+                    Visualizar PDF
+                  </button>
+                </div>
 
                 <div className="flex flex-wrap items-center gap-3">
                   {dadosTri.status === "ENVIADO_UNIAG" && (
@@ -2219,7 +2253,7 @@ export default function PdafPage() {
         </div>
       )}
 
-      {/* Mini-Modal Prêmium de Bloqueio / Erro ao Excluir Recursos Próprios */}
+      {/* Mini-Modal Prêmium de Bloqueio / Erro Operacional */}
       {erroExclusaoRp && (
         <div className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
@@ -2227,7 +2261,9 @@ export default function PdafPage() {
               <div className="flex items-center gap-3">
                 <ShieldExclamationIcon className="w-6 h-6 text-white shrink-0" />
                 <h3 className="text-base font-extrabold">
-                  Exclusão Bloqueada pelo Motor Contábil
+                  {typeof erroExclusaoRp === "object"
+                    ? erroExclusaoRp.titulo
+                    : "Exclusão Bloqueada pelo Motor Contábil"}
                 </h3>
               </div>
               <button
@@ -2240,7 +2276,9 @@ export default function PdafPage() {
             </div>
             <div className="p-5 space-y-4">
               <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
-                {erroExclusaoRp}
+                {typeof erroExclusaoRp === "object"
+                  ? erroExclusaoRp.mensagem
+                  : erroExclusaoRp}
               </p>
               <button
                 type="button"

@@ -26,6 +26,9 @@ import {
   LockOpenIcon,
   ArrowDownTrayIcon,
   BanknotesIcon,
+  EyeIcon,
+  ShieldExclamationIcon,
+  XMarkIcon,
 } from "@heroicons/react/24/outline";
 import api from "../../services/api";
 import {
@@ -34,10 +37,12 @@ import {
   maskMoedaInput,
   numberToMoedaInput,
   parseMoedaInput,
+  abrirDocumentoDossiePdaf,
 } from "./financeiroUtils";
 import ModalUexPdaf from "./ModalUexPdaf";
 import ModalPortariaPdaf from "./ModalPortariaPdaf";
 import ModalDespesaPdaf from "./ModalDespesaPdaf";
+import ModalRecursosPropriosPdaf from "./ModalRecursosPropriosPdaf";
 import PillsDossiePdaf from "./PillsDossiePdaf";
 
 const ANO_MARCO_ZERO = 2025;
@@ -108,6 +113,12 @@ export default function PdafPage() {
     item: null,
     rateio: false,
   });
+  const [modalRecursoProprio, setModalRecursoProprio] = useState({
+    aberto: false,
+    item: null,
+  });
+  const [confirmacaoExclusaoRp, setConfirmacaoExclusaoRp] = useState(null);
+  const [erroExclusaoRp, setErroExclusaoRp] = useState(null);
 
   // Estado local da etapa 0 (Rendimento Reprogramado de 2024 — exclusivo de 2025 / 1º Tri: Custeio + Capital separados)
   const [rendReprog2024CustStr, setRendReprog2024CustStr] = useState("");
@@ -332,6 +343,21 @@ export default function PdafPage() {
     }
   }
 
+  async function handleConfirmarExclusaoRecursoProprio() {
+    if (!confirmacaoExclusaoRp?.id) return;
+    const alvo = confirmacaoExclusaoRp;
+    setConfirmacaoExclusaoRp(null);
+    try {
+      await api.delete(`/api/financeiro/pdaf/recursos-proprios/${alvo.id}`);
+      await carregarPdaf(exercicio);
+    } catch (err) {
+      setErroExclusaoRp(
+        err?.response?.data?.message ||
+          "Não foi possível remover o registro de Recursos Próprios."
+      );
+    }
+  }
+
   async function handleEnviarUniag() {
     if (!trimestreSelecionado) return;
     setEnviandoUniag(true);
@@ -461,9 +487,18 @@ export default function PdafPage() {
       Math.round(
         (Number(l.credito_custeio || 0) + Number(l.credito_capital || 0)) * 100
       ) > 0;
+    const somaRessarcTri =
+      Number(l.ressarcimento_custeio || 0) +
+      Number(l.ressarcimento_capital || 0);
 
     let seloOrigem = null;
-    if (l.origem_credito?.startsWith("SALDO_TRI_")) {
+    if (l.eh_recurso_proprio_sistema) {
+      seloOrigem = (
+        <span className="text-[10px] font-bold text-teal-700 block">
+          🏦 Rubrica alimentada por Recursos Próprios da UEx
+        </span>
+      );
+    } else if (l.origem_credito?.startsWith("SALDO_TRI_")) {
       seloOrigem = (
         <span className="text-[10px] font-bold text-blue-700 block">
           ↩ Saldo transportado do {trimestreSelecionado - 1}º Trimestre
@@ -488,11 +523,19 @@ export default function PdafPage() {
       );
     }
 
-    if (!seloOrigem && !zeradaNesteTrimestre) return null;
+    const mostrarRessarc = somaRessarcTri > 0 && !l.eh_recurso_proprio_sistema;
+
+    if (!seloOrigem && !zeradaNesteTrimestre && !mostrarRessarc) return null;
 
     return (
       <>
         {seloOrigem}
+        {mostrarRessarc && (
+          <span className="text-[10px] font-extrabold text-teal-800 block mt-0.5">
+            ✚ Recomposição c/ Recursos Próprios neste trimestre:{" "}
+            {formatBRL(somaRessarcTri)}
+          </span>
+        )}
         {zeradaNesteTrimestre && (
           <span className="text-[10px] font-extrabold text-emerald-700 block mt-0.5">
             ✓ Saldo zerado neste trimestre (encerrada para os próximos trimestres)
@@ -1121,6 +1164,15 @@ export default function PdafPage() {
                                     <span className="text-[11px] font-semibold text-slate-400">
                                       Exercício {l.exercicio_origem}
                                     </span>
+                                  ) : l.eh_recurso_proprio_sistema ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setEtapaAtiva("envio")}
+                                      className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-teal-50 text-teal-800 border border-teal-300 hover:bg-teal-100 cursor-pointer"
+                                      title="Gerenciar lançamentos de Recursos Próprios"
+                                    >
+                                      Recursos Próprios
+                                    </button>
                                   ) : (
                                     <>
                                       <button
@@ -1298,6 +1350,15 @@ export default function PdafPage() {
                                     <span className="text-[11px] font-semibold text-slate-400">
                                       Exercício {l.exercicio_origem}
                                     </span>
+                                  ) : l.eh_recurso_proprio_sistema ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setEtapaAtiva("envio")}
+                                      className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-teal-50 text-teal-800 border border-teal-300 hover:bg-teal-100 cursor-pointer"
+                                      title="Gerenciar lançamentos de Recursos Próprios"
+                                    >
+                                      Recursos Próprios
+                                    </button>
                                   ) : (
                                     <>
                                       <button
@@ -1440,6 +1501,23 @@ export default function PdafPage() {
                         {formatBRL(dadosTri.rendimentos?.saldo_anterior_capital || 0)}
                       </span>
                     </div>
+                  </div>
+                )}
+
+                {Number(dadosTri.rendimentos?.ressarcimento_total || 0) > 0 && (
+                  <div className="rounded-xl bg-teal-50/80 border border-teal-200 p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs text-teal-950">
+                    <span>
+                      <strong>✚ Recomposição com Recursos Próprios em Rendimentos neste trimestre:</strong>{" "}
+                      Cust: {formatBRL(dadosTri.rendimentos?.ressarcimento_custeio || 0)} • Cap:{" "}
+                      {formatBRL(dadosTri.rendimentos?.ressarcimento_capital || 0)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setEtapaAtiva("envio")}
+                      className="font-extrabold underline hover:text-teal-800 cursor-pointer"
+                    >
+                      Ver detalhes em 4. Espelho &amp; Envio UNIAG
+                    </button>
                   </div>
                 )}
 
@@ -1758,17 +1836,153 @@ export default function PdafPage() {
                   </h2>
                 </div>
 
-                <span
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${statusAtualMeta.badge}`}
-                >
-                  {bloqueado ? (
-                    <LockClosedIcon className="w-3.5 h-3.5" />
-                  ) : (
-                    <LockOpenIcon className="w-3.5 h-3.5" />
-                  )}
-                  {statusAtualMeta.label}
-                </span>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {/* Pill / Badge "Recursos Próprios" disponível em qualquer trimestre */}
+                  <button
+                    type="button"
+                    disabled={bloqueado}
+                    onClick={() =>
+                      setModalRecursoProprio({ aberto: true, item: null })
+                    }
+                    title={
+                      bloqueado
+                        ? "Reabra o trimestre para registrar ou editar Recursos Próprios"
+                        : "Registrar ressarcimento ou recomposição de valor com Recursos Próprios"
+                    }
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-extrabold border shadow-xs transition ${
+                      bloqueado
+                        ? "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed"
+                        : "bg-gradient-to-r from-teal-700 to-emerald-600 hover:from-teal-800 hover:to-emerald-700 text-white border-emerald-700/30 hover:shadow-md cursor-pointer"
+                    }`}
+                  >
+                    <BanknotesIcon className="w-4 h-4" />
+                    <span>Recursos Próprios</span>
+                    {(dadosTri.recursos_proprios?.length || 0) > 0 && (
+                      <span className="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-extrabold bg-white/25 text-white">
+                        {dadosTri.recursos_proprios.length}
+                      </span>
+                    )}
+                  </button>
+
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${statusAtualMeta.badge}`}
+                  >
+                    {bloqueado ? (
+                      <LockClosedIcon className="w-3.5 h-3.5" />
+                    ) : (
+                      <LockOpenIcon className="w-3.5 h-3.5" />
+                    )}
+                    {statusAtualMeta.label}
+                  </span>
+                </div>
               </div>
+
+              {/* Quadro de Ressarcimentos com Recursos Próprios no Trimestre (quando houver) */}
+              {(dadosTri.recursos_proprios || []).length > 0 && (
+                <div className="rounded-xl bg-teal-50/50 border border-teal-200 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <BanknotesIcon className="w-4 h-4 text-teal-800" />
+                      <span className="text-xs font-extrabold uppercase tracking-wider text-teal-950">
+                        Recursos Próprios Registrados no {trimestreSelecionado}º Trimestre
+                      </span>
+                    </div>
+                    <span className="text-xs font-extrabold text-teal-900">
+                      Total recomposto:{" "}
+                      {formatBRL(dadosTri.recursos_proprios_totais?.total || 0)}{" "}
+                      <span className="font-semibold text-teal-800/80">
+                        (Cust: {formatBRL(dadosTri.recursos_proprios_totais?.custeio || 0)} • Cap:{" "}
+                        {formatBRL(dadosTri.recursos_proprios_totais?.capital || 0)})
+                      </span>
+                    </span>
+                  </div>
+
+                  <div className="space-y-2">
+                    {dadosTri.recursos_proprios.map((rp) => {
+                      const ehCap = rp.natureza === "CAPITAL";
+                      const docCp = (rp.documentos || [])[0] || null;
+                      return (
+                        <div
+                          key={rp.id}
+                          className="rounded-xl bg-white border border-teal-200/80 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-extrabold text-slate-900">
+                                {formatDataBR(rp.data_deposito)}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                                  ehCap
+                                    ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                    : "bg-blue-50 text-blue-800 border-blue-200"
+                                }`}
+                              >
+                                {ehCap ? "Capital" : "Custeio"}
+                              </span>
+                              <span className="text-xs font-bold text-teal-900">
+                                → {rp.destino_label}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-600 leading-relaxed">
+                              <strong className="text-slate-800">Motivo:</strong>{" "}
+                              {rp.motivo}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center justify-end gap-2.5 shrink-0">
+                            <strong className="text-sm font-extrabold text-emerald-900">
+                              + {formatBRL(rp.valor)}
+                            </strong>
+
+                            {docCp ? (
+                              <button
+                                type="button"
+                                onClick={() => abrirDocumentoDossiePdaf(api, docCp.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-600 hover:text-white transition cursor-pointer"
+                                title={`Abrir comprovante: ${docCp.nome_original}`}
+                              >
+                                <EyeIcon className="w-3.5 h-3.5" />
+                                CP
+                              </button>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                Sem CP
+                              </span>
+                            )}
+
+                            {!bloqueado && (
+                              <div className="flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setModalRecursoProprio({
+                                      aberto: true,
+                                      item: rp,
+                                    })
+                                  }
+                                  className="p-1.5 text-slate-500 hover:text-blue-700 cursor-pointer"
+                                  title="Editar Recursos Próprios"
+                                >
+                                  <PencilSquareIcon className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmacaoExclusaoRp(rp)}
+                                  className="p-1.5 text-slate-500 hover:text-rose-600 cursor-pointer"
+                                  title="Remover Recursos Próprios"
+                                >
+                                  <TrashIcon className="w-4 h-4" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Checklist Automático Pré-SEI */}
               {(dadosTri.pendencias || []).length === 0 ? (
@@ -1926,6 +2140,119 @@ export default function PdafPage() {
         modoRateioInicial={modalDespesa.rateio}
         onSalvo={(anoAlvo) => carregarPdaf(anoAlvo || exercicio)}
       />
+
+      <ModalRecursosPropriosPdaf
+        aberto={modalRecursoProprio.aberto}
+        onFechar={() => setModalRecursoProprio({ aberto: false, item: null })}
+        exercicio={exercicio}
+        trimestre={trimestreSelecionado || 1}
+        portarias={portariasCadastradas}
+        todosTrimestres={dados?.trimestres || null}
+        itemEdicao={modalRecursoProprio.item}
+        onSalvo={async ({ exercicio: anoDest, trimestre: triDest } = {}) => {
+          const anoEfetivo = Number(anoDest || exercicio);
+          if (anoEfetivo !== Number(exercicio)) {
+            setExercicio(anoEfetivo);
+          }
+          if ([1, 2, 3, 4].includes(Number(triDest))) {
+            setTrimestreSelecionado(Number(triDest));
+            setEtapaAtiva("envio");
+          }
+          await carregarPdaf(anoEfetivo);
+        }}
+      />
+
+      {/* Mini-Modal Prêmium de Confirmação de Exclusão de Recursos Próprios */}
+      {confirmacaoExclusaoRp && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+            <div className="px-5 py-4 bg-gradient-to-r from-rose-700 via-rose-600 to-red-600 text-white flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center shrink-0">
+                  <ShieldExclamationIcon className="w-6 h-6 text-white" />
+                </div>
+                <div>
+                  <span className="block text-[10px] font-extrabold uppercase tracking-wider text-rose-100">
+                    Recursos Próprios • PDAF
+                  </span>
+                  <h3 className="text-base font-extrabold leading-tight">
+                    Remover Ressarcimento
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmacaoExclusaoRp(null)}
+                className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+              >
+                <XMarkIcon className="w-4 h-4 text-white" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                Confirma remover o ressarcimento de{" "}
+                <strong>{formatBRL(confirmacaoExclusaoRp.valor)}</strong> (
+                {confirmacaoExclusaoRp.natureza === "CAPITAL"
+                  ? "Capital"
+                  : "Custeio"}{" "}
+                • {formatDataBR(confirmacaoExclusaoRp.data_deposito)})? O saldo
+                recomposto será estornado automaticamente do trimestre.
+              </p>
+              <div className="flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setConfirmacaoExclusaoRp(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmarExclusaoRecursoProprio}
+                  className="px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-rose-600 hover:bg-rose-700 shadow-sm cursor-pointer"
+                >
+                  Confirmar Remoção
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mini-Modal Prêmium de Bloqueio / Erro ao Excluir Recursos Próprios */}
+      {erroExclusaoRp && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+            <div className="px-5 py-4 bg-gradient-to-r from-rose-700 via-rose-600 to-amber-600 text-white flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <ShieldExclamationIcon className="w-6 h-6 text-white shrink-0" />
+                <h3 className="text-base font-extrabold">
+                  Exclusão Bloqueada pelo Motor Contábil
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setErroExclusaoRp(null)}
+                className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+              >
+                <XMarkIcon className="w-4 h-4 text-white" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                {erroExclusaoRp}
+              </p>
+              <button
+                type="button"
+                onClick={() => setErroExclusaoRp(null)}
+                className="w-full py-2.5 px-4 rounded-xl text-xs font-extrabold text-white bg-rose-600 hover:bg-rose-700 cursor-pointer"
+              >
+                Entendi
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

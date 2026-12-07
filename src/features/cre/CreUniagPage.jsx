@@ -20,9 +20,15 @@ import {
   ClockIcon,
   ArrowUturnLeftIcon,
   ShieldCheckIcon,
+  BanknotesIcon,
+  EyeIcon,
 } from "@heroicons/react/24/outline";
 import api from "../../services/api";
-import { formatBRL, formatDataBR } from "../financeiro/financeiroUtils";
+import {
+  formatBRL,
+  formatDataBR,
+  abrirDocumentoDossiePdaf,
+} from "../financeiro/financeiroUtils";
 import PillsDossiePdaf from "../financeiro/PillsDossiePdaf";
 
 const STATUS_META = {
@@ -965,6 +971,93 @@ export default function CreUniagPage() {
                               <strong>{dadosTriEscola.prestacao.analisado_por}</strong>
                             </div>
                           )}
+                        </div>
+                      )}
+
+                      {/* Ressarcimentos / Recomposições com Recursos Próprios no Trimestre */}
+                      {(dadosTriEscola.recursos_proprios || []).length > 0 && (
+                        <div className="rounded-xl bg-teal-50/60 border border-teal-200 p-4 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-teal-950">
+                              <BanknotesIcon className="w-4 h-4 text-teal-800" />
+                              <span>
+                                Ressarcimentos com Recursos Próprios ({dadosTriEscola.recursos_proprios.length})
+                              </span>
+                            </div>
+                            <span className="text-xs font-extrabold text-teal-900">
+                              Total recomposto:{" "}
+                              {formatBRL(
+                                dadosTriEscola.recursos_proprios_totais?.total || 0
+                              )}
+                            </span>
+                          </div>
+
+                          <div className="space-y-2">
+                            {dadosTriEscola.recursos_proprios.map((rp) => {
+                              const ehCap = rp.natureza === "CAPITAL";
+                              const docCp = (rp.documentos || [])[0] || null;
+                              return (
+                                <div
+                                  key={rp.id}
+                                  className="rounded-xl bg-white border border-teal-200/80 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                                >
+                                  <div className="space-y-1">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <strong className="text-slate-900">
+                                        {formatDataBR(rp.data_deposito)}
+                                      </strong>
+                                      <span
+                                        className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                                          ehCap
+                                            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                            : "bg-blue-50 text-blue-800 border-blue-200"
+                                        }`}
+                                      >
+                                        {ehCap ? "Capital" : "Custeio"}
+                                      </span>
+                                      <span className="font-bold text-teal-900">
+                                        → {rp.destino_label}
+                                      </span>
+                                    </div>
+                                    <p className="text-slate-700">
+                                      <strong>Motivo relatado pela UEx:</strong>{" "}
+                                      {rp.motivo}
+                                    </p>
+                                  </div>
+
+                                  <div className="flex items-center gap-2.5 shrink-0">
+                                    <strong className="text-sm font-extrabold text-emerald-900">
+                                      + {formatBRL(rp.valor)}
+                                    </strong>
+                                    {docCp ? (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          abrirDocumentoDossiePdaf(
+                                            api,
+                                            docCp.id,
+                                            {
+                                              escolaId: escolaSelecionadaId,
+                                              isCre: true,
+                                            }
+                                          )
+                                        }
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-600 hover:text-white transition cursor-pointer"
+                                        title={`Abrir comprovante de depósito: ${docCp.nome_original}`}
+                                      >
+                                        <EyeIcon className="w-3.5 h-3.5" />
+                                        Ver Comprovante
+                                      </button>
+                                    ) : (
+                                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                                        Sem comprovante
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
                       )}
 

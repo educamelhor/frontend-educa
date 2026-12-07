@@ -119,7 +119,7 @@ function NotaCard({ plano, onExportar, onReexportar, exportandoId, onVerRelatori
   const compInfo   = resolverComponenteEducaDF(plano);
 
   const emExecucao         = !!plano.agente_executando_desde &&
-    (Date.now() - new Date(plano.agente_executando_desde).getTime() < 15 * 60 * 1000);
+    (Date.now() - new Date(plano.agente_executando_desde).getTime() < 30 * 60 * 1000);
   const estruturaExportada = !!plano.agente_exportado_em;
   const notasExportadas    = !!plano.agente_notas_exportadas_em;
   const podeExportar       = estruturaExportada && !notasExportadas && !emExecucao &&
@@ -448,6 +448,16 @@ export default function AgenteNotas() {
   const traduzirErroAgente = (msg) => {
     if (!msg) return 'O agente encontrou um erro no EDUCADF. Tente novamente.';
     const m = msg.toLowerCase();
+    if (m.includes('diario_fechado') || m.includes('diário fechado') || m.includes('já está fechado'))
+      return '🔒 O Diário deste bimestre já está FECHADO no EDUCADF. Peça a reabertura à direção/secretaria no próprio EDUCADF e tente novamente.';
+    if (m.includes('portal instável. tentativa'))
+      return '⏳ O EDUCADF está congestionado. O agente está tentando novamente de forma automática. Aguarde.';
+    if (m.includes('abas de bimestre') || m.includes('barra de filtros') || m.includes('congestionado') || m.includes('connection_reset') || m.includes('net::err'))
+      return '⚠️ O EDUCADF está lento/congestionado neste momento (o agente já tentou novamente de forma automática). Aguarde alguns minutos e tente de novo — não é problema na turma nem no plano.';
+    if (/não foi possível selecionar (o )?\d/.test(m))
+      return '⚠️ O EDUCADF não respondeu ao abrir a aba do bimestre (portal lento). Aguarde alguns minutos e tente novamente.';
+    if ((m.includes('login') || m.includes('credencial')) && (m.includes('e-mail') || msg.includes('@')))
+      return '🔑 Seu usuário do EDUCADF foi salvo como e-mail. O portal exige Matrícula SEEDF (efetivo) ou CPF (temporário). Atualize em Agente EDUCA > Configurações.';
     // 1. Portal fora do ar — prioridade máxima
     if (m.includes('portal_indisponivel') || m.includes('problemas técnicos') ||
         m.includes('erro interno') || m.includes('serviço indisponível') ||
@@ -489,7 +499,7 @@ export default function AgenteNotas() {
   };
 
   const pollarNotas = async (plano, startTime) => {
-    const MAX = 120; // 120 × 5s = 10 min
+    const MAX = 300; // 300 × 5s = 25 min (fila + retries automáticos)
     for (let i = 0; i < MAX; i++) {
       await new Promise(r => setTimeout(r, 5000));
       try {

@@ -119,7 +119,7 @@ function PlanCard({ plano, onExportar, onReexportar, exportandoId }) {
 
   // Lock de concorrência: se agente_executando_desde < 15min → em execução
   const emExecucao  = !!plano.agente_executando_desde &&
-    (Date.now() - new Date(plano.agente_executando_desde).getTime() < 15 * 60 * 1000);
+    (Date.now() - new Date(plano.agente_executando_desde).getTime() < 30 * 60 * 1000);
   const jaExportado  = plano.agente_exportado_em;
   const podeExportar = !jaExportado && !emExecucao && (plano.status === "APROVADO" || plano.status === "ENVIADO");
 
@@ -428,6 +428,16 @@ export default function AgentePlanos() {
   const traduzirErroAgente = (msg) => {
     if (!msg) return 'O agente encontrou um erro no EDUCADF. Tente novamente.';
     const m = msg.toLowerCase();
+    if (m.includes('diario_fechado') || m.includes('diário fechado') || m.includes('já está fechado'))
+      return '🔒 O Diário deste bimestre já está FECHADO no EDUCADF. Peça a reabertura à direção/secretaria no próprio EDUCADF e tente novamente.';
+    if (m.includes('portal instável. tentativa'))
+      return '⏳ O EDUCADF está congestionado. O agente está tentando novamente de forma automática. Aguarde.';
+    if (m.includes('abas de bimestre') || m.includes('barra de filtros') || m.includes('congestionado') || m.includes('connection_reset') || m.includes('net::err'))
+      return '⚠️ O EDUCADF está lento/congestionado neste momento (o agente já tentou novamente de forma automática). Aguarde alguns minutos e tente de novo — não é problema na turma nem no plano.';
+    if (/não foi possível selecionar (o )?\d/.test(m))
+      return '⚠️ O EDUCADF não respondeu ao abrir a aba do bimestre (portal lento). Aguarde alguns minutos e tente novamente.';
+    if (/\d+ de \d+ procedimento/.test(m))
+      return `⚠️ Migração parcial: ${msg} Clique em migrar novamente — os procedimentos já criados são detectados e não serão duplicados.`;
     // Portal fora do ar ou com erro interno — verificado PRIMEIRO (prioridade máxima)
     if (m.includes('portal_indisponivel') || m.includes('problemas técnicos') ||
         m.includes('erro interno') || m.includes('serviço indisponível') ||
@@ -475,7 +485,7 @@ export default function AgentePlanos() {
   };
 
   const pollarEstrutura = async (plano, startTime) => {
-    const MAX = 120; // 120 × 5s = 10 min
+    const MAX = 300; // 300 × 5s = 25 min (fila + retries automáticos)
     const itens = Array.isArray(plano.itens) ? plano.itens : JSON.parse(plano.itens || '[]');
     const bimestral = itens.find(i => i.fixo_direcao);
 

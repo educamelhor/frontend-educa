@@ -117,16 +117,16 @@ export function hojeIso() {
   return `${y}-${m}-${day}`;
 }
 
-export function sugerirProximaCompra(despesas = []) {
-  let maxNum = 0;
-  for (const item of despesas) {
-    const match = String(item?.compra || "").trim().match(/^(\d+)/);
-    if (match) {
-      const n = parseInt(match[1], 10);
-      if (Number.isFinite(n) && n > maxNum) maxNum = n;
-    }
-  }
-  return String(maxNum + 1).padStart(2, "0");
+export function sugerirProximaCompra(despesasTrimestre = []) {
+  const comprasLogicas = new Set();
+  (despesasTrimestre || []).forEach((item, idx) => {
+    if (!item) return;
+    const chave = item.grupo_rateio_uid
+      ? `G_${item.grupo_rateio_uid}`
+      : `I_${item.id ?? idx}`;
+    comprasLogicas.add(chave);
+  });
+  return String(comprasLogicas.size + 1).padStart(2, "0");
 }
 
 /**

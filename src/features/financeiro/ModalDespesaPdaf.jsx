@@ -521,6 +521,36 @@ export default function ModalDespesaPdaf({
     return lista;
   }, [dadosTrimestre, todosTrimestres, exercicio, trimestre, linhasPropriasEdicao]);
 
+  // Sequência automática estrita por trimestre ("01", "02", "03"...) — não editável pelo usuário
+  const compraAutomatica = useMemo(() => {
+    const listaTri = dadosTrimestre?.despesas || [];
+    if (despesaEdicao?.id) {
+      const mesmoTrimestre =
+        Number(despesaEdicao.exercicio) === Number(exercicio) &&
+        Number(despesaEdicao.trimestre) === Number(trimestre);
+      if (mesmoTrimestre && String(despesaEdicao.compra || "").trim()) {
+        const m = String(despesaEdicao.compra).trim().match(/^(\d+)/);
+        return m ? String(parseInt(m[1], 10)).padStart(2, "0") : String(despesaEdicao.compra).trim();
+      }
+      const semPropria = listaTri.filter((d) => {
+        if (Number(d.id) === Number(despesaEdicao.id)) return false;
+        if (
+          despesaEdicao.grupo_rateio_uid &&
+          d.grupo_rateio_uid === despesaEdicao.grupo_rateio_uid
+        ) {
+          return false;
+        }
+        return true;
+      });
+      return sugerirProximaCompra(semPropria);
+    }
+    return sugerirProximaCompra(listaTri);
+  }, [dadosTrimestre, despesaEdicao, exercicio, trimestre]);
+
+  useEffect(() => {
+    setCompra(compraAutomatica);
+  }, [compraAutomatica]);
+
   // Inicializa o formulário APENAS ao abrir o modal ou trocar o item em edição
   // (preserva arquivos e dados extraídos quando o usuário confirma migração de trimestre!)
   useEffect(() => {
@@ -598,7 +628,7 @@ export default function ModalDespesaPdaf({
         })
       );
     } else {
-      setCompra(sugerirProximaCompra(despesasExistentes));
+      setCompra(sugerirProximaCompra(dadosTrimestre?.despesas || []));
       setDataPagamento(dataPadraoTrimestre(exercicio, trimestre));
       setDocumentoFiscal("");
       setOrdemServicoOrcamentos("");
@@ -1512,12 +1542,12 @@ export default function ModalDespesaPdaf({
       return false;
     }
 
-    if (!compra.trim() || !fornecedor.trim() || !descricaoGeral.trim()) {
+    if (!fornecedor.trim() || !descricaoGeral.trim()) {
       exibirMensagemPremium({
         tipo: "ALERTA",
         titulo: "Campos Obrigatórios Pendentes",
         mensagem:
-          "Preencha os campos obrigatórios (Compra, Fornecedor e Descrição Geral da Compra) para concluir o salvamento.",
+          "Preencha os campos obrigatórios (Fornecedor e Descrição Geral da Compra) para concluir o salvamento.",
       });
       return false;
     }
@@ -2041,18 +2071,24 @@ export default function ModalDespesaPdaf({
               )}
           </div>
 
-          {/* Linha 1: Compra, Data, Doc Fiscal, OS / 3 Orçamentos */}
+          {/* Linha 1: Compra (Sequência Automática), Data, Doc Fiscal, OS / 3 Orçamentos */}
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
             <div className="sm:col-span-2">
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Compra *
+                Compra{" "}
+                <span className="text-[10px] font-semibold text-slate-400">
+                  (Auto)
+                </span>
               </label>
               <input
                 type="text"
-                value={compra}
-                onChange={(e) => setCompra(e.target.value)}
-                required
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold text-slate-900"
+                value={compraAutomatica}
+                readOnly
+                disabled
+                tabIndex={-1}
+                aria-readonly="true"
+                title={`Sequência automática do ${trimestre}º Trimestre/${exercicio}`}
+                className="w-full rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 text-sm font-extrabold text-center text-blue-950 select-none cursor-not-allowed"
               />
             </div>
 

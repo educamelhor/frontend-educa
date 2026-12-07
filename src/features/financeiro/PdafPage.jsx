@@ -109,9 +109,9 @@ export default function PdafPage() {
     rateio: false,
   });
 
-  // Estado local da etapa 0 (Rendimento Reprogramado de 2024 — exclusivo de 2025 / 1º Tri)
-  const [rendReprog2024Str, setRendReprog2024Str] = useState("");
-  const [rendReprog2024Nat, setRendReprog2024Nat] = useState("CUSTEIO");
+  // Estado local da etapa 0 (Rendimento Reprogramado de 2024 — exclusivo de 2025 / 1º Tri: Custeio + Capital separados)
+  const [rendReprog2024CustStr, setRendReprog2024CustStr] = useState("");
+  const [rendReprog2024CapStr, setRendReprog2024CapStr] = useState("");
   const [salvandoRend2024, setSalvandoRend2024] = useState(false);
 
   // Estado local da etapa 2 (Rendimentos Mensais do Trimestre + Natureza Custeio/Capital)
@@ -208,12 +208,26 @@ export default function PdafPage() {
   // Hidrata inputs de rendimentos e SEI ao selecionar trimestre
   useEffect(() => {
     if (!dadosTri || !dados) return;
-    setRendReprog2024Str(numberToMoedaInput(dados.rendimentos_mensais?.[0] || 0));
-    setRendReprog2024Nat(
-      String(dados.rendimentos_natureza?.[0] || "CUSTEIO").toUpperCase() === "CAPITAL"
+    const natLegado0 =
+      String(dados.rendimentos_natureza?.[0] || "CUSTEIO").toUpperCase() ===
+      "CAPITAL"
         ? "CAPITAL"
-        : "CUSTEIO"
-    );
+        : "CUSTEIO";
+    const valLegado0 = Number(dados.rendimentos_mensais?.[0] || 0);
+    const repCust2024 =
+      dados.reprogramado_2024?.rendimento_custeio !== undefined
+        ? Number(dados.reprogramado_2024.rendimento_custeio || 0)
+        : natLegado0 === "CAPITAL"
+        ? 0
+        : valLegado0;
+    const repCap2024 =
+      dados.reprogramado_2024?.rendimento_capital !== undefined
+        ? Number(dados.reprogramado_2024.rendimento_capital || 0)
+        : natLegado0 === "CAPITAL"
+        ? valLegado0
+        : 0;
+    setRendReprog2024CustStr(numberToMoedaInput(repCust2024));
+    setRendReprog2024CapStr(numberToMoedaInput(repCap2024));
     const mapM = {};
     const mapNat = {};
     for (const m of dadosTri.rendimentos?.meses || []) {
@@ -251,8 +265,8 @@ export default function PdafPage() {
         itens: [
           {
             mes: 0,
-            valor: parseMoedaInput(rendReprog2024Str),
-            natureza: rendReprog2024Nat,
+            valor_custeio: parseMoedaInput(rendReprog2024CustStr),
+            valor_capital: parseMoedaInput(rendReprog2024CapStr),
           },
         ],
       });
@@ -697,6 +711,10 @@ export default function PdafPage() {
                   <div className="text-lg font-extrabold text-amber-950 mt-1">
                     {formatBRL(reprogramado2024.rendimento || 0)}
                   </div>
+                  <div className="text-[10px] font-semibold text-amber-900/80 mt-0.5">
+                    Cust: {formatBRL(reprogramado2024.rendimento_custeio || 0)} • Cap:{" "}
+                    {formatBRL(reprogramado2024.rendimento_capital || 0)}
+                  </div>
                 </div>
 
                 <div className="rounded-xl bg-slate-900 text-white p-3.5 text-center shadow-sm">
@@ -872,45 +890,42 @@ export default function PdafPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3">
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
                     <input
                       type="text"
                       inputMode="numeric"
+                      aria-label="Saldo de Rendimento Reprogramado de 2024 — Custeio"
                       disabled={bloqueado}
-                      value={rendReprog2024Str}
+                      value={rendReprog2024CustStr}
                       onChange={(e) =>
-                        setRendReprog2024Str(maskMoedaInput(e.target.value))
+                        setRendReprog2024CustStr(maskMoedaInput(e.target.value))
                       }
                       placeholder="0,00"
-                      className="w-48 rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-sm font-extrabold text-right text-slate-900 disabled:bg-slate-100 focus:border-amber-600 focus:outline-none"
+                      className="w-44 rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-sm font-extrabold text-right text-slate-900 disabled:bg-slate-100 focus:border-amber-600 focus:outline-none"
                     />
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={bloqueado}
-                        onClick={() => setRendReprog2024Nat("CUSTEIO")}
-                        className={`flex-1 py-1 px-2.5 rounded-full text-[11px] font-extrabold tracking-wide border transition ${
-                          rendReprog2024Nat === "CUSTEIO"
-                            ? "bg-blue-600 text-white border-blue-600 shadow-sm"
-                            : "bg-white text-slate-500 border-slate-300 hover:border-blue-400 hover:text-blue-700"
-                        } ${bloqueado ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
-                      >
-                        Custeio
-                      </button>
-                      <button
-                        type="button"
-                        disabled={bloqueado}
-                        onClick={() => setRendReprog2024Nat("CAPITAL")}
-                        className={`flex-1 py-1 px-2.5 rounded-full text-[11px] font-extrabold tracking-wide border transition ${
-                          rendReprog2024Nat === "CAPITAL"
-                            ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
-                            : "bg-white text-slate-500 border-slate-300 hover:border-emerald-400 hover:text-emerald-700"
-                        } ${bloqueado ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
-                      >
-                        Capital
-                      </button>
+                    <div className="py-1 px-2.5 rounded-full text-[11px] font-extrabold tracking-wide text-center bg-blue-600 text-white border border-blue-600 shadow-sm">
+                      Custeio (R$)
                     </div>
                   </div>
+
+                  <div className="space-y-1.5">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      aria-label="Saldo de Rendimento Reprogramado de 2024 — Capital"
+                      disabled={bloqueado}
+                      value={rendReprog2024CapStr}
+                      onChange={(e) =>
+                        setRendReprog2024CapStr(maskMoedaInput(e.target.value))
+                      }
+                      placeholder="0,00"
+                      className="w-44 rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-sm font-extrabold text-right text-slate-900 disabled:bg-slate-100 focus:border-amber-600 focus:outline-none"
+                    />
+                    <div className="py-1 px-2.5 rounded-full text-[11px] font-extrabold tracking-wide text-center bg-emerald-600 text-white border border-emerald-600 shadow-sm">
+                      Capital (R$)
+                    </div>
+                  </div>
+
                   {!bloqueado && (
                     <button
                       type="submit"
@@ -1305,29 +1320,47 @@ export default function PdafPage() {
                           </button>
                         </p>
                       </div>
-                      <strong className="text-base font-extrabold text-amber-950">
-                        {formatBRL(dadosTri.rendimentos?.saldo_anterior || 0)}
-                      </strong>
+                      <div className="sm:text-right">
+                        <strong className="block text-base font-extrabold text-amber-950">
+                          {formatBRL(dadosTri.rendimentos?.saldo_anterior || 0)}
+                        </strong>
+                        <span className="text-[11px] font-semibold text-amber-900/80">
+                          Cust: {formatBRL(dadosTri.rendimentos?.saldo_anterior_custeio || 0)} • Cap:{" "}
+                          {formatBRL(dadosTri.rendimentos?.saldo_anterior_capital || 0)}
+                        </span>
+                      </div>
                     </div>
                   ) : (
-                    <div className="rounded-xl bg-indigo-50/70 border border-indigo-200 p-3.5 flex items-center justify-between gap-3">
+                    <div className="rounded-xl bg-indigo-50/70 border border-indigo-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <span className="text-xs sm:text-sm font-semibold text-indigo-950">
                         ↩ Saldo de Rendimentos transportado automaticamente do 4º Trimestre/{exercicio - 1}:
                       </span>
-                      <strong className="text-sm sm:text-base font-extrabold text-indigo-950">
-                        {formatBRL(dadosTri.rendimentos?.saldo_anterior || 0)}
-                      </strong>
+                      <div className="sm:text-right">
+                        <strong className="block text-sm sm:text-base font-extrabold text-indigo-950">
+                          {formatBRL(dadosTri.rendimentos?.saldo_anterior || 0)}
+                        </strong>
+                        <span className="text-[11px] font-semibold text-indigo-900/80">
+                          Cust: {formatBRL(dadosTri.rendimentos?.saldo_anterior_custeio || 0)} • Cap:{" "}
+                          {formatBRL(dadosTri.rendimentos?.saldo_anterior_capital || 0)}
+                        </span>
+                      </div>
                     </div>
                   )
                 ) : (
-                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 flex items-center justify-between">
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <span className="text-xs sm:text-sm font-semibold text-slate-700">
                       ↩ Saldo de Rendimentos transportado do{" "}
                       {trimestreSelecionado - 1}º Trimestre:
                     </span>
-                    <strong className="text-sm font-extrabold text-slate-900">
-                      {formatBRL(dadosTri.rendimentos?.saldo_anterior || 0)}
-                    </strong>
+                    <div className="sm:text-right">
+                      <strong className="block text-sm font-extrabold text-slate-900">
+                        {formatBRL(dadosTri.rendimentos?.saldo_anterior || 0)}
+                      </strong>
+                      <span className="text-[11px] font-semibold text-slate-500">
+                        Cust: {formatBRL(dadosTri.rendimentos?.saldo_anterior_custeio || 0)} • Cap:{" "}
+                        {formatBRL(dadosTri.rendimentos?.saldo_anterior_capital || 0)}
+                      </span>
+                    </div>
                   </div>
                 )}
 

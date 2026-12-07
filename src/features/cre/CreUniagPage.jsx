@@ -788,15 +788,21 @@ export default function CreUniagPage() {
                           Rendimentos de Aplicação Financeira ({trimestreSelecionado}º Trimestre)
                         </div>
                         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
-                          <div className="bg-white rounded-lg p-2.5 border border-amber-200">
-                            <span className="block text-[10px] font-bold uppercase text-slate-500">
-                              {trimestreSelecionado === 1
-                                ? `Reprogramado ${exercicio - 1}`
-                                : `Saldo ${trimestreSelecionado - 1}º Tri`}
+                          <div className="bg-white rounded-lg p-2.5 border border-amber-200 flex flex-col justify-between gap-1">
+                            <div>
+                              <span className="block text-[10px] font-bold uppercase text-slate-500">
+                                {trimestreSelecionado === 1
+                                  ? `Reprogramado ${exercicio - 1}`
+                                  : `Saldo ${trimestreSelecionado - 1}º Tri`}
+                              </span>
+                              <strong className="text-sm text-slate-900">
+                                {formatBRL(dadosTriEscola.rendimentos?.saldo_anterior || 0)}
+                              </strong>
+                            </div>
+                            <span className="text-[10px] font-semibold text-slate-500">
+                              Cust: {formatBRL(dadosTriEscola.rendimentos?.saldo_anterior_custeio || 0)} • Cap:{" "}
+                              {formatBRL(dadosTriEscola.rendimentos?.saldo_anterior_capital || 0)}
                             </span>
-                            <strong className="text-sm text-slate-900">
-                              {formatBRL(dadosTriEscola.rendimentos?.saldo_anterior || 0)}
-                            </strong>
                           </div>
                           {(dadosTriEscola.rendimentos?.meses || []).map((m) => {
                             const ehCapital =
@@ -829,13 +835,19 @@ export default function CreUniagPage() {
                               </div>
                             );
                           })}
-                          <div className="bg-emerald-50 rounded-lg p-2.5 border border-emerald-300">
-                            <span className="block text-[10px] font-bold uppercase text-emerald-800">
-                              Saldo Final Rend.
+                          <div className="bg-emerald-50 rounded-lg p-2.5 border border-emerald-300 flex flex-col justify-between gap-1">
+                            <div>
+                              <span className="block text-[10px] font-bold uppercase text-emerald-800">
+                                Saldo Final Rend.
+                              </span>
+                              <strong className="text-sm text-emerald-950">
+                                {formatBRL(dadosTriEscola.rendimentos?.saldo_final || 0)}
+                              </strong>
+                            </div>
+                            <span className="text-[10px] font-semibold text-emerald-800/80">
+                              Cust: {formatBRL(dadosTriEscola.rendimentos?.saldo_custeio || 0)} • Cap:{" "}
+                              {formatBRL(dadosTriEscola.rendimentos?.saldo_capital || 0)}
                             </span>
-                            <strong className="text-sm text-emerald-950">
-                              {formatBRL(dadosTriEscola.rendimentos?.saldo_final || 0)}
-                            </strong>
                           </div>
                         </div>
                       </div>

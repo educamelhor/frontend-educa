@@ -60,9 +60,23 @@ function assinaturaArquivos(osList, nfList, cpList) {
 function extrairCompetenciaDeDataIso(dataIso) {
   const s = String(dataIso || "").trim().slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
-  const ano = Number(s.slice(0, 4));
-  const mes = Number(s.slice(5, 7));
-  if (!ano || mes < 1 || mes > 12) return null;
+  const [anoStr, mesStr, diaStr] = s.split("-");
+  const ano = Number(anoStr);
+  const mes = Number(mesStr);
+  const dia = Number(diaStr);
+  const dt = new Date(Date.UTC(ano, mes - 1, dia));
+  if (
+    !ano ||
+    mes < 1 ||
+    mes > 12 ||
+    dia < 1 ||
+    dia > 31 ||
+    dt.getUTCFullYear() !== ano ||
+    dt.getUTCMonth() !== mes - 1 ||
+    dt.getUTCDate() !== dia
+  ) {
+    return null;
+  }
   return { ano, trimestre: Math.ceil(mes / 3) };
 }
 
@@ -254,6 +268,7 @@ export default function ModalDespesaPdaf({
   aberto,
   onFechar,
   exercicio,
+  exercicioCarregado = null,
   trimestre = 1,
   dadosTrimestre = null,
   todosTrimestres = null,
@@ -289,6 +304,8 @@ export default function ModalDespesaPdaf({
   const [destacarCampoData, setDestacarCampoData] = useState(false);
   const [verificandoTrimestre, setVerificandoTrimestre] = useState(false);
   const [aplicandoCorrecaoTri, setAplicandoCorrecaoTri] = useState(false);
+  const [salvarPendentePosMudancaTri, setSalvarPendentePosMudancaTri] =
+    useState(null);
 
   // Modal Prêmium Anti-Duplicidade (Bloqueia reuso de OS, NF ou Comprovante)
   const [modalDuplicidade, setModalDuplicidade] = useState(null);
@@ -561,6 +578,7 @@ export default function ModalDespesaPdaf({
       setModalRateioSaldo(null);
       setModalMensagemPremium(null);
       setChecarEstouroPosExtracao(false);
+      setSalvarPendentePosMudancaTri(null);
       setVerificandoCardDup(null);
       setDestacarCampoData(false);
       return;
@@ -823,6 +841,40 @@ export default function ModalDespesaPdaf({
     };
   }, [modalRateioSaldo, opcoesFonte, parcelas]);
 
+  const competenciaDataAtual = useMemo(
+    () => extrairCompetenciaDeDataIso(dataPagamento),
+    [dataPagamento]
+  );
+  const dataDivergeTrimestre = Boolean(
+    competenciaDataAtual &&
+      competenciaDataAtual.ano >= ANO_MARCO_ZERO &&
+      (competenciaDataAtual.ano !== Number(exercicio) ||
+        competenciaDataAtual.trimestre !== Number(trimestre))
+  );
+
+  // Após o usuário confirmar alocação automática para outro trimestre ao salvar,
+  // conclui o salvamento assim que o trimestre/exercício de destino estiver hidratado
+  useEffect(() => {
+    if (!aberto || !salvarPendentePosMudancaTri) return;
+    const anoCarregadoEfetivo = Number(exercicioCarregado || exercicio);
+    if (
+      Number(exercicio) === salvarPendentePosMudancaTri.ano &&
+      anoCarregadoEfetivo === salvarPendentePosMudancaTri.ano &&
+      Number(trimestre) === salvarPendentePosMudancaTri.trimestre
+    ) {
+      setSalvarPendentePosMudancaTri(null);
+      executarPersistenciaDespesa();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    aberto,
+    salvarPendentePosMudancaTri,
+    exercicio,
+    exercicioCarregado,
+    trimestre,
+    opcoesFonte,
+  ]);
+
   // Se os 3 arquivos foram extraídos e o valor estourou o saldo da portaria do carimbo,
   // abre automaticamente o Modal Prêmium de Rateio assim que o trimestre estiver confirmado
   useEffect(() => {
@@ -935,6 +987,7 @@ export default function ModalDespesaPdaf({
       aberto: true,
       modo: jaCorreto ? "JA_CORRETO" : "DIVERGENTE",
       origemIdentificacao: opcoesExtras.origemIdentificacao || "DOSSIE_DOCUMENTAL",
+      salvarAoConfirmar: Boolean(opcoesExtras.salvarAoConfirmar),
       dataIso,
       dataBR: formatDataBR(dataIso),
       anoAtual: Number(anoRef),
@@ -1021,10 +1074,30 @@ export default function ModalDespesaPdaf({
 
   async function handleConfirmarMudancaTrimestre() {
     if (!modalDivergenciaTri) return;
-    const { anoIdentificado, triIdentificado, dataBR, dataIso } =
-      modalDivergenciaTri;
+    const {
+      anoIdentificado,
+      triIdentificado,
+      dataBR,
+      dataIso,
+      salvarAoConfirmar,
+    } = modalDivergenciaTri;
 
-    // Caso 1: Modo Edição -> Persiste imediatamente a correção de trimestre no banco e muda a tela!
+    // Se veio do clique em Salvar/Confirmar com data de outro trimestre, muda para o trimestre
+    // real da data, hidrata as portarias/saldos de destino e conclui o salvamento automaticamente!
+    if (salvarAoConfirmar) {
+      if (onMudarTrimestreExercicio) {
+        onMudarTrimestreExercicio(anoIdentificado, triIdentificado);
+      }
+      setDestacarCampoData(false);
+      setModalDivergenciaTri(null);
+      setSalvarPendentePosMudancaTri({
+        ano: anoIdentificado,
+        trimestre: triIdentificado,
+      });
+      return;
+    }
+
+    // Caso 1: Modo Edição (botão Rever Trimestre) -> Persiste imediatamente a correção de trimestre no banco e muda a tela!
     if (despesaEdicao?.id) {
       const p0 = parcelas[0] || {};
       const vc = parseMoedaInput(p0.custeioStr);
@@ -1509,6 +1582,43 @@ export default function ModalDespesaPdaf({
   const totalNovosArquivos = osFiles.length + nfFiles.length + cpFiles.length;
 
   async function executarPersistenciaDespesa(listaParcelasAlvo = parcelas) {
+    const compData = extrairCompetenciaDeDataIso(dataPagamento);
+    if (!compData) {
+      setDestacarCampoData(true);
+      exibirMensagemPremium({
+        tipo: "ALERTA",
+        titulo: "Data de Pagamento Inválida",
+        mensagem:
+          "Informe uma Data de Pagamento válida no calendário antes de confirmar o lançamento.",
+      });
+      return false;
+    }
+    if (compData.ano < ANO_MARCO_ZERO) {
+      setDestacarCampoData(true);
+      exibirMensagemPremium({
+        tipo: "ALERTA",
+        titulo: `Data Anterior ao Marco Zero (${ANO_MARCO_ZERO})`,
+        mensagem: `A data informada (${formatDataBR(
+          dataPagamento
+        )}) pertence ao exercício ${
+          compData.ano
+        }, anterior ao Marco Zero do PDAF (${ANO_MARCO_ZERO}). Corrija o campo Data Pagto.`,
+      });
+      return false;
+    }
+
+    // Gerenciamento automático de competência: impede gravar despesa em trimestre/ano divergente da data!
+    if (
+      compData.ano !== Number(exercicio) ||
+      compData.trimestre !== Number(trimestre)
+    ) {
+      abrirMiniModalDivergencia(dataPagamento, exercicio, trimestre, {
+        origemIdentificacao: "DIGITACAO_MANUAL",
+        salvarAoConfirmar: true,
+      });
+      return false;
+    }
+
     const somaCustAlvo = listaParcelasAlvo.reduce(
       (acc, p) => acc + parseMoedaInput(p.custeioStr),
       0
@@ -1649,7 +1759,7 @@ export default function ModalDespesaPdaf({
       }
 
       setModalRateioSaldo(null);
-      if (onSalvo) await onSalvo();
+      if (onSalvo) await onSalvo(compData.exercicio);
       onFechar();
       return true;
     } catch (err) {
@@ -2106,11 +2216,29 @@ export default function ModalDespesaPdaf({
                 }}
                 required
                 className={`w-full rounded-xl px-3 py-2 text-sm text-slate-900 transition ${
-                  destacarCampoData
+                  destacarCampoData || dataDivergeTrimestre
                     ? "border-2 border-amber-500 bg-amber-50/50 ring-2 ring-amber-200"
                     : "border border-slate-300"
                 }`}
               />
+              {dataDivergeTrimestre && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    abrirMiniModalDivergencia(
+                      dataPagamento,
+                      exercicio,
+                      trimestre,
+                      { origemIdentificacao: "DIGITACAO_MANUAL" }
+                    )
+                  }
+                  className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-100 text-amber-950 border border-amber-300 hover:bg-amber-200 transition cursor-pointer"
+                  title="Esta data pertence a outro trimestre. Clique para alocar automaticamente."
+                >
+                  ↪ {competenciaDataAtual.trimestre}º Tri/
+                  {competenciaDataAtual.ano} (Alocar)
+                </button>
+              )}
             </div>
 
             <div className="sm:col-span-3">
@@ -2540,17 +2668,20 @@ export default function ModalDespesaPdaf({
                   {/* Corpo Comparativo */}
                   <div className="p-5 space-y-4">
                     <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
-                      A identificação automática localizou pagamento em{" "}
+                      {modalDivergenciaTri.origemIdentificacao ===
+                      "DIGITACAO_MANUAL"
+                        ? "A data de pagamento informada "
+                        : "A identificação automática localizou pagamento em "}
                       <strong className="font-extrabold text-slate-950">
                         {modalDivergenciaTri.dataBR}
-                      </strong>
-                      , data pertencente a um trimestre diferente do atual:
+                      </strong>{" "}
+                      pertence obrigatoriamente a outro trimestre de competência:
                     </p>
 
                     <div className="grid grid-cols-11 items-center gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-3">
                       <div className="col-span-5 bg-white rounded-xl border border-slate-200 p-2.5 text-center">
                         <span className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-                          Trimestre Atual
+                          Filtro Selecionado
                         </span>
                         <strong className="block text-sm font-extrabold text-slate-700 mt-0.5">
                           {modalDivergenciaTri.triAtual}º Trimestre
@@ -2566,7 +2697,7 @@ export default function ModalDespesaPdaf({
 
                       <div className="col-span-5 bg-amber-50 rounded-xl border-2 border-amber-400 p-2.5 text-center shadow-sm">
                         <span className="block text-[10px] font-extrabold uppercase tracking-wider text-amber-800">
-                          Identificado
+                          Competência Correta
                         </span>
                         <strong className="block text-sm font-extrabold text-amber-950 mt-0.5">
                           {modalDivergenciaTri.triIdentificado}º Trimestre
@@ -2580,7 +2711,7 @@ export default function ModalDespesaPdaf({
                     {modalDivergenciaTri.abaixoMarcoZero ? (
                       <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
                         <strong>Atenção:</strong> O exercício{" "}
-                        <strong>{modalDivergenciaTri.anoIdentificado}</strong> é anterior ao Marco Zero do sistema (2025). Confira se a data lida no comprovante está correta.
+                        <strong>{modalDivergenciaTri.anoIdentificado}</strong> é anterior ao Marco Zero do sistema (2025). Corrija a data de pagamento informada.
                       </div>
                     ) : modalDivergenciaTri.bloqueadoDestino ? (
                       <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-900">
@@ -2593,25 +2724,14 @@ export default function ModalDespesaPdaf({
                       </div>
                     ) : (
                       <p className="text-xs text-slate-600 leading-relaxed">
-                        {despesaEdicao?.id ? (
-                          <>
-                            Deseja corrigir agora e transferir esta despesa (com todo o seu dossiê anexado) para o{" "}
-                            <strong className="text-slate-900">
-                              {modalDivergenciaTri.triIdentificado}º Trimestre /{" "}
-                              {modalDivergenciaTri.anoIdentificado}
-                            </strong>
-                            ?
-                          </>
-                        ) : (
-                          <>
-                            Deseja confirmar a identificação e transferir este lançamento (mantendo todos os arquivos e dados já extraídos) para o{" "}
-                            <strong className="text-slate-900">
-                              {modalDivergenciaTri.triIdentificado}º Trimestre /{" "}
-                              {modalDivergenciaTri.anoIdentificado}
-                            </strong>
-                            ?
-                          </>
-                        )}
+                        Para impedir erro contábil na prestação de contas, o
+                        sistema alocará automaticamente este lançamento no{" "}
+                        <strong className="text-slate-900">
+                          {modalDivergenciaTri.triIdentificado}º Trimestre /{" "}
+                          {modalDivergenciaTri.anoIdentificado}
+                        </strong>
+                        . Caso a data tenha sido digitada por engano, clique em{" "}
+                        <strong>Corrigir Data</strong>.
                       </p>
                     )}
 
@@ -2626,10 +2746,10 @@ export default function ModalDespesaPdaf({
                             className="w-full sm:flex-1 py-2.5 px-4 rounded-xl text-xs font-extrabold text-white bg-blue-700 hover:bg-blue-800 shadow-md transition cursor-pointer disabled:opacity-50"
                           >
                             {aplicandoCorrecaoTri
-                              ? "Transferindo..."
-                              : despesaEdicao?.id
-                              ? `Sim, corrigir p/ ${modalDivergenciaTri.triIdentificado}º Tri/${modalDivergenciaTri.anoIdentificado}`
-                              : `Sim, mudar p/ ${modalDivergenciaTri.triIdentificado}º Tri/${modalDivergenciaTri.anoIdentificado}`}
+                              ? "Alocando..."
+                              : modalDivergenciaTri.salvarAoConfirmar
+                              ? `Alocar e Salvar no ${modalDivergenciaTri.triIdentificado}º Tri/${modalDivergenciaTri.anoIdentificado}`
+                              : `Alocar no ${modalDivergenciaTri.triIdentificado}º Tri/${modalDivergenciaTri.anoIdentificado}`}
                           </button>
                         )}
 
@@ -2639,8 +2759,7 @@ export default function ModalDespesaPdaf({
                         onClick={handleManterTrimestreAtual}
                         className="w-full sm:flex-1 py-2.5 px-4 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 transition cursor-pointer disabled:opacity-50"
                       >
-                        Não, manter no {modalDivergenciaTri.triAtual}º Tri/
-                        {modalDivergenciaTri.anoAtual}
+                        Corrigir Data de Pagamento
                       </button>
                     </div>
                   </div>

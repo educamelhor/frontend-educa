@@ -1845,6 +1845,7 @@ export default function PdafPage() {
           setModalDespesa({ aberto: false, item: null, rateio: false })
         }
         exercicio={exercicio}
+        exercicioCarregado={Number(dados?.exercicio || exercicio)}
         trimestre={trimestreSelecionado || 1}
         dadosTrimestre={dadosTri}
         todosTrimestres={dados?.trimestres || null}

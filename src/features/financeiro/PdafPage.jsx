@@ -428,6 +428,33 @@ export default function PdafPage() {
       ]
     : MODULOS_TRIMESTRE;
 
+  function renderizarSeloCredito(dataCredito, onInformar = null) {
+    if (dataCredito) {
+      return (
+        <span className="text-[10px] font-bold text-slate-500 block mt-0.5">
+          💳 Crédito em conta: {formatDataBR(dataCredito)}
+        </span>
+      );
+    }
+    if (onInformar && !bloqueado) {
+      return (
+        <button
+          type="button"
+          onClick={onInformar}
+          className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300 hover:bg-amber-200 transition cursor-pointer"
+          title="Informe a data em que o recurso entrou na conta bancária da escola"
+        >
+          ⚠ Informar data do crédito
+        </button>
+      );
+    }
+    return (
+      <span className="text-[10px] font-extrabold text-amber-700 block mt-0.5">
+        ⚠ Data do crédito pendente
+      </span>
+    );
+  }
+
   function renderizarSeloOrigemLinha(l) {
     const zeradaNesteTrimestre =
       Math.round(Number(l.saldo_total || 0) * 100) === 0 &&
@@ -827,6 +854,13 @@ export default function PdafPage() {
                               </td>
                               <td className="py-2.5 px-3 whitespace-nowrap font-medium text-slate-700">
                                 {formatDataBR(p.data_portaria)}
+                                {renderizarSeloCredito(p.data_pagamento_credito, () =>
+                                  setModalPortaria({
+                                    aberto: true,
+                                    item: p,
+                                    modoReprogramado2024: true,
+                                  })
+                                )}
                               </td>
                               <td className="py-2.5 px-3">
                                 <div className="font-semibold text-slate-800">
@@ -1045,6 +1079,20 @@ export default function PdafPage() {
                                   {l.titulo_portaria}
                                 </div>
                                 {renderizarSeloOrigemLinha(l)}
+                                {!veioDeAnoAnterior &&
+                                  renderizarSeloCredito(
+                                    l.data_pagamento_credito,
+                                    cadOriginal
+                                      ? () =>
+                                          setModalPortaria({
+                                            aberto: true,
+                                            item: cadOriginal,
+                                            modoReprogramado2024: Boolean(
+                                              cadOriginal?.eh_reprogramado
+                                            ),
+                                          })
+                                      : null
+                                  )}
                               </td>
                               <td className="py-2.5 px-3 text-right">
                                 {formatBRL(l.credito_custeio)}
@@ -1208,6 +1256,20 @@ export default function PdafPage() {
                                   </div>
                                 )}
                                 {renderizarSeloOrigemLinha(l)}
+                                {!veioDeAnoAnterior &&
+                                  renderizarSeloCredito(
+                                    l.data_pagamento_credito,
+                                    cadOriginal
+                                      ? () =>
+                                          setModalPortaria({
+                                            aberto: true,
+                                            item: cadOriginal,
+                                            modoReprogramado2024: Boolean(
+                                              cadOriginal?.eh_reprogramado
+                                            ),
+                                          })
+                                      : null
+                                  )}
                               </td>
                               <td className="py-2.5 px-3 text-right">
                                 {formatBRL(l.credito_custeio)}

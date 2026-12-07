@@ -139,6 +139,25 @@ function avaliarSaldosParcelasLista(listaParcelas = [], listaOpcoesFonte = []) {
 
   for (let idx = 0; idx < listaParcelas.length; idx++) {
     const parc = listaParcelas[idx];
+    // Parcela ainda sem portaria escolhida (aguardando data/seleção): não gera estouro
+    if (!parc.fonteKey) {
+      porLinha.push({
+        idx,
+        fonteKey: "",
+        nomeCurtoFonte: "",
+        vcCents: Math.round(parseMoedaInput(parc.custeioStr) * 100),
+        vkCents: Math.round(parseMoedaInput(parc.capitalStr) * 100),
+        tetoLinhaCustCents: 0,
+        tetoLinhaCapCents: 0,
+        excedenteCustCents: 0,
+        excedenteCapCents: 0,
+        zerouCust: false,
+        zerouCap: false,
+        temEstouroLinha: false,
+        estouros: [],
+      });
+      continue;
+    }
     const opt = mapaOpcoes.get(parc.fonteKey);
     const nomeCurtoFonte =
       opt?.nome_curto || opt?.numero_portaria || "Fonte selecionada";
@@ -449,6 +468,19 @@ export default function ModalDespesaPdaf({
     const ord = dadosTrimestre?.ordinario?.linhas || [];
     const eme = dadosTrimestre?.emendas?.linhas || [];
 
+    // Metadados de crédito em conta (data efetiva + confirmação) exibidos no rótulo da opção
+    const infoCredito = (p) => {
+      const cred = p.data_credito_efetiva || null;
+      return {
+        data_pagamento_credito: p.data_pagamento_credito || null,
+        data_credito_efetiva: cred,
+        credito_confirmado: Boolean(p.credito_confirmado),
+        tagCredito: cred
+          ? ` [Créd. ${formatDataBR(cred)}${p.credito_confirmado ? "" : "*"}]`
+          : "",
+      };
+    };
+
     for (const p of ord) {
       const tagOrigem = p.eh_transporte_anual
         ? ` [Saldo ${p.ano_transporte_origem || exercicio - 1}]`
@@ -462,6 +494,7 @@ export default function ModalDespesaPdaf({
         p.saldo_custeio,
         p.saldo_capital
       );
+      const cred = infoCredito(p);
       const nomeCurto = `Ordinário • ${p.numero_portaria}${tagOrigem}`;
       lista.push({
         key,
@@ -469,13 +502,16 @@ export default function ModalDespesaPdaf({
         portaria_id: p.portaria_id,
         numero_portaria: p.numero_portaria,
         nome_curto: nomeCurto,
-        label: `${nomeCurto} (Disp. Cust: ${formatBRL(
+        label: `${nomeCurto}${cred.tagCredito} (Disp. Cust: ${formatBRL(
           tetos.saldo_custeio
         )} | Cap: ${formatBRL(tetos.saldo_capital)})`,
         saldo_custeio: tetos.saldo_custeio,
         saldo_capital: tetos.saldo_capital,
         tri_limitador_custeio: tetos.tri_limitador_custeio,
         tri_limitador_capital: tetos.tri_limitador_capital,
+        data_pagamento_credito: cred.data_pagamento_credito,
+        data_credito_efetiva: cred.data_credito_efetiva,
+        credito_confirmado: cred.credito_confirmado,
       });
     }
     for (const p of eme) {
@@ -491,6 +527,7 @@ export default function ModalDespesaPdaf({
         p.saldo_custeio,
         p.saldo_capital
       );
+      const cred = infoCredito(p);
       const nomeCurto = `Emenda • ${p.numero_portaria}${tagOrigem}`;
       lista.push({
         key,
@@ -498,13 +535,16 @@ export default function ModalDespesaPdaf({
         portaria_id: p.portaria_id,
         numero_portaria: p.numero_portaria,
         nome_curto: nomeCurto,
-        label: `${nomeCurto} (Disp. Cust: ${formatBRL(
+        label: `${nomeCurto}${cred.tagCredito} (Disp. Cust: ${formatBRL(
           tetos.saldo_custeio
         )} | Cap: ${formatBRL(tetos.saldo_capital)})`,
         saldo_custeio: tetos.saldo_custeio,
         saldo_capital: tetos.saldo_capital,
         tri_limitador_custeio: tetos.tri_limitador_custeio,
         tri_limitador_capital: tetos.tri_limitador_capital,
+        data_pagamento_credito: cred.data_pagamento_credito,
+        data_credito_efetiva: cred.data_credito_efetiva,
+        credito_confirmado: cred.credito_confirmado,
       });
     }
     const saldoRendCustBruto =
@@ -537,6 +577,56 @@ export default function ModalDespesaPdaf({
     });
     return lista;
   }, [dadosTrimestre, todosTrimestres, exercicio, trimestre, linhasPropriasEdicao]);
+
+  // ── Motor de Elegibilidade Cronológica (Data Pagto × Crédito em Conta × Saldo) ──
+  // A lista de portarias só é liberada após uma Data de Pagamento válida e exibe apenas
+  // fontes já creditadas em conta até essa data E com saldo disponível.
+  const competenciaDataGate = useMemo(
+    () => extrairCompetenciaDeDataIso(dataPagamento),
+    [dataPagamento]
+  );
+  const dataTemValorValido = Boolean(
+    competenciaDataGate && competenciaDataGate.ano >= ANO_MARCO_ZERO
+  );
+
+  const opcoesFonteElegiveis = useMemo(() => {
+    if (!dataTemValorValido) return [];
+    return opcoesFonte.filter((o) => {
+      const creditada =
+        !o.data_credito_efetiva || o.data_credito_efetiva <= dataPagamento;
+      const temSaldo =
+        Number(o.saldo_custeio || 0) > 0 || Number(o.saldo_capital || 0) > 0;
+      return creditada && temSaldo;
+    });
+  }, [opcoesFonte, dataTemValorValido, dataPagamento]);
+
+  // Parcelas vinculadas a portarias creditadas DEPOIS da data de pagamento (bloqueio contábil)
+  const conflitosCredito = useMemo(() => {
+    if (!dataTemValorValido) return [];
+    const mapa = new Map(opcoesFonte.map((o) => [o.key, o]));
+    const lista = [];
+    parcelas.forEach((p, idx) => {
+      const opt = mapa.get(p.fonteKey);
+      if (opt?.data_credito_efetiva && opt.data_credito_efetiva > dataPagamento) {
+        lista.push({
+          idx,
+          fonteKey: p.fonteKey,
+          nome: opt.nome_curto || opt.label,
+          dataCredito: opt.data_credito_efetiva,
+          creditoConfirmado: Boolean(opt.credito_confirmado),
+        });
+      }
+    });
+    return lista;
+  }, [parcelas, opcoesFonte, dataTemValorValido, dataPagamento]);
+
+  // Modal Prêmium de Bloqueio Cronológico (Crédito da Portaria posterior à Despesa)
+  const [modalConflitoCredito, setModalConflitoCredito] = useState(null);
+  const ultimoConflitoAvisadoRef = useRef("");
+  const assinaturaConflitos = conflitosCredito.length
+    ? `${conflitosCredito.map((c) => `${c.idx}:${c.fonteKey}`).join("|")}@${dataPagamento}`
+    : "";
+  const assinaturaElegiveis = opcoesFonteElegiveis.map((o) => o.key).join("|");
 
   // Sequência automática estrita por trimestre ("01", "02", "03"...) — não editável pelo usuário
   const compraAutomatica = useMemo(() => {
@@ -577,6 +667,8 @@ export default function ModalDespesaPdaf({
       setModalDuplicidade(null);
       setModalRateioSaldo(null);
       setModalMensagemPremium(null);
+      setModalConflitoCredito(null);
+      ultimoConflitoAvisadoRef.current = "";
       setChecarEstouroPosExtracao(false);
       setSalvarPendentePosMudancaTri(null);
       setVerificandoCardDup(null);
@@ -608,6 +700,8 @@ export default function ModalDespesaPdaf({
     setModalDuplicidade(null);
     setModalRateioSaldo(null);
     setModalMensagemPremium(null);
+    setModalConflitoCredito(null);
+    ultimoConflitoAvisadoRef.current = "";
     setChecarEstouroPosExtracao(false);
     setVerificandoCardDup(null);
     setDestacarCampoData(false);
@@ -647,7 +741,9 @@ export default function ModalDespesaPdaf({
       );
     } else {
       setCompra(sugerirProximaCompra(dadosTrimestre?.despesas || []));
-      setDataPagamento(dataPadraoTrimestre(exercicio, trimestre));
+      // Data em branco: a lista de portarias só é liberada após a Data de Pagamento
+      // (digitada ou extraída dos arquivos do dossiê)
+      setDataPagamento("");
       setDocumentoFiscal("");
       setOrdemServicoOrcamentos("");
       setFornecedor("");
@@ -656,18 +752,13 @@ export default function ModalDespesaPdaf({
       setProcessoIncorporacao("");
       setDocsSalvos([]);
 
-      if (modoRateioInicial && opcoesFonte.length >= 2) {
-        const key1 = defaultKey;
-        const key2 =
-          opcoesComSaldo.find((o) => o.key !== key1)?.key ||
-          opcoesFonte.find((o) => o.key !== key1)?.key ||
-          opcoesFonte[1].key;
+      if (modoRateioInicial) {
         setParcelas([
-          { fonteKey: key1, custeioStr: "", capitalStr: "" },
-          { fonteKey: key2, custeioStr: "", capitalStr: "" },
+          { fonteKey: "", custeioStr: "", capitalStr: "" },
+          { fonteKey: "", custeioStr: "", capitalStr: "" },
         ]);
       } else {
-        setParcelas([{ fonteKey: defaultKey, custeioStr: "", capitalStr: "" }]);
+        setParcelas([{ fonteKey: "", custeioStr: "", capitalStr: "" }]);
       }
     }
   }, [
@@ -701,10 +792,53 @@ export default function ModalDespesaPdaf({
         }
         const aindaExiste = opcoesFonte.some((o) => o.key === p.fonteKey);
         if (aindaExiste) return p;
-        return { ...p, fonteKey: opcoesFonte[0]?.key || "RENDIMENTO" };
+        // Fonte inexistente no trimestre: volta ao estado "aguardando seleção"
+        // (o motor de elegibilidade escolhe somente portarias creditadas e com saldo)
+        return { ...p, fonteKey: "" };
       })
     );
   }, [opcoesFonte, aberto, resultadoExtracao]);
+
+  // Auto-seleção apenas de portarias ELEGÍVEIS (creditadas até a Data Pagto e com saldo)
+  // para parcelas ainda sem fonte definida — nunca sobrescreve escolha existente.
+  useEffect(() => {
+    if (!aberto || !dataTemValorValido || opcoesFonteElegiveis.length === 0) {
+      return;
+    }
+    setParcelas((prev) => {
+      if (!prev.some((p) => !p.fonteKey)) return prev;
+      const usadas = new Set(prev.map((p) => p.fonteKey).filter(Boolean));
+      return prev.map((p) => {
+        if (p.fonteKey) return p;
+        const escolhida =
+          opcoesFonteElegiveis.find((o) => !usadas.has(o.key)) ||
+          opcoesFonteElegiveis[0];
+        usadas.add(escolhida.key);
+        return { ...p, fonteKey: escolhida.key };
+      });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aberto, dataTemValorValido, assinaturaElegiveis]);
+
+  // Disparo automático do Modal Prêmium de Bloqueio Cronológico sempre que surgir um
+  // novo conflito (data alterada, carimbo da NF lido pelo OCR, edição de compra antiga...)
+  useEffect(() => {
+    if (!aberto) return;
+    if (!assinaturaConflitos) {
+      ultimoConflitoAvisadoRef.current = "";
+      return;
+    }
+    if (modalDivergenciaTri?.aberto || modalDuplicidade?.aberto) return;
+    if (ultimoConflitoAvisadoRef.current === assinaturaConflitos) return;
+    ultimoConflitoAvisadoRef.current = assinaturaConflitos;
+    setModalRateioSaldo(null);
+    setModalConflitoCredito({
+      aberto: true,
+      idxParcela: conflitosCredito[0]?.idx ?? 0,
+      selecaoKey: "",
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aberto, assinaturaConflitos, modalDivergenciaTri, modalDuplicidade]);
 
   // Análise em tempo real de saldo das parcelas (sempre antes do early return p/ estabilidade de Hooks)
   const analiseSaldosParcelas = useMemo(
@@ -741,7 +875,8 @@ export default function ModalDespesaPdaf({
     });
 
     const livreBaseMap = new Map();
-    for (const opt of opcoesFonte) {
+    // Somente portarias creditadas até a Data Pagto e com saldo podem complementar o rateio
+    for (const opt of opcoesFonteElegiveis) {
       const tetoOpt = Math.round(
         Number((ehCap ? opt.saldo_capital : opt.saldo_custeio) || 0) * 100
       );
@@ -757,7 +892,7 @@ export default function ModalDespesaPdaf({
     let slotIdx = 0;
 
     while (restanteCents > 0 && slotIdx < 15) {
-      const opcoesDisponiveis = opcoesFonte
+      const opcoesDisponiveis = opcoesFonteElegiveis
         .filter(
           (opt) => !usadas.has(opt.key) && (livreBaseMap.get(opt.key) || 0) > 0
         )
@@ -839,7 +974,7 @@ export default function ModalDespesaPdaf({
         (abatidoFonte1Cents > 0 ? 1 : 0) +
         camposComplementares.filter((c) => c.abatidoCents > 0).length,
     };
-  }, [modalRateioSaldo, opcoesFonte, parcelas]);
+  }, [modalRateioSaldo, opcoesFonteElegiveis, parcelas]);
 
   const competenciaDataAtual = useMemo(
     () => extrairCompetenciaDeDataIso(dataPagamento),
@@ -881,12 +1016,23 @@ export default function ModalDespesaPdaf({
     if (!aberto || !checarEstouroPosExtracao || modalDivergenciaTri?.aberto) {
       return;
     }
+    // Conflito cronológico tem precedência: resolve a portaria antes de checar saldo
+    if (conflitosCredito.length > 0 || modalConflitoCredito?.aberto) {
+      return;
+    }
     setChecarEstouroPosExtracao(false);
     if (analiseSaldosParcelas.temEstouro) {
       const novoModal = montarEstadoModalRateio(analiseSaldosParcelas);
       if (novoModal) setModalRateioSaldo(novoModal);
     }
-  }, [aberto, checarEstouroPosExtracao, modalDivergenciaTri, analiseSaldosParcelas]);
+  }, [
+    aberto,
+    checarEstouroPosExtracao,
+    modalDivergenciaTri,
+    analiseSaldosParcelas,
+    conflitosCredito.length,
+    modalConflitoCredito,
+  ]);
 
   // Disparo automático quando o usuário completa os 3 cards num novo lançamento
   useEffect(() => {
@@ -1424,8 +1570,7 @@ export default function ModalDespesaPdaf({
 
       setParcelas((prev) => {
         if (prev.length <= 1) {
-          const atualKey =
-            prev[0]?.fonteKey || opcoesFonte[0]?.key || "RENDIMENTO";
+          const atualKey = prev[0]?.fonteKey || "";
           return [
             {
               fonteKey: chavePortariaCarimbo || atualKey,
@@ -1491,20 +1636,10 @@ export default function ModalDespesaPdaf({
 
   function adicionarParcelaRateio() {
     const usadas = new Set(parcelas.map((p) => p.fonteKey));
-    const comSaldoNaoUsada = opcoesFonte.find(
-      (o) =>
-        !usadas.has(o.key) &&
-        (Number(o.saldo_custeio || 0) > 0 || Number(o.saldo_capital || 0) > 0)
-    );
-    const naoUsada = opcoesFonte.find((o) => !usadas.has(o.key));
-    const fallbackKey =
-      comSaldoNaoUsada?.key ||
-      naoUsada?.key ||
-      opcoesFonte[0]?.key ||
-      "RENDIMENTO";
+    const elegivelNaoUsada = opcoesFonteElegiveis.find((o) => !usadas.has(o.key));
     setParcelas((prev) => [
       ...prev,
-      { fonteKey: fallbackKey, custeioStr: "", capitalStr: "" },
+      { fonteKey: elegivelNaoUsada?.key || "", custeioStr: "", capitalStr: "" },
     ]);
   }
 
@@ -1615,6 +1750,42 @@ export default function ModalDespesaPdaf({
       abrirMiniModalDivergencia(dataPagamento, exercicio, trimestre, {
         origemIdentificacao: "DIGITACAO_MANUAL",
         salvarAoConfirmar: true,
+      });
+      return false;
+    }
+
+    // Toda parcela precisa de uma Portaria/Fonte escolhida entre as elegíveis
+    if (listaParcelasAlvo.some((p) => !p.fonteKey)) {
+      exibirMensagemPremium({
+        tipo: "ALERTA",
+        titulo:
+          opcoesFonteElegiveis.length === 0
+            ? "Nenhuma Portaria Creditada até esta Data"
+            : "Selecione a Portaria / Fonte Pagadora",
+        mensagem:
+          opcoesFonteElegiveis.length === 0
+            ? `Não há Portaria, Emenda ou Rendimento com crédito em conta até ${formatDataBR(
+                dataPagamento
+              )} e saldo disponível. Confira a Data de Pagamento ou a Data do Crédito na Conta das portarias.`
+            : "Escolha a Portaria / Fonte Pagadora de cada parcela do lançamento antes de confirmar.",
+      });
+      return false;
+    }
+
+    // Bloqueio cronológico: nenhuma parcela pode usar portaria creditada após a Data Pagto
+    const mapaOpcoesCrono = new Map(opcoesFonte.map((o) => [o.key, o]));
+    const idxConflitoAlvo = listaParcelasAlvo.findIndex((p) => {
+      const opt = mapaOpcoesCrono.get(p.fonteKey);
+      return Boolean(
+        opt?.data_credito_efetiva && opt.data_credito_efetiva > dataPagamento
+      );
+    });
+    if (idxConflitoAlvo >= 0) {
+      setModalRateioSaldo(null);
+      setModalConflitoCredito({
+        aberto: true,
+        idxParcela: idxConflitoAlvo,
+        selecaoKey: "",
       });
       return false;
     }
@@ -1785,6 +1956,30 @@ export default function ModalDespesaPdaf({
         });
       } else if (
         err?.response?.status === 422 &&
+        respData?.code === "CREDITO_POSTERIOR_A_DESPESA"
+      ) {
+        const pidViolado = Number(respData?.violacao_credito?.portaria_id || 0);
+        const idxLocal = listaParcelasAlvo.findIndex(
+          (p) => p.fonteKey === `PORT_${pidViolado}`
+        );
+        setModalRateioSaldo(null);
+        if (idxLocal >= 0) {
+          setModalConflitoCredito({
+            aberto: true,
+            idxParcela: idxLocal,
+            selecaoKey: "",
+            dataCreditoServidor:
+              respData?.violacao_credito?.data_credito_portaria || null,
+          });
+        } else {
+          exibirMensagemPremium({
+            tipo: "ERRO",
+            titulo: "Bloqueio Contábil • Crédito Posterior à Despesa",
+            mensagem: respData?.message || "A portaria selecionada ainda não estava creditada na data desta despesa.",
+          });
+        }
+      } else if (
+        err?.response?.status === 422 &&
         respData?.code === "SALDO_INSUFICIENTE_FONTE"
       ) {
         const abriu = abrirModalRateioInsuficiente();
@@ -1837,6 +2032,27 @@ export default function ModalDespesaPdaf({
   async function handleSubmit(e) {
     e.preventDefault();
     await executarPersistenciaDespesa(parcelas);
+  }
+
+  // ── Ações do Modal Prêmium de Bloqueio Cronológico ──
+  function handleSubstituirPortariaConflito() {
+    if (!modalConflitoCredito?.selecaoKey) return;
+    const idx = modalConflitoCredito.idxParcela;
+    const novaKey = modalConflitoCredito.selecaoKey;
+    setParcelas((prev) =>
+      prev.map((p, i) => (i === idx ? { ...p, fonteKey: novaKey } : p))
+    );
+    setModalConflitoCredito(null);
+    // Após a troca, verifica imediatamente se o valor cabe no saldo da nova portaria
+    setChecarEstouroPosExtracao(true);
+  }
+
+  function handleCorrigirDataPorConflito() {
+    setModalConflitoCredito(null);
+    setDestacarCampoData(true);
+    setTimeout(() => {
+      inputDataPagtoRef.current?.focus();
+    }, 80);
   }
 
   function renderCardUpload({
@@ -2024,6 +2240,7 @@ export default function ModalDespesaPdaf({
         </div>
 
         <form
+          noValidate
           onSubmit={handleSubmit}
           className="p-5 sm:p-6 overflow-y-auto space-y-4 flex-1"
         >
@@ -2353,14 +2570,16 @@ export default function ModalDespesaPdaf({
                     </span>
                   )}
               </div>
-              <button
-                type="button"
-                onClick={adicionarParcelaRateio}
-                className="inline-flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-bold bg-white text-blue-800 border border-blue-300 hover:bg-blue-100 cursor-pointer"
-              >
-                <PlusIcon className="w-3.5 h-3.5" />
-                Ratear com outra Portaria / Fonte
-              </button>
+              {dataTemValorValido && (
+                <button
+                  type="button"
+                  onClick={adicionarParcelaRateio}
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-bold bg-white text-blue-800 border border-blue-300 hover:bg-blue-100 cursor-pointer"
+                >
+                  <PlusIcon className="w-3.5 h-3.5" />
+                  Ratear com outra Portaria / Fonte
+                </button>
+              )}
             </div>
 
             {opcoesFonte.length === 1 && opcoesFonte[0].key === "RENDIMENTO" && (
@@ -2373,13 +2592,61 @@ export default function ModalDespesaPdaf({
               </div>
             )}
 
+            {!dataTemValorValido ? (
+              /* Estado de espera: portarias só são liberadas após a Data de Pagamento */
+              <div className="rounded-xl border-2 border-dashed border-blue-300 bg-white px-4 py-5 flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
+                  <CalendarDaysIcon className="w-5 h-5 text-blue-700" />
+                </div>
+                <div className="space-y-1.5">
+                  <p className="text-xs sm:text-sm font-extrabold text-slate-900">
+                    Informe primeiro a Data de Pagamento
+                  </p>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Preencha o campo <strong>Data Pagto</strong> acima — ou importe os
+                    arquivos do dossiê — para que o sistema libere somente as Portarias
+                    já <strong>creditadas em conta até a data da despesa</strong> e com{" "}
+                    <strong>saldo disponível</strong>.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDestacarCampoData(true);
+                      inputDataPagtoRef.current?.focus();
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1 rounded-lg text-[11px] font-extrabold text-white bg-blue-700 hover:bg-blue-800 shadow-sm transition cursor-pointer"
+                  >
+                    Ir para Data Pagto
+                  </button>
+                </div>
+              </div>
+            ) : (
             <div className="space-y-2.5">
+              {opcoesFonteElegiveis.length === 0 && (
+                <div className="flex items-start gap-2 text-xs text-rose-900 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2.5">
+                  <ShieldExclamationIcon className="w-4 h-4 shrink-0 mt-0.5 text-rose-700" />
+                  <span>
+                    Nenhuma Portaria, Emenda ou Rendimento com{" "}
+                    <strong>crédito em conta até {formatDataBR(dataPagamento)}</strong>{" "}
+                    e saldo disponível. Confira a Data de Pagamento ou a Data do Crédito
+                    na Conta cadastrada nas portarias.
+                  </span>
+                </div>
+              )}
               {parcelas.map((parc, idx) => {
                 const diagLinha = analiseSaldosParcelas.porLinha[idx] || null;
                 const estourouCust =
                   (diagLinha?.excedenteCustCents || 0) > 0;
                 const estourouCap =
                   (diagLinha?.excedenteCapCents || 0) > 0;
+                const conflitoLinha =
+                  conflitosCredito.find((c) => c.idx === idx) || null;
+                // Mantém visível a fonte já vinculada (edição/OCR) mesmo se inelegível, marcada com ⛔
+                const opcaoAtualForaLista =
+                  parc.fonteKey &&
+                  !opcoesFonteElegiveis.some((o) => o.key === parc.fonteKey)
+                    ? opcoesFonte.find((o) => o.key === parc.fonteKey) || null
+                    : null;
 
                 return (
                   <div
@@ -2415,9 +2682,17 @@ export default function ModalDespesaPdaf({
                           onChange={(e) =>
                             atualizarParcela(idx, "fonteKey", e.target.value)
                           }
-                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-900"
+                          className={`w-full rounded-lg border bg-white px-2.5 py-2 text-xs font-bold text-slate-900 ${
+                            conflitoLinha ? "border-rose-400" : "border-slate-300"
+                          }`}
                         >
-                          {opcoesFonte.map((opt) => (
+                          <option value="">Selecione a Portaria / Fonte...</option>
+                          {opcaoAtualForaLista && (
+                            <option value={opcaoAtualForaLista.key}>
+                              ⛔ {opcaoAtualForaLista.label}
+                            </option>
+                          )}
+                          {opcoesFonteElegiveis.map((opt) => (
                             <option key={opt.key} value={opt.key}>
                               {opt.label}
                             </option>
@@ -2495,6 +2770,34 @@ export default function ModalDespesaPdaf({
                       </div>
                     </div>
 
+                    {/* Bloqueio cronológico inline: portaria creditada após a data da despesa */}
+                    {conflitoLinha && (
+                      <div className="rounded-xl bg-rose-50/90 border border-rose-300 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs text-rose-950">
+                          <ShieldExclamationIcon className="w-4 h-4 text-rose-700 shrink-0" />
+                          <span>
+                            <strong>Crédito posterior à despesa:</strong>{" "}
+                            portaria creditada em{" "}
+                            <strong>{formatDataBR(conflitoLinha.dataCredito)}</strong>,
+                            pagamento em <strong>{formatDataBR(dataPagamento)}</strong>.
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setModalConflitoCredito({
+                              aberto: true,
+                              idxParcela: idx,
+                              selecaoKey: "",
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-3 py-1 rounded-lg text-[11px] font-extrabold text-white bg-rose-600 hover:bg-rose-700 shadow-sm transition cursor-pointer"
+                        >
+                          Trocar Portaria
+                        </button>
+                      </div>
+                    )}
+
                     {/* Chamada compacta que abre o Modal Prêmium de Rateio Inteligente */}
                     {diagLinha?.temEstouroLinha &&
                       diagLinha.estouros.map((bloco) => (
@@ -2530,6 +2833,7 @@ export default function ModalDespesaPdaf({
                 );
               })}
             </div>
+            )}
           </div>
 
           {/* Rodapé */}
@@ -3245,6 +3549,159 @@ export default function ModalDespesaPdaf({
             </div>
           </div>
         )}
+
+        {/* ══════════════════════════════════════════════════════════════════════
+            MODAL PRÊMIUM — BLOQUEIO CRONOLÓGICO (CRÉDITO DA PORTARIA APÓS A DESPESA)
+            Bloqueia o lançamento e já oferece, dentro do próprio modal, somente as
+            portarias creditadas até a Data Pagto e com saldo disponível.
+           ══════════════════════════════════════════════════════════════════════ */}
+        {modalConflitoCredito?.aberto && (() => {
+          const idxC = modalConflitoCredito.idxParcela;
+          const parcC = parcelas[idxC];
+          if (!parcC) return null;
+          const optAtual = opcoesFonte.find((o) => o.key === parcC.fonteKey) || null;
+          const dataCreditoC =
+            optAtual?.data_credito_efetiva ||
+            modalConflitoCredito.dataCreditoServidor ||
+            null;
+          const usadasOutras = new Set(
+            parcelas
+              .filter((_, i) => i !== idxC)
+              .map((p) => p.fonteKey)
+              .filter(Boolean)
+          );
+          const opcoesTroca = opcoesFonteElegiveis.filter(
+            (o) => o.key !== parcC.fonteKey && !usadasOutras.has(o.key)
+          );
+          const valorParcela =
+            parseMoedaInput(parcC.custeioStr) + parseMoedaInput(parcC.capitalStr);
+
+          return (
+            <div className="fixed inset-0 z-[68] flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
+              <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden">
+                <div className="px-5 py-4 bg-gradient-to-r from-rose-700 via-rose-600 to-amber-600 text-white flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center shrink-0">
+                      <ShieldExclamationIcon className="w-6 h-6 text-white" />
+                    </div>
+                    <div>
+                      <span className="block text-[10px] font-extrabold uppercase tracking-wider text-white/90">
+                        Bloqueio Contábil • Crédito Posterior à Despesa
+                      </span>
+                      <h3 className="text-base font-extrabold leading-tight">
+                        Portaria Ainda Não Creditada na Data da Despesa
+                      </h3>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setModalConflitoCredito(null)}
+                    className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                    title="Fechar"
+                  >
+                    <XMarkIcon className="w-4 h-4 text-white" />
+                  </button>
+                </div>
+
+                <div className="p-5 space-y-4">
+                  <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                    A{" "}
+                    <strong className="text-slate-950">
+                      {optAtual?.nome_curto || "portaria selecionada"}
+                    </strong>{" "}
+                    ainda não estava disponível na conta bancária da escola na data de
+                    pagamento desta despesa
+                    {parcelas.length > 1 ? ` (parcela #${idxC + 1})` : ""}
+                    {valorParcela > 0 ? ` — ${formatBRL(valorParcela)}` : ""}. Lançar
+                    assim geraria pagamento com recurso inexistente em conta.
+                  </p>
+
+                  <div className="grid grid-cols-11 items-center gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-3">
+                    <div className="col-span-5 bg-white rounded-xl border border-slate-200 p-2.5 text-center">
+                      <span className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                        Data da Despesa
+                      </span>
+                      <strong className="block text-sm font-extrabold text-slate-900 mt-0.5">
+                        {formatDataBR(dataPagamento)}
+                      </strong>
+                    </div>
+                    <div className="col-span-1 flex justify-center">
+                      <span className="text-rose-600 font-extrabold text-lg">&lt;</span>
+                    </div>
+                    <div className="col-span-5 bg-rose-50 rounded-xl border-2 border-rose-400 p-2.5 text-center shadow-sm">
+                      <span className="block text-[10px] font-extrabold uppercase tracking-wider text-rose-800">
+                        Crédito da Portaria
+                      </span>
+                      <strong className="block text-sm font-extrabold text-rose-950 mt-0.5">
+                        {dataCreditoC ? formatDataBR(dataCreditoC) : "—"}
+                      </strong>
+                      {optAtual && !optAtual.credito_confirmado && (
+                        <span className="block text-[10px] font-semibold text-rose-700">
+                          (data da portaria — crédito não confirmado)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {opcoesTroca.length > 0 ? (
+                    <div className="rounded-xl bg-emerald-50/50 border-2 border-emerald-300 p-3.5 space-y-2">
+                      <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-800">
+                        Substituir por Portaria já creditada até {formatDataBR(dataPagamento)} *
+                      </label>
+                      <select
+                        value={modalConflitoCredito.selecaoKey}
+                        onChange={(e) =>
+                          setModalConflitoCredito((prev) =>
+                            prev ? { ...prev, selecaoKey: e.target.value } : prev
+                          )
+                        }
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs sm:text-sm font-extrabold text-slate-900 shadow-sm focus:border-blue-600 focus:outline-none cursor-pointer"
+                      >
+                        <option value="">Selecione a nova Portaria / Fonte...</option>
+                        {opcoesTroca.map((opt) => (
+                          <option key={opt.key} value={opt.key}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="text-[11px] text-slate-600">
+                        Se o valor exceder o saldo da portaria escolhida, o Rateio
+                        Inteligente abrirá automaticamente em seguida.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-950 font-semibold leading-relaxed">
+                      Nenhuma outra Portaria, Emenda ou Rendimento tinha crédito em conta
+                      até <strong>{formatDataBR(dataPagamento)}</strong> com saldo
+                      disponível. Revise a Data de Pagamento ou a Data do Crédito na Conta
+                      cadastrada na portaria.
+                    </div>
+                  )}
+
+                  <div className="flex flex-col sm:flex-row-reverse gap-2.5 pt-1">
+                    {opcoesTroca.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={!modalConflitoCredito.selecaoKey}
+                        onClick={handleSubstituirPortariaConflito}
+                        className="w-full sm:flex-1 py-2.5 px-4 rounded-xl text-xs font-extrabold text-white bg-emerald-600 hover:bg-emerald-700 shadow-md transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        Substituir Portaria e Continuar
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleCorrigirDataPorConflito}
+                      className="w-full sm:flex-1 py-2.5 px-4 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 transition cursor-pointer"
+                    >
+                      Corrigir Data da Despesa
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* ══════════════════════════════════════════════════════════════════════
             MINI-MODAL PRÊMIUM — MENSAGENS, ALERTAS E CONFIRMAÇÕES DO MÓDULO

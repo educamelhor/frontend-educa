@@ -503,7 +503,7 @@ export default function PdafPage() {
   }
 
   return (
-    <div className="p-6 max-w-7xl mx-auto">
+    <div className="p-4 sm:p-6 w-full max-w-[1800px] mx-auto">
       {/* Barra Discreta de Navegação + Caixa Escolar (UEx) */}
       <div className="flex items-center justify-between mb-2">
         <button
@@ -1624,7 +1624,7 @@ export default function PdafPage() {
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[1140px] text-xs sm:text-sm">
+                <table className="w-full text-left border-collapse min-w-[980px] text-xs sm:text-sm">
                   <thead>
                     <tr className="bg-slate-800 text-white text-[11px] font-bold uppercase">
                       <th className="py-2.5 px-3">Compra</th>
@@ -1639,7 +1639,7 @@ export default function PdafPage() {
                       <th className="py-2.5 px-3 text-right">Capital</th>
                       <th className="py-2.5 px-3 text-center">Dossiê</th>
                       {!bloqueado && (
-                        <th className="py-2.5 px-3 text-center">Ações</th>
+                        <th className="py-2.5 px-3 text-center w-[84px]">Ações</th>
                       )}
                     </tr>
                   </thead>

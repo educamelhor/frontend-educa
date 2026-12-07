@@ -8,7 +8,6 @@
 // ============================================================================
 
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { toast } from "react-hot-toast";
 import {
   XMarkIcon,
   PlusIcon,
@@ -24,6 +23,7 @@ import {
   ArrowRightIcon,
   ShieldExclamationIcon,
   PencilSquareIcon,
+  InformationCircleIcon,
 } from "@heroicons/react/24/outline";
 import api from "../../services/api";
 import {
@@ -89,6 +89,167 @@ function encontrarOpcaoPortariaPorCarimbo(portariaLida, portariaIdSugerido, opco
   return candidatas.length === 1 ? candidatas[0].key : null;
 }
 
+function avaliarSaldosParcelasLista(listaParcelas = [], listaOpcoesFonte = []) {
+  const mapaOpcoes = new Map(listaOpcoesFonte.map((o) => [o.key, o]));
+
+  const alocadoTotalPorFonte = new Map();
+  for (const p of listaParcelas) {
+    const vc = Math.round(parseMoedaInput(p.custeioStr) * 100);
+    const vk = Math.round(parseMoedaInput(p.capitalStr) * 100);
+    const prev = alocadoTotalPorFonte.get(p.fonteKey) || {
+      custCents: 0,
+      capCents: 0,
+    };
+    prev.custCents += vc;
+    prev.capCents += vk;
+    alocadoTotalPorFonte.set(p.fonteKey, prev);
+  }
+
+  const livreGlobalPorFonte = new Map();
+  for (const opt of listaOpcoesFonte) {
+    const tetoCust = Math.round(Number(opt.saldo_custeio || 0) * 100);
+    const tetoCap = Math.round(Number(opt.saldo_capital || 0) * 100);
+    const aloc = alocadoTotalPorFonte.get(opt.key) || {
+      custCents: 0,
+      capCents: 0,
+    };
+    livreGlobalPorFonte.set(opt.key, {
+      custCents: Math.max(0, tetoCust - aloc.custCents),
+      capCents: Math.max(0, tetoCap - aloc.capCents),
+    });
+  }
+
+  const consumidoAntesPorFonte = new Map();
+  const porLinha = [];
+  let temEstouro = false;
+
+  for (let idx = 0; idx < listaParcelas.length; idx++) {
+    const parc = listaParcelas[idx];
+    const opt = mapaOpcoes.get(parc.fonteKey);
+    const nomeCurtoFonte =
+      opt?.nome_curto || opt?.numero_portaria || "Fonte selecionada";
+
+    const tetoFonteCustCents = Math.round(
+      Number(opt?.saldo_custeio || 0) * 100
+    );
+    const tetoFonteCapCents = Math.round(
+      Number(opt?.saldo_capital || 0) * 100
+    );
+
+    const antes = consumidoAntesPorFonte.get(parc.fonteKey) || {
+      custCents: 0,
+      capCents: 0,
+    };
+    const tetoLinhaCustCents = Math.max(
+      0,
+      tetoFonteCustCents - antes.custCents
+    );
+    const tetoLinhaCapCents = Math.max(0, tetoFonteCapCents - antes.capCents);
+
+    const vcCents = Math.round(parseMoedaInput(parc.custeioStr) * 100);
+    const vkCents = Math.round(parseMoedaInput(parc.capitalStr) * 100);
+
+    const excedenteCustCents = Math.max(0, vcCents - tetoLinhaCustCents);
+    const excedenteCapCents = Math.max(0, vkCents - tetoLinhaCapCents);
+
+    consumidoAntesPorFonte.set(parc.fonteKey, {
+      custCents: antes.custCents + Math.min(vcCents, tetoLinhaCustCents),
+      capCents: antes.capCents + Math.min(vkCents, tetoLinhaCapCents),
+    });
+
+    const estouros = [];
+    if (excedenteCustCents > 0) {
+      temEstouro = true;
+      estouros.push({
+        natureza: "CUSTEIO",
+        naturezaLabel: "Custeio",
+        disponivelCents: tetoLinhaCustCents,
+        informadoCents: vcCents,
+        excedenteCents: excedenteCustCents,
+        disponivelReais: tetoLinhaCustCents / 100,
+        informadoReais: vcCents / 100,
+        excedenteReais: excedenteCustCents / 100,
+        triLimitadorFuturo: opt?.tri_limitador_custeio || null,
+      });
+    }
+    if (excedenteCapCents > 0) {
+      temEstouro = true;
+      estouros.push({
+        natureza: "CAPITAL",
+        naturezaLabel: "Capital",
+        disponivelCents: tetoLinhaCapCents,
+        informadoCents: vkCents,
+        excedenteCents: excedenteCapCents,
+        disponivelReais: tetoLinhaCapCents / 100,
+        informadoReais: vkCents / 100,
+        excedenteReais: excedenteCapCents / 100,
+        triLimitadorFuturo: opt?.tri_limitador_capital || null,
+      });
+    }
+
+    porLinha.push({
+      idx,
+      fonteKey: parc.fonteKey,
+      nomeCurtoFonte,
+      vcCents,
+      vkCents,
+      tetoLinhaCustCents,
+      tetoLinhaCapCents,
+      excedenteCustCents,
+      excedenteCapCents,
+      zerouCust:
+        vcCents > 0 &&
+        excedenteCustCents === 0 &&
+        vcCents === tetoLinhaCustCents,
+      zerouCap:
+        vkCents > 0 &&
+        excedenteCapCents === 0 &&
+        vkCents === tetoLinhaCapCents,
+      temEstouroLinha: estouros.length > 0,
+      estouros,
+    });
+  }
+
+  return { temEstouro, porLinha, livreGlobalPorFonte };
+}
+
+function montarEstadoModalRateio(
+  analiseRef,
+  idxPreferido = null,
+  naturezaPreferida = null
+) {
+  if (!analiseRef?.temEstouro) return null;
+
+  let linhaAlvo = null;
+  let blocoAlvo = null;
+
+  if (idxPreferido !== null && analiseRef.porLinha[idxPreferido]?.temEstouroLinha) {
+    linhaAlvo = analiseRef.porLinha[idxPreferido];
+    blocoAlvo =
+      (naturezaPreferida &&
+        linhaAlvo.estouros.find((e) => e.natureza === naturezaPreferida)) ||
+      linhaAlvo.estouros[0];
+  } else {
+    linhaAlvo = analiseRef.porLinha.find((l) => l.temEstouroLinha) || null;
+    blocoAlvo = linhaAlvo?.estouros?.[0] || null;
+  }
+
+  if (!linhaAlvo || !blocoAlvo) return null;
+
+  return {
+    aberto: true,
+    idxLinhaOrigem: linhaAlvo.idx,
+    natureza: blocoAlvo.natureza,
+    naturezaLabel: blocoAlvo.naturezaLabel,
+    fonteOrigemKey: linhaAlvo.fonteKey,
+    fonteOrigemNome: linhaAlvo.nomeCurtoFonte,
+    tetoOrigemCents: blocoAlvo.disponivelCents,
+    valorTotalLinhaCents: blocoAlvo.informadoCents,
+    triLimitadorFuturo: blocoAlvo.triLimitadorFuturo || null,
+    selecoesComplementares: [""],
+  };
+}
+
 export default function ModalDespesaPdaf({
   aberto,
   onFechar,
@@ -132,6 +293,13 @@ export default function ModalDespesaPdaf({
   // Modal Prêmium Anti-Duplicidade (Bloqueia reuso de OS, NF ou Comprovante)
   const [modalDuplicidade, setModalDuplicidade] = useState(null);
   const [verificandoCardDup, setVerificandoCardDup] = useState(null);
+
+  // Modal Prêmium de Saldo Insuficiente & Rateio Inteligente em Cascata (2ª, 3ª, Nª portarias)
+  const [modalRateioSaldo, setModalRateioSaldo] = useState(null);
+  const [checarEstouroPosExtracao, setChecarEstouroPosExtracao] = useState(false);
+
+  // Mini-Modal Prêmium de Mensagens, Alertas e Confirmações (zero toast/alert padrão de navegador)
+  const [modalMensagemPremium, setModalMensagemPremium] = useState(null);
 
   const sessaoInicializadaRef = useRef(null);
   const ultimaAssinaturaAnalisadaRef = useRef("");
@@ -360,6 +528,9 @@ export default function ModalDespesaPdaf({
       sessaoInicializadaRef.current = null;
       setModalDivergenciaTri(null);
       setModalDuplicidade(null);
+      setModalRateioSaldo(null);
+      setModalMensagemPremium(null);
+      setChecarEstouroPosExtracao(false);
       setVerificandoCardDup(null);
       setDestacarCampoData(false);
       return;
@@ -382,6 +553,9 @@ export default function ModalDespesaPdaf({
     setResultadoExtracao(null);
     setModalDivergenciaTri(null);
     setModalDuplicidade(null);
+    setModalRateioSaldo(null);
+    setModalMensagemPremium(null);
+    setChecarEstouroPosExtracao(false);
     setVerificandoCardDup(null);
     setDestacarCampoData(false);
     ultimaAssinaturaAnalisadaRef.current = "";
@@ -474,6 +648,154 @@ export default function ModalDespesaPdaf({
     );
   }, [opcoesFonte, aberto, resultadoExtracao]);
 
+  // Análise em tempo real de saldo das parcelas (sempre antes do early return p/ estabilidade de Hooks)
+  const analiseSaldosParcelas = useMemo(
+    () => avaliarSaldosParcelasLista(parcelas, opcoesFonte),
+    [parcelas, opcoesFonte]
+  );
+  const temEstouroSaldo = analiseSaldosParcelas.temEstouro;
+
+  // Motor de Cascata Multi-Portarias dentro do Modal Prêmium (2ª, 3ª, 4ª... portarias automáticas)
+  const resumoCascataModal = useMemo(() => {
+    if (!modalRateioSaldo?.aberto) return null;
+    const {
+      idxLinhaOrigem,
+      natureza,
+      fonteOrigemKey,
+      fonteOrigemNome,
+      tetoOrigemCents,
+      valorTotalLinhaCents,
+      selecoesComplementares = [""],
+    } = modalRateioSaldo;
+    const ehCap = natureza === "CAPITAL";
+
+    // Saldo livre de cada opção descontando apenas outras linhas do formulário (exceto idxLinhaOrigem)
+    const alocadoOutrasPorFonte = new Map();
+    parcelas.forEach((p, i) => {
+      if (i === idxLinhaOrigem) return;
+      const val = Math.round(
+        parseMoedaInput(ehCap ? p.capitalStr : p.custeioStr) * 100
+      );
+      alocadoOutrasPorFonte.set(
+        p.fonteKey,
+        (alocadoOutrasPorFonte.get(p.fonteKey) || 0) + val
+      );
+    });
+
+    const livreBaseMap = new Map();
+    for (const opt of opcoesFonte) {
+      const tetoOpt = Math.round(
+        Number((ehCap ? opt.saldo_capital : opt.saldo_custeio) || 0) * 100
+      );
+      const jaAloc = alocadoOutrasPorFonte.get(opt.key) || 0;
+      livreBaseMap.set(opt.key, Math.max(0, tetoOpt - jaAloc));
+    }
+
+    const abatidoFonte1Cents = Math.min(valorTotalLinhaCents, tetoOrigemCents);
+    let restanteCents = Math.max(0, valorTotalLinhaCents - abatidoFonte1Cents);
+
+    const usadas = new Set([fonteOrigemKey]);
+    const camposComplementares = [];
+    let slotIdx = 0;
+
+    while (restanteCents > 0 && slotIdx < 15) {
+      const opcoesDisponiveis = opcoesFonte
+        .filter(
+          (opt) => !usadas.has(opt.key) && (livreBaseMap.get(opt.key) || 0) > 0
+        )
+        .map((opt) => {
+          const livreCents = livreBaseMap.get(opt.key) || 0;
+          const abateCents = Math.min(livreCents, restanteCents);
+          return {
+            key: opt.key,
+            nome: opt.nome_curto || opt.label,
+            livreCents,
+            livreReais: livreCents / 100,
+            abateCents,
+            abateReais: abateCents / 100,
+            cobreRestante: livreCents >= restanteCents,
+            faltaDepoisCents: Math.max(0, restanteCents - abateCents),
+            faltaDepoisReais: Math.max(0, restanteCents - abateCents) / 100,
+          };
+        });
+
+      const keyTentada = selecoesComplementares[slotIdx] || "";
+      const escolhida = opcoesDisponiveis.find((o) => o.key === keyTentada);
+
+      if (escolhida) {
+        usadas.add(escolhida.key);
+        const abatidoSlotCents = escolhida.abateCents;
+        const sobraFonteCents = escolhida.livreCents - abatidoSlotCents;
+        const restanteAposSlotCents = restanteCents - abatidoSlotCents;
+
+        camposComplementares.push({
+          slotIdx,
+          numeroOrdem: slotIdx + 2,
+          keySelecionada: escolhida.key,
+          nomeSelecionado: escolhida.nome,
+          opcoesDisponiveis,
+          restanteAntesCents: restanteCents,
+          abatidoCents: abatidoSlotCents,
+          livreFonteCents: escolhida.livreCents,
+          sobraFonteCents,
+          zerouFonte: sobraFonteCents === 0,
+          restanteAposCents: restanteAposSlotCents,
+        });
+
+        restanteCents = restanteAposSlotCents;
+        slotIdx += 1;
+      } else {
+        camposComplementares.push({
+          slotIdx,
+          numeroOrdem: slotIdx + 2,
+          keySelecionada: "",
+          nomeSelecionado: "",
+          opcoesDisponiveis,
+          restanteAntesCents: restanteCents,
+          abatidoCents: 0,
+          livreFonteCents: 0,
+          sobraFonteCents: 0,
+          zerouFonte: false,
+          restanteAposCents: restanteCents,
+        });
+        break;
+      }
+    }
+
+    const totalCobertoCents = valorTotalLinhaCents - restanteCents;
+
+    return {
+      fonte1: {
+        fonteKey: fonteOrigemKey,
+        nome: fonteOrigemNome,
+        disponivelCents: tetoOrigemCents,
+        abatidoCents: abatidoFonte1Cents,
+        zerouFonte: tetoOrigemCents > 0 && abatidoFonte1Cents === tetoOrigemCents,
+      },
+      camposComplementares,
+      valorTotalCents: valorTotalLinhaCents,
+      totalCobertoCents,
+      restanteFinalCents: restanteCents,
+      coberturaCompleta: restanteCents === 0,
+      quantidadeFontesAtivas:
+        (abatidoFonte1Cents > 0 ? 1 : 0) +
+        camposComplementares.filter((c) => c.abatidoCents > 0).length,
+    };
+  }, [modalRateioSaldo, opcoesFonte, parcelas]);
+
+  // Se os 3 arquivos foram extraídos e o valor estourou o saldo da portaria do carimbo,
+  // abre automaticamente o Modal Prêmium de Rateio assim que o trimestre estiver confirmado
+  useEffect(() => {
+    if (!aberto || !checarEstouroPosExtracao || modalDivergenciaTri?.aberto) {
+      return;
+    }
+    setChecarEstouroPosExtracao(false);
+    if (analiseSaldosParcelas.temEstouro) {
+      const novoModal = montarEstadoModalRateio(analiseSaldosParcelas);
+      if (novoModal) setModalRateioSaldo(novoModal);
+    }
+  }, [aberto, checarEstouroPosExtracao, modalDivergenciaTri, analiseSaldosParcelas]);
+
   // Disparo automático quando o usuário completa os 3 cards num novo lançamento
   useEffect(() => {
     if (!aberto || despesaEdicao || analisando) return;
@@ -488,6 +810,66 @@ export default function ModalDespesaPdaf({
   }, [osFiles, nfFiles, cpFiles, aberto, despesaEdicao]);
 
   if (!aberto) return null;
+
+  function exibirMensagemPremium({
+    tipo = "ALERTA",
+    titulo = "Atenção Contábil PDAF",
+    mensagem = "",
+  }) {
+    setModalMensagemPremium({
+      aberto: true,
+      modo: "MENSAGEM",
+      tipo,
+      titulo,
+      mensagem,
+    });
+  }
+
+  function exibirConfirmacaoPremium({
+    titulo = "Confirmar Ação",
+    mensagem = "",
+    textoConfirmar = "Confirmar",
+    onConfirmar = null,
+  }) {
+    setModalMensagemPremium({
+      aberto: true,
+      modo: "CONFIRMACAO",
+      tipo: "ALERTA",
+      titulo,
+      mensagem,
+      textoConfirmar,
+      onConfirmar,
+    });
+  }
+
+  function abrirModalRateioInsuficiente(
+    idxPreferido = null,
+    naturezaPreferida = null
+  ) {
+    const estado = montarEstadoModalRateio(
+      analiseSaldosParcelas,
+      idxPreferido,
+      naturezaPreferida
+    );
+    if (estado) {
+      setModalRateioSaldo(estado);
+      return true;
+    }
+    return false;
+  }
+
+  function selecionarFonteNoModalRateio(slotIdx, novaKey) {
+    setModalRateioSaldo((prev) => {
+      if (!prev) return prev;
+      const anteriores = (prev.selecoesComplementares || []).slice(0, slotIdx);
+      return {
+        ...prev,
+        selecoesComplementares: novaKey
+          ? [...anteriores, novaKey]
+          : [...anteriores, ""],
+      };
+    });
+  }
 
   function abrirMiniModalDivergencia(
     dataIso,
@@ -585,10 +967,13 @@ export default function ModalDespesaPdaf({
         }
       );
     } catch (err) {
-      toast.error(
-        err?.response?.data?.message ||
-          "Não foi possível verificar automaticamente o trimestre."
-      );
+      exibirMensagemPremium({
+        tipo: "ERRO",
+        titulo: "Verificação Automática Indisponível",
+        mensagem:
+          err?.response?.data?.message ||
+          "Não foi possível verificar automaticamente o trimestre deste lançamento.",
+      });
     } finally {
       setVerificandoTrimestre(false);
     }
@@ -664,21 +1049,24 @@ export default function ModalDespesaPdaf({
         }
 
         setModalDivergenciaTri(null);
-        toast.success(
-          `Trimestre corrigido! Despesa transferida para o ${triIdentificado}º Trimestre/${anoIdentificado}.`
-        );
         onFechar();
         return;
       } catch (err) {
-        // Caso exija escolher outra portaria (ex.: mudança de ano), muda a tela e mantém aberto p/ ajuste
+        // Caso exija escolher outra portaria ou ratear no trimestre de destino, muda a tela e mantém aberto
         if (onMudarTrimestreExercicio) {
           onMudarTrimestreExercicio(anoIdentificado, triIdentificado);
         }
         setModalDivergenciaTri(null);
-        toast.error(
-          err?.response?.data?.message ||
-            "Ajuste a Portaria/campos e clique em Salvar Alterações para concluir."
-        );
+        setChecarEstouroPosExtracao(true);
+        if (err?.response?.status !== 422) {
+          exibirMensagemPremium({
+            tipo: "ALERTA",
+            titulo: "Confirme a Portaria no Trimestre de Destino",
+            mensagem:
+              err?.response?.data?.message ||
+              "Ajuste a Portaria/Fonte para o novo trimestre e clique em Salvar Alterações para concluir.",
+          });
+        }
         return;
       } finally {
         setAplicandoCorrecaoTri(false);
@@ -713,20 +1101,11 @@ export default function ModalDespesaPdaf({
 
     setDestacarCampoData(false);
     setModalDivergenciaTri(null);
-    toast.success(
-      `Transferido para o ${triIdentificado}º Trimestre / ${anoIdentificado}!`
-    );
   }
 
   function handleManterTrimestreAtual() {
-    const triMantido = modalDivergenciaTri?.triAtual || trimestre;
-    const anoMantido = modalDivergenciaTri?.anoAtual || exercicio;
     setModalDivergenciaTri(null);
     setDestacarCampoData(true);
-    toast(
-      `Mantido no ${triMantido}º Trimestre/${anoMantido}. Confira o campo Data Pagto se necessário.`,
-      { icon: "ℹ️" }
-    );
     setTimeout(() => {
       inputDataPagtoRef.current?.focus();
     }, 80);
@@ -815,31 +1194,40 @@ export default function ModalDespesaPdaf({
     setter((prev) => prev.filter((_, i) => i !== idx));
   }
 
-  async function handleRemoverDocSalvo(doc) {
-    if (
-      !window.confirm(
-        `Remover o anexo "${doc.nome_original}" deste lançamento?`
-      )
-    ) {
-      return;
-    }
-    try {
-      await api.delete(`/api/financeiro/pdaf/documentos/${doc.id}`);
-      setDocsSalvos((prev) => prev.filter((d) => d.id !== doc.id));
-      toast.success("Anexo removido.");
-      if (onSalvo) await onSalvo();
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "Erro ao remover anexo.");
-    }
+  function handleRemoverDocSalvo(doc) {
+    exibirConfirmacaoPremium({
+      titulo: "Remover Anexo do Dossiê",
+      mensagem: `Confirma a remoção do arquivo "${doc.nome_original}" deste lançamento?`,
+      textoConfirmar: "Remover Anexo",
+      onConfirmar: async () => {
+        try {
+          await api.delete(`/api/financeiro/pdaf/documentos/${doc.id}`);
+          setDocsSalvos((prev) => prev.filter((d) => d.id !== doc.id));
+          if (onSalvo) await onSalvo();
+        } catch (err) {
+          exibirMensagemPremium({
+            tipo: "ERRO",
+            titulo: "Erro ao Remover Anexo",
+            mensagem:
+              err?.response?.data?.message ||
+              "Não foi possível remover o documento anexado.",
+          });
+        }
+      },
+    });
   }
 
   async function handleAbrirDocSalvo(doc) {
     try {
       await abrirDocumentoDossiePdaf(api, doc.id);
     } catch (err) {
-      toast.error(
-        err?.response?.data?.message || "Erro ao abrir documento."
-      );
+      exibirMensagemPremium({
+        tipo: "ERRO",
+        titulo: "Erro ao Abrir Documento",
+        mensagem:
+          err?.response?.data?.message ||
+          "Não foi possível abrir o documento selecionado.",
+      });
     }
   }
 
@@ -849,7 +1237,12 @@ export default function ModalDespesaPdaf({
     listaCp = cpFiles
   ) {
     if (listaOs.length + listaNf.length + listaCp.length === 0) {
-      toast.error("Selecione ao menos um arquivo nos cards acima.");
+      exibirMensagemPremium({
+        tipo: "ALERTA",
+        titulo: "Selecione os Arquivos do Dossiê",
+        mensagem:
+          "Importe ao menos um arquivo (Ordem de Serviço, Nota Fiscal ou Comprovante) nos cards acima para extrair os dados automaticamente.",
+      });
       return;
     }
 
@@ -954,23 +1347,24 @@ export default function ModalDespesaPdaf({
         return copia;
       });
 
-      // Verifica divergência de trimestre/exercício e aciona o Mini-Modal Prêmium!
+      // Verifica divergência de trimestre/exercício e aciona o Mini-Modal Prêmium;
+      // assim que a competência estiver definida, verifica automaticamente estouro de saldo!
+      setChecarEstouroPosExtracao(true);
       const comp = extrairCompetenciaDeDataIso(s.data_pagamento);
       if (
         comp &&
         (comp.ano !== Number(exercicio) || comp.trimestre !== Number(trimestre))
       ) {
         abrirMiniModalDivergencia(s.data_pagamento, exercicio, trimestre);
-      } else {
-        toast.success(
-          "Dados extraídos e conciliados! Confira antes de confirmar."
-        );
       }
     } catch (err) {
-      toast.error(
-        err?.response?.data?.message ||
-          "Não foi possível extrair os dados automaticamente. Preencha manualmente abaixo."
-      );
+      exibirMensagemPremium({
+        tipo: "ALERTA",
+        titulo: "Extração Automática Indisponível",
+        mensagem:
+          err?.response?.data?.message ||
+          "Não foi possível extrair os dados automaticamente dos arquivos enviados. Você pode preencher os campos manualmente abaixo.",
+      });
     } finally {
       setAnalisando(false);
     }
@@ -1006,273 +1400,61 @@ export default function ModalDespesaPdaf({
     setParcelas((prev) => prev.filter((_, i) => i !== idx));
   }
 
-  // ══════════════════════════════════════════════════════════════════════════
-  // MOTOR EM TEMPO REAL DE DETECÇÃO DE ESTOURO & RATEIO INTELIGENTE EM CASCATA
-  // ══════════════════════════════════════════════════════════════════════════
-  const analiseSaldosParcelas = useMemo(() => {
-    const mapaOpcoes = new Map(opcoesFonte.map((o) => [o.key, o]));
-
-    // 1) Total atualmente alocado por fonte em todas as linhas do modal
-    const alocadoTotalPorFonte = new Map();
-    for (const p of parcelas) {
-      const vc = Math.round(parseMoedaInput(p.custeioStr) * 100);
-      const vk = Math.round(parseMoedaInput(p.capitalStr) * 100);
-      const prev = alocadoTotalPorFonte.get(p.fonteKey) || {
-        custCents: 0,
-        capCents: 0,
-      };
-      prev.custCents += vc;
-      prev.capCents += vk;
-      alocadoTotalPorFonte.set(p.fonteKey, prev);
+  // Constrói a nova lista de parcelas aplicando o rateio em cascata definido no Modal Prêmium
+  function construirParcelasPosRateioModal() {
+    if (!modalRateioSaldo || !resumoCascataModal?.coberturaCompleta) {
+      return null;
     }
-
-    // 2) Saldo global ainda livre por fonte (para filtrar candidatas de rateio)
-    const livreGlobalPorFonte = new Map();
-    for (const opt of opcoesFonte) {
-      const tetoCust = Math.round(Number(opt.saldo_custeio || 0) * 100);
-      const tetoCap = Math.round(Number(opt.saldo_capital || 0) * 100);
-      const aloc = alocadoTotalPorFonte.get(opt.key) || {
-        custCents: 0,
-        capCents: 0,
-      };
-      livreGlobalPorFonte.set(opt.key, {
-        custCents: Math.max(0, tetoCust - aloc.custCents),
-        capCents: Math.max(0, tetoCap - aloc.capCents),
-      });
-    }
-
-    // 3) Diagnóstico linha a linha (respeitando consumo acumulado se a mesma fonte aparecer 2x)
-    const consumidoAntesPorFonte = new Map();
-    const porLinha = [];
-    let temEstouro = false;
-
-    for (let idx = 0; idx < parcelas.length; idx++) {
-      const parc = parcelas[idx];
-      const opt = mapaOpcoes.get(parc.fonteKey);
-      const nomeCurtoFonte =
-        opt?.nome_curto || opt?.numero_portaria || "Fonte selecionada";
-
-      const tetoFonteCustCents = Math.round(
-        Number(opt?.saldo_custeio || 0) * 100
-      );
-      const tetoFonteCapCents = Math.round(
-        Number(opt?.saldo_capital || 0) * 100
-      );
-
-      const antes = consumidoAntesPorFonte.get(parc.fonteKey) || {
-        custCents: 0,
-        capCents: 0,
-      };
-      const tetoLinhaCustCents = Math.max(
-        0,
-        tetoFonteCustCents - antes.custCents
-      );
-      const tetoLinhaCapCents = Math.max(0, tetoFonteCapCents - antes.capCents);
-
-      const vcCents = Math.round(parseMoedaInput(parc.custeioStr) * 100);
-      const vkCents = Math.round(parseMoedaInput(parc.capitalStr) * 100);
-
-      const excedenteCustCents = Math.max(0, vcCents - tetoLinhaCustCents);
-      const excedenteCapCents = Math.max(0, vkCents - tetoLinhaCapCents);
-
-      consumidoAntesPorFonte.set(parc.fonteKey, {
-        custCents: antes.custCents + Math.min(vcCents, tetoLinhaCustCents),
-        capCents: antes.capCents + Math.min(vkCents, tetoLinhaCapCents),
-      });
-
-      const estouros = [];
-
-      if (excedenteCustCents > 0) {
-        temEstouro = true;
-        const candidatas = opcoesFonte
-          .filter((cand) => {
-            if (cand.key === parc.fonteKey) return false;
-            const livre = livreGlobalPorFonte.get(cand.key)?.custCents || 0;
-            return livre > 0;
-          })
-          .map((cand) => {
-            const livreCents =
-              livreGlobalPorFonte.get(cand.key)?.custCents || 0;
-            return {
-              key: cand.key,
-              nomeCurto: cand.nome_curto || cand.label,
-              livreCents,
-              livreReais: livreCents / 100,
-              cobreIntegral: livreCents >= excedenteCustCents,
-              cobertoReais: Math.min(livreCents, excedenteCustCents) / 100,
-              residuoReais: Math.max(0, excedenteCustCents - livreCents) / 100,
-            };
-          });
-
-        estouros.push({
-          natureza: "CUSTEIO",
-          naturezaLabel: "Custeio",
-          disponivelReais: tetoLinhaCustCents / 100,
-          informadoReais: vcCents / 100,
-          excedenteReais: excedenteCustCents / 100,
-          triLimitadorFuturo: opt?.tri_limitador_custeio || null,
-          candidatas,
-        });
-      }
-
-      if (excedenteCapCents > 0) {
-        temEstouro = true;
-        const candidatas = opcoesFonte
-          .filter((cand) => {
-            if (cand.key === parc.fonteKey) return false;
-            const livre = livreGlobalPorFonte.get(cand.key)?.capCents || 0;
-            return livre > 0;
-          })
-          .map((cand) => {
-            const livreCents = livreGlobalPorFonte.get(cand.key)?.capCents || 0;
-            return {
-              key: cand.key,
-              nomeCurto: cand.nome_curto || cand.label,
-              livreCents,
-              livreReais: livreCents / 100,
-              cobreIntegral: livreCents >= excedenteCapCents,
-              cobertoReais: Math.min(livreCents, excedenteCapCents) / 100,
-              residuoReais: Math.max(0, excedenteCapCents - livreCents) / 100,
-            };
-          });
-
-        estouros.push({
-          natureza: "CAPITAL",
-          naturezaLabel: "Capital",
-          disponivelReais: tetoLinhaCapCents / 100,
-          informadoReais: vkCents / 100,
-          excedenteReais: excedenteCapCents / 100,
-          triLimitadorFuturo: opt?.tri_limitador_capital || null,
-          candidatas,
-        });
-      }
-
-      porLinha.push({
-        idx,
-        fonteKey: parc.fonteKey,
-        nomeCurtoFonte,
-        vcCents,
-        vkCents,
-        tetoLinhaCustCents,
-        tetoLinhaCapCents,
-        excedenteCustCents,
-        excedenteCapCents,
-        zerouCust:
-          vcCents > 0 &&
-          excedenteCustCents === 0 &&
-          vcCents === tetoLinhaCustCents,
-        zerouCap:
-          vkCents > 0 &&
-          excedenteCapCents === 0 &&
-          vkCents === tetoLinhaCapCents,
-        temEstouroLinha: estouros.length > 0,
-        estouros,
-      });
-    }
-
-    return { temEstouro, porLinha };
-  }, [parcelas, opcoesFonte]);
-
-  const temEstouroSaldo = analiseSaldosParcelas.temEstouro;
-
-  function aplicarRateioInteligente(idxOrigem, natureza, destinoFonteKey) {
-    if (!destinoFonteKey) return;
-    const diagLinha = analiseSaldosParcelas.porLinha[idxOrigem];
-    if (!diagLinha) return;
-
+    const { idxLinhaOrigem, natureza } = modalRateioSaldo;
     const ehCap = natureza === "CAPITAL";
-    const tetoOrigemCents = ehCap
-      ? diagLinha.tetoLinhaCapCents
-      : diagLinha.tetoLinhaCustCents;
-    const excedenteCents = ehCap
-      ? diagLinha.excedenteCapCents
-      : diagLinha.excedenteCustCents;
-    const outroCampoOrigemCents = ehCap
-      ? diagLinha.vcCents
-      : diagLinha.vkCents;
-
-    if (excedenteCents <= 0) return;
-
-    const optDestino = opcoesFonte.find((o) => o.key === destinoFonteKey);
-    const nomeDestino = optDestino?.nome_curto || "nova fonte";
-    const blocoEstouro = diagLinha.estouros.find((e) => e.natureza === natureza);
-    const candInfo = blocoEstouro?.candidatas?.find(
-      (c) => c.key === destinoFonteKey
-    );
+    const campoAlvo = ehCap ? "capitalStr" : "custeioStr";
+    const campoOutro = ehCap ? "custeioStr" : "capitalStr";
 
     const novaLista = parcelas.map((p) => ({ ...p }));
-    const campoStr = ehCap ? "capitalStr" : "custeioStr";
+    if (!novaLista[idxLinhaOrigem]) return null;
 
-    // Caso especial: a 1ª fonte tinha R$ 0,00 disponível nessa natureza e R$ 0,00 na outra
-    if (tetoOrigemCents === 0 && outroCampoOrigemCents === 0) {
-      const idxDestExist = novaLista.findIndex(
-        (p, i) => i !== idxOrigem && p.fonteKey === destinoFonteKey
-      );
-      if (idxDestExist >= 0) {
-        const atualDestCents = Math.round(
-          parseMoedaInput(novaLista[idxDestExist][campoStr]) * 100
-        );
-        novaLista[idxDestExist][campoStr] = numberToMoedaInput(
-          (atualDestCents + excedenteCents) / 100
-        );
-        novaLista.splice(idxOrigem, 1);
-      } else {
-        novaLista[idxOrigem].fonteKey = destinoFonteKey;
-      }
-      setParcelas(novaLista);
-      toast.success(
-        `Fonte alterada para ${nomeDestino} (${formatBRL(
-          excedenteCents / 100
-        )}).`
-      );
-      return;
-    }
-
-    // Regra principal: zera o saldo da 1ª fonte (fixando no teto exato dela) e transfere a diferença
-    novaLista[idxOrigem][campoStr] =
-      tetoOrigemCents > 0 ? numberToMoedaInput(tetoOrigemCents / 100) : "";
-
-    const idxDestExist = novaLista.findIndex(
-      (p, i) => i !== idxOrigem && p.fonteKey === destinoFonteKey
+    const abatido1Cents = resumoCascataModal.fonte1.abatidoCents;
+    const outroValor1Cents = Math.round(
+      parseMoedaInput(novaLista[idxLinhaOrigem][campoOutro]) * 100
     );
 
-    if (idxDestExist >= 0) {
-      const atualDestCents = Math.round(
-        parseMoedaInput(novaLista[idxDestExist][campoStr]) * 100
-      );
-      novaLista[idxDestExist][campoStr] = numberToMoedaInput(
-        (atualDestCents + excedenteCents) / 100
-      );
+    const complementaresValidas = resumoCascataModal.camposComplementares.filter(
+      (c) => c.keySelecionada && c.abatidoCents > 0
+    );
+
+    // 1) Atualiza (ou substitui se 0,00 total) a 1ª portaria selecionada pelo usuário
+    let posInsercao = idxLinhaOrigem + 1;
+    if (abatido1Cents === 0 && outroValor1Cents === 0) {
+      novaLista.splice(idxLinhaOrigem, 1);
+      posInsercao = idxLinhaOrigem;
     } else {
-      novaLista.splice(idxOrigem + 1, 0, {
-        fonteKey: destinoFonteKey,
-        custeioStr: ehCap ? "" : numberToMoedaInput(excedenteCents / 100),
-        capitalStr: ehCap ? numberToMoedaInput(excedenteCents / 100) : "",
-      });
+      novaLista[idxLinhaOrigem][campoAlvo] =
+        abatido1Cents > 0 ? numberToMoedaInput(abatido1Cents / 100) : "";
     }
 
-    setParcelas(novaLista);
-
-    if (candInfo && !candInfo.cobreIntegral) {
-      toast(
-        `${diagLinha.nomeCurtoFonte} zerada (${formatBRL(
-          tetoOrigemCents / 100
-        )})! Como ${nomeDestino} cobre ${formatBRL(
-          candInfo.cobertoReais
-        )}, selecione abaixo a próxima fonte para os ${formatBRL(
-          candInfo.residuoReais
-        )} restantes.`,
-        { icon: "⚡", duration: 5500 }
+    // 2) Aplica cada portaria complementar (2ª, 3ª, Nª...) em ordem exata de cascata
+    for (const comp of complementaresValidas) {
+      const idxExist = novaLista.findIndex(
+        (p) => p.fonteKey === comp.keySelecionada
       );
-    } else {
-      toast.success(
-        `Rateio aplicado: ${diagLinha.nomeCurtoFonte} zerada (${formatBRL(
-          tetoOrigemCents / 100
-        )}) e diferença de ${formatBRL(
-          excedenteCents / 100
-        )} alocada em ${nomeDestino}!`
-      );
+      if (idxExist >= 0) {
+        const atualCents = Math.round(
+          parseMoedaInput(novaLista[idxExist][campoAlvo]) * 100
+        );
+        novaLista[idxExist][campoAlvo] = numberToMoedaInput(
+          (atualCents + comp.abatidoCents) / 100
+        );
+      } else {
+        novaLista.splice(posInsercao, 0, {
+          fonteKey: comp.keySelecionada,
+          custeioStr: ehCap ? "" : numberToMoedaInput(comp.abatidoCents / 100),
+          capitalStr: ehCap ? numberToMoedaInput(comp.abatidoCents / 100) : "",
+        });
+        posInsercao += 1;
+      }
     }
+
+    return novaLista;
   }
 
   const somaCusteio = parcelas.reduce(
@@ -1286,32 +1468,62 @@ export default function ModalDespesaPdaf({
   const totalNota = somaCusteio + somaCapital;
   const totalNovosArquivos = osFiles.length + nfFiles.length + cpFiles.length;
 
-  async function handleSubmit(e) {
-    e.preventDefault();
+  async function executarPersistenciaDespesa(listaParcelasAlvo = parcelas) {
+    const somaCustAlvo = listaParcelasAlvo.reduce(
+      (acc, p) => acc + parseMoedaInput(p.custeioStr),
+      0
+    );
+    const somaCapAlvo = listaParcelasAlvo.reduce(
+      (acc, p) => acc + parseMoedaInput(p.capitalStr),
+      0
+    );
+    const totalAlvo = somaCustAlvo + somaCapAlvo;
+
+    if (totalAlvo <= 0) {
+      exibirMensagemPremium({
+        tipo: "ALERTA",
+        titulo: "Valor do Lançamento Obrigatório",
+        mensagem:
+          "Informe um valor maior que zero em Custeio e/ou Capital antes de confirmar o lançamento.",
+      });
+      return false;
+    }
+
+    // Bloqueia saldo negativo abrindo obrigatoriamente o Modal Prêmium de Rateio em Cascata!
+    const analiseAlvo = avaliarSaldosParcelasLista(
+      listaParcelasAlvo,
+      opcoesFonte
+    );
+    if (analiseAlvo.temEstouro) {
+      const novoModal = montarEstadoModalRateio(analiseAlvo);
+      if (novoModal) {
+        setModalRateioSaldo(novoModal);
+      }
+      return false;
+    }
+
     if (!compra.trim() || !fornecedor.trim() || !descricaoGeral.trim()) {
-      toast.error("Preencha Compra, Fornecedor e Descrição Geral.");
-      return;
-    }
-    if (totalNota <= 0) {
-      toast.error("Informe um valor maior que zero em Custeio e/ou Capital.");
-      return;
-    }
-    if (temEstouroSaldo) {
-      toast.error(
-        "Saldo insuficiente na fonte selecionada. Selecione abaixo a Portaria/Fonte que cobrirá a diferença para evitar saldo negativo."
-      );
-      return;
+      exibirMensagemPremium({
+        tipo: "ALERTA",
+        titulo: "Campos Obrigatórios Pendentes",
+        mensagem:
+          "Preencha os campos obrigatórios (Compra, Fornecedor e Descrição Geral da Compra) para concluir o salvamento.",
+      });
+      return false;
     }
 
     const rateiosMontados = [];
-    for (const p of parcelas) {
+    for (const p of listaParcelasAlvo) {
       const vc = parseMoedaInput(p.custeioStr);
       const vk = parseMoedaInput(p.capitalStr);
       if (vc + vk <= 0) {
-        toast.error(
-          "Todas as parcelas informadas devem ter valor maior que zero."
-        );
-        return;
+        exibirMensagemPremium({
+          tipo: "ALERTA",
+          titulo: "Parcela sem Valor Informado",
+          mensagem:
+            "Todas as portarias/fontes listadas no lançamento devem ter valor maior que zero. Preencha o valor ou remova a linha em branco.",
+        });
+        return false;
       }
       if (p.fonteKey === "RENDIMENTO") {
         rateiosMontados.push({
@@ -1379,11 +1591,6 @@ export default function ModalDespesaPdaf({
             bodyFinal
           );
         }
-        toast.success(
-          rateiosMontados.length > 1
-            ? `Despesa rateada em ${rateiosMontados.length} fontes atualizada com sucesso!`
-            : "Despesa atualizada com sucesso!"
-        );
       } else {
         const bodyFinal = { ...basePayload, rateios: rateiosMontados };
 
@@ -1399,15 +1606,12 @@ export default function ModalDespesaPdaf({
         } else {
           await api.post("/api/financeiro/pdaf/despesas", bodyFinal);
         }
-        toast.success(
-          rateiosMontados.length > 1
-            ? "Despesa rateada e dossiê registrados com sucesso!"
-            : "Despesa registrada com sucesso!"
-        );
       }
 
+      setModalRateioSaldo(null);
       if (onSalvo) await onSalvo();
       onFechar();
+      return true;
     } catch (err) {
       const respData = err?.response?.data;
       if (
@@ -1423,17 +1627,66 @@ export default function ModalDespesaPdaf({
         if (tiposConflito.has("NOTA_FISCAL")) setNfFiles([]);
         if (tiposConflito.has("COMPROVANTE")) setCpFiles([]);
 
+        setModalRateioSaldo(null);
         setModalDuplicidade({
           aberto: true,
           conflitos: respData.duplicidades,
           cardOrigem: null,
         });
+      } else if (
+        err?.response?.status === 422 &&
+        respData?.code === "SALDO_INSUFICIENTE_FONTE"
+      ) {
+        const abriu = abrirModalRateioInsuficiente();
+        if (!abriu) {
+          exibirMensagemPremium({
+            tipo: "ERRO",
+            titulo: "Saldo Insuficiente na Fonte Selecionada",
+            mensagem:
+              respData?.message ||
+              "O valor informado excede o saldo disponível da portaria selecionada.",
+          });
+        }
       } else {
-        toast.error(respData?.message || "Erro ao salvar despesa.");
+        exibirMensagemPremium({
+          tipo: "ERRO",
+          titulo: "Não Foi Possível Salvar o Lançamento",
+          mensagem: respData?.message || "Erro ao salvar despesa.",
+        });
       }
+      return false;
     } finally {
       setSalvando(false);
     }
+  }
+
+  async function handleConfirmarRateioDoModal({ salvarDireto = false } = {}) {
+    const novasParcelas = construirParcelasPosRateioModal();
+    if (!novasParcelas) return;
+
+    setParcelas(novasParcelas);
+
+    // Verifica se ainda restou estouro em outra natureza/linha (ex.: Custeio resolvido, mas Capital também tinha estouro)
+    const analiseRestante = avaliarSaldosParcelasLista(
+      novasParcelas,
+      opcoesFonte
+    );
+    if (analiseRestante.temEstouro) {
+      const proximoModal = montarEstadoModalRateio(analiseRestante);
+      setModalRateioSaldo(proximoModal);
+      return;
+    }
+
+    setModalRateioSaldo(null);
+
+    if (salvarDireto) {
+      await executarPersistenciaDespesa(novasParcelas);
+    }
+  }
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    await executarPersistenciaDespesa(parcelas);
   }
 
   function renderCardUpload({
@@ -2068,95 +2321,35 @@ export default function ModalDespesaPdaf({
                       </div>
                     </div>
 
-                    {/* Painel Inteligente de Bloqueio Anti-Saldo Negativo & Seleção Direta de Portaria p/ Rateio */}
+                    {/* Chamada compacta que abre o Modal Prêmium de Rateio Inteligente */}
                     {diagLinha?.temEstouroLinha &&
                       diagLinha.estouros.map((bloco) => (
                         <div
                           key={bloco.natureza}
-                          className="rounded-xl bg-rose-50/90 border border-rose-200 p-3 space-y-2"
+                          className="rounded-xl bg-rose-50/90 border border-rose-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2"
                         >
-                          <div className="flex items-start gap-2">
-                            <ShieldExclamationIcon className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
-                            <div className="text-xs text-rose-950 leading-relaxed">
-                              <strong className="font-extrabold">
-                                Saldo insuficiente em {diagLinha.nomeCurtoFonte}{" "}
-                                ({bloco.naturezaLabel}):
-                              </strong>{" "}
+                          <div className="flex items-center gap-2 text-xs text-rose-950">
+                            <ShieldExclamationIcon className="w-4 h-4 text-rose-700 shrink-0" />
+                            <span>
+                              <strong>Saldo insuficiente ({bloco.naturezaLabel}):</strong>{" "}
                               disponível{" "}
-                              <strong>
-                                {formatBRL(bloco.disponivelReais)}
-                              </strong>
-                              {bloco.triLimitadorFuturo
-                                ? ` (já descontado consumo do ${bloco.triLimitadorFuturo}º Trimestre)`
-                                : ""}{" "}
-                              para lançamento de{" "}
-                              <strong>{formatBRL(bloco.informadoReais)}</strong>{" "}
-                              — diferença a ratear:{" "}
+                              <strong>{formatBRL(bloco.disponivelReais)}</strong>{" "}
+                              • faltam{" "}
                               <strong className="underline">
                                 {formatBRL(bloco.excedenteReais)}
                               </strong>
                               .
-                            </div>
+                            </span>
                           </div>
-
-                          {bloco.candidatas.length > 0 ? (
-                            <div className="pl-6 space-y-1.5">
-                              <label className="block text-[11px] font-extrabold text-rose-900">
-                                {bloco.disponivelReais > 0
-                                  ? `Selecione a Portaria / Fonte para ratear ${formatBRL(
-                                      bloco.excedenteReais
-                                    )} (zera ${
-                                      diagLinha.nomeCurtoFonte
-                                    } em ${formatBRL(
-                                      bloco.disponivelReais
-                                    )} e abate a diferença da escolhida):`
-                                  : `Selecione uma Portaria / Fonte com saldo disponível de ${bloco.naturezaLabel}:`}
-                              </label>
-                              <select
-                                value=""
-                                onChange={(e) => {
-                                  if (e.target.value) {
-                                    aplicarRateioInteligente(
-                                      idx,
-                                      bloco.natureza,
-                                      e.target.value
-                                    );
-                                  }
-                                }}
-                                className="w-full rounded-lg border-2 border-amber-400 bg-white px-3 py-2 text-xs font-extrabold text-slate-900 shadow-sm focus:border-amber-600 focus:outline-none cursor-pointer"
-                              >
-                                <option value="">
-                                  ⚡ Selecione a Portaria / Fonte com saldo de{" "}
-                                  {bloco.naturezaLabel} para cobrir{" "}
-                                  {formatBRL(bloco.excedenteReais)}...
-                                </option>
-                                {bloco.candidatas.map((cand) => (
-                                  <option key={cand.key} value={cand.key}>
-                                    {cand.nomeCurto} — Saldo livre:{" "}
-                                    {formatBRL(cand.livreReais)}{" "}
-                                    {cand.cobreIntegral
-                                      ? `(cobre 100% da diferença: ${formatBRL(
-                                          cand.cobertoReais
-                                        )})`
-                                      : `(cobre ${formatBRL(
-                                          cand.cobertoReais
-                                        )}; restarão ${formatBRL(
-                                          cand.residuoReais
-                                        )} p/ próxima fonte)`}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                          ) : (
-                            <div className="pl-6 text-[11px] font-bold text-rose-900 bg-white/80 rounded-lg px-2.5 py-2 border border-rose-200">
-                              Nenhuma outra Portaria ou Rendimento possui saldo
-                              disponível de <strong>{bloco.naturezaLabel}</strong>{" "}
-                              neste trimestre para cobrir os{" "}
-                              <strong>{formatBRL(bloco.excedenteReais)}</strong>{" "}
-                              faltantes. Cadastre a Portaria/Rendimento
-                              correspondente ou revise o valor antes de salvar.
-                            </div>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              abrirModalRateioInsuficiente(idx, bloco.natureza)
+                            }
+                            className="inline-flex items-center gap-1 px-3 py-1 rounded-lg text-[11px] font-extrabold text-white bg-amber-600 hover:bg-amber-700 shadow-sm transition cursor-pointer"
+                          >
+                            ⚡ Selecionar Portaria(s) de Rateio
+                          </button>
                         </div>
                       ))}
                   </div>
@@ -2182,11 +2375,6 @@ export default function ModalDespesaPdaf({
                   • {totalNovosArquivos} arquivo(s) p/ arquivar
                 </span>
               )}
-              {temEstouroSaldo && (
-                <span className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-rose-100 text-rose-800 border border-rose-200">
-                  Bloqueado: saldo insuficiente
-                </span>
-              )}
             </div>
 
             <div className="flex items-center gap-2.5">
@@ -2199,22 +2387,11 @@ export default function ModalDespesaPdaf({
               </button>
               <button
                 type="submit"
-                disabled={salvando || analisando || temEstouroSaldo}
-                title={
-                  temEstouroSaldo
-                    ? "Selecione a Portaria/Fonte de rateio acima para cobrir o saldo insuficiente"
-                    : ""
-                }
-                className={`px-5 py-2 rounded-xl text-sm font-bold text-white shadow-sm transition ${
-                  temEstouroSaldo
-                    ? "bg-rose-500/75 opacity-80 cursor-not-allowed"
-                    : "bg-green-600 hover:bg-green-700 disabled:opacity-50 cursor-pointer"
-                }`}
+                disabled={salvando || analisando}
+                className="px-5 py-2 rounded-xl text-sm font-bold text-white bg-green-600 hover:bg-green-700 disabled:opacity-50 shadow-sm transition cursor-pointer"
               >
                 {salvando
                   ? "Salvando Dossiê..."
-                  : temEstouroSaldo
-                  ? "Saldo Insuficiente — Selecione Rateio"
                   : despesaEdicao
                   ? "Salvar Alterações"
                   : "Confirmar e Registrar Despesa"}
@@ -2610,6 +2787,392 @@ export default function ModalDespesaPdaf({
               </div>
             );
           })()}
+
+        {/* ══════════════════════════════════════════════════════════════════════
+            MODAL PRÊMIUM — SALDO INSUFICIENTE & RATEIO INTELIGENTE EM CASCATA
+            Mantém a 1ª portaria selecionada pelo usuário (zerando seu saldo) e
+            renderiza automaticamente os campos da 2ª, 3ª, Nª portarias até 100%.
+           ══════════════════════════════════════════════════════════════════════ */}
+        {modalRateioSaldo?.aberto && resumoCascataModal && (
+          <div className="fixed inset-0 z-[65] flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
+            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden">
+              {/* Cabeçalho Prêmium */}
+              <div
+                className={`px-5 py-4 text-white flex items-center justify-between shrink-0 ${
+                  resumoCascataModal.coberturaCompleta
+                    ? "bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-600"
+                    : "bg-gradient-to-r from-rose-700 via-rose-600 to-amber-600"
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center shrink-0">
+                    {resumoCascataModal.coberturaCompleta ? (
+                      <CheckCircleIcon className="w-6 h-6 text-white" />
+                    ) : (
+                      <ShieldExclamationIcon className="w-6 h-6 text-white" />
+                    )}
+                  </div>
+                  <div>
+                    <span className="block text-[10px] font-extrabold uppercase tracking-wider text-white/90">
+                      Proteção Contábil PDAF • Rateio Inteligente ({modalRateioSaldo.naturezaLabel})
+                    </span>
+                    <h3 className="text-base font-extrabold leading-tight">
+                      {resumoCascataModal.coberturaCompleta
+                        ? `Rateio 100% Coberto em ${resumoCascataModal.quantidadeFontesAtivas} Fontes`
+                        : "Saldo Insuficiente na Portaria Selecionada"}
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={salvando}
+                  onClick={() => setModalRateioSaldo(null)}
+                  className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer disabled:opacity-50"
+                  title="Fechar"
+                >
+                  <XMarkIcon className="w-4 h-4 text-white" />
+                </button>
+              </div>
+
+              {/* Corpo Rolável do Assistente em Cascata */}
+              <div className="p-5 space-y-4 overflow-y-auto">
+                {/* Mensagem Executiva de Bloqueio Preventivo */}
+                <div className="rounded-xl bg-amber-50/80 border border-amber-200 p-3.5 text-xs text-amber-950 leading-relaxed">
+                  O lançamento de{" "}
+                  <strong>{modalRateioSaldo.naturezaLabel}</strong> no valor de{" "}
+                  <strong>
+                    {formatBRL(resumoCascataModal.valorTotalCents / 100)}
+                  </strong>{" "}
+                  excede o saldo disponível em{" "}
+                  <strong>{resumoCascataModal.fonte1.nome}</strong> (
+                  <strong>
+                    {formatBRL(resumoCascataModal.fonte1.disponivelCents / 100)}
+                  </strong>
+                  {modalRateioSaldo.triLimitadorFuturo
+                    ? ` — já descontado consumo do ${modalRateioSaldo.triLimitadorFuturo}º Trimestre`
+                    : ""}
+                  ). Para impedir saldo negativo, mantivemos a portaria inicial
+                  zerada e habilitamos abaixo a seleção da(s) portaria(s)
+                  complementar(es):
+                </div>
+
+                {/* Painel Resumo em 3 Cards */}
+                <div className="grid grid-cols-3 gap-2.5 text-center">
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-2.5">
+                    <span className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                      Valor do Lançamento
+                    </span>
+                    <strong className="block text-sm sm:text-base font-extrabold text-slate-900 mt-0.5">
+                      {formatBRL(resumoCascataModal.valorTotalCents / 100)}
+                    </strong>
+                  </div>
+
+                  <div className="rounded-xl bg-blue-50/70 border border-blue-200 p-2.5">
+                    <span className="block text-[10px] font-extrabold uppercase tracking-wider text-blue-800">
+                      Total Coberto
+                    </span>
+                    <strong className="block text-sm sm:text-base font-extrabold text-blue-950 mt-0.5">
+                      {formatBRL(resumoCascataModal.totalCobertoCents / 100)}
+                    </strong>
+                  </div>
+
+                  <div
+                    className={`rounded-xl border-2 p-2.5 transition ${
+                      resumoCascataModal.coberturaCompleta
+                        ? "bg-emerald-50 border-emerald-400"
+                        : "bg-rose-50 border-rose-400"
+                    }`}
+                  >
+                    <span
+                      className={`block text-[10px] font-extrabold uppercase tracking-wider ${
+                        resumoCascataModal.coberturaCompleta
+                          ? "text-emerald-800"
+                          : "text-rose-800"
+                      }`}
+                    >
+                      {resumoCascataModal.coberturaCompleta
+                        ? "Diferença Liquidada"
+                        : "Falta Ratear"}
+                    </span>
+                    <strong
+                      className={`block text-sm sm:text-base font-extrabold mt-0.5 ${
+                        resumoCascataModal.coberturaCompleta
+                          ? "text-emerald-950"
+                          : "text-rose-950"
+                      }`}
+                    >
+                      {formatBRL(resumoCascataModal.restanteFinalCents / 100)}
+                    </strong>
+                  </div>
+                </div>
+
+                {/* Pilha de Portarias (1ª Mantida + 2ª, 3ª, Nª em Cascata Automática) */}
+                <div className="space-y-3">
+                  {/* CAMPO #1 — Portaria Original Mantida e Zerada */}
+                  <div className="rounded-xl bg-slate-50 border-2 border-slate-300 p-3.5 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                        1ª Portaria / Fonte (Mantida)
+                      </span>
+                      {resumoCascataModal.fonte1.zerouFonte ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-900 border border-emerald-300">
+                          <CheckCircleIcon className="w-3.5 h-3.5" />
+                          Saldo da portaria zerado (R$ 0,00)
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300">
+                          Sem saldo disponível em {modalRateioSaldo.naturezaLabel}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <div className="text-xs sm:text-sm font-extrabold text-slate-900">
+                        {resumoCascataModal.fonte1.nome}
+                      </div>
+                      <div className="text-right">
+                        <span className="block text-[10px] font-bold uppercase text-slate-500">
+                          Valor Abatido desta Fonte
+                        </span>
+                        <strong className="text-sm font-extrabold text-blue-950">
+                          {formatBRL(resumoCascataModal.fonte1.abatidoCents / 100)}
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* CAMPOS #2, #3, #N — Renderizados Automaticamente em Cascata */}
+                  {resumoCascataModal.camposComplementares.map((campo) => (
+                    <div
+                      key={campo.slotIdx}
+                      className={`rounded-xl p-3.5 space-y-2.5 transition ${
+                        campo.keySelecionada
+                          ? "bg-emerald-50/50 border-2 border-emerald-300"
+                          : "bg-amber-50/50 border-2 border-amber-400 shadow-sm"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="text-[11px] font-extrabold uppercase tracking-wider text-slate-800">
+                          {campo.numeroOrdem}ª Portaria / Fonte Pagadora *
+                        </label>
+                        {campo.keySelecionada ? (
+                          campo.zerouFonte ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-900 border border-emerald-300">
+                              <CheckCircleIcon className="w-3.5 h-3.5" />
+                              Saldo desta fonte também zerado
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-100 text-blue-900 border border-blue-300">
+                              <CheckCircleIcon className="w-3.5 h-3.5" />
+                              Cobre 100% do saldo restante
+                            </span>
+                          )
+                        ) : (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-900 border border-rose-300">
+                            Cobrir {formatBRL(campo.restanteAntesCents / 100)} de{" "}
+                            {modalRateioSaldo.naturezaLabel}
+                          </span>
+                        )}
+                      </div>
+
+                      {campo.opcoesDisponiveis.length > 0 ? (
+                        <>
+                          <select
+                            value={campo.keySelecionada}
+                            onChange={(e) =>
+                              selecionarFonteNoModalRateio(
+                                campo.slotIdx,
+                                e.target.value
+                              )
+                            }
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs sm:text-sm font-extrabold text-slate-900 shadow-sm focus:border-blue-600 focus:outline-none cursor-pointer"
+                          >
+                            <option value="">
+                              Selecione a {campo.numeroOrdem}ª Portaria / Fonte com
+                              saldo de {modalRateioSaldo.naturezaLabel}...
+                            </option>
+                            {campo.opcoesDisponiveis.map((opt) => (
+                              <option key={opt.key} value={opt.key}>
+                                {opt.nome} — Disp.: {formatBRL(opt.livreReais)}{" "}
+                                {opt.cobreRestante
+                                  ? `(abate ${formatBRL(opt.abateReais)} • cobre 100%)`
+                                  : `(abate ${formatBRL(
+                                      opt.abateReais
+                                    )} • restarão ${formatBRL(
+                                      opt.faltaDepoisReais
+                                    )} p/ ${campo.numeroOrdem + 1}ª fonte)`}
+                              </option>
+                            ))}
+                          </select>
+
+                          {campo.keySelecionada && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                              <span className="text-slate-600 font-semibold">
+                                Saldo remanescente na fonte após esta compra:{" "}
+                                <strong className="text-slate-900">
+                                  {formatBRL(campo.sobraFonteCents / 100)}
+                                </strong>
+                              </span>
+                              <span className="font-extrabold text-emerald-900">
+                                Abatido:{" "}
+                                {formatBRL(campo.abatidoCents / 100)}
+                              </span>
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-950 font-semibold leading-relaxed">
+                          Não há mais nenhuma Portaria, Emenda ou Rendimento com
+                          saldo disponível de{" "}
+                          <strong>{modalRateioSaldo.naturezaLabel}</strong> neste
+                          trimestre para cobrir os{" "}
+                          <strong>
+                            {formatBRL(campo.restanteAntesCents / 100)}
+                          </strong>{" "}
+                          restantes. Volte para revisar o valor ou cadastre a
+                          Portaria/Rendimento correspondente antes de lançar.
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Rodapé de Ação do Modal Prêmium */}
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={salvando}
+                  onClick={() => setModalRateioSaldo(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 transition cursor-pointer disabled:opacity-50"
+                >
+                  Voltar e Revisar Valor
+                </button>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!resumoCascataModal.coberturaCompleta || salvando}
+                    onClick={() =>
+                      handleConfirmarRateioDoModal({ salvarDireto: false })
+                    }
+                    className="px-3.5 py-2 rounded-xl text-xs font-extrabold text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-300 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                  >
+                    Aplicar no Formulário
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!resumoCascataModal.coberturaCompleta || salvando}
+                    onClick={() =>
+                      handleConfirmarRateioDoModal({ salvarDireto: true })
+                    }
+                    className="px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm transition cursor-pointer"
+                  >
+                    {salvando
+                      ? "Salvando Rateio..."
+                      : despesaEdicao
+                      ? "Confirmar Rateio e Salvar Alterações"
+                      : "Confirmar Rateio e Registrar Despesa"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ══════════════════════════════════════════════════════════════════════
+            MINI-MODAL PRÊMIUM — MENSAGENS, ALERTAS E CONFIRMAÇÕES DO MÓDULO
+            Substitui 100% dos alertas padrão de navegador e toasts de erro.
+           ══════════════════════════════════════════════════════════════════════ */}
+        {modalMensagemPremium?.aberto && (
+          <div className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4">
+            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+              <div
+                className={`px-5 py-4 text-white flex items-center justify-between ${
+                  modalMensagemPremium.tipo === "ERRO"
+                    ? "bg-gradient-to-r from-rose-700 via-rose-600 to-red-600"
+                    : modalMensagemPremium.tipo === "SUCESSO"
+                    ? "bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-600"
+                    : "bg-gradient-to-r from-amber-600 via-amber-500 to-orange-500"
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center shrink-0">
+                    {modalMensagemPremium.tipo === "ERRO" ? (
+                      <ShieldExclamationIcon className="w-6 h-6 text-white" />
+                    ) : modalMensagemPremium.tipo === "SUCESSO" ? (
+                      <CheckCircleIcon className="w-6 h-6 text-white" />
+                    ) : (
+                      <InformationCircleIcon className="w-6 h-6 text-white" />
+                    )}
+                  </div>
+                  <div>
+                    <span className="block text-[10px] font-extrabold uppercase tracking-wider text-white/90">
+                      Gestão Financeira PDAF
+                    </span>
+                    <h3 className="text-base font-extrabold leading-tight">
+                      {modalMensagemPremium.titulo}
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalMensagemPremium(null)}
+                  className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                  title="Fechar"
+                >
+                  <XMarkIcon className="w-4 h-4 text-white" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                  {modalMensagemPremium.mensagem}
+                </p>
+
+                {modalMensagemPremium.modo === "CONFIRMACAO" ? (
+                  <div className="flex items-center justify-end gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setModalMensagemPremium(null)}
+                      className="px-4 py-2 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 transition cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const fn = modalMensagemPremium.onConfirmar;
+                        setModalMensagemPremium(null);
+                        if (fn) await fn();
+                      }}
+                      className="px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-rose-600 hover:bg-rose-700 shadow-sm transition cursor-pointer"
+                    >
+                      {modalMensagemPremium.textoConfirmar || "Confirmar"}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setModalMensagemPremium(null)}
+                      className={`w-full py-2.5 px-4 rounded-xl text-xs font-extrabold text-white shadow-sm transition cursor-pointer ${
+                        modalMensagemPremium.tipo === "ERRO"
+                          ? "bg-rose-600 hover:bg-rose-700"
+                          : modalMensagemPremium.tipo === "SUCESSO"
+                          ? "bg-emerald-600 hover:bg-emerald-700"
+                          : "bg-amber-600 hover:bg-amber-700"
+                      }`}
+                    >
+                      Entendi
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

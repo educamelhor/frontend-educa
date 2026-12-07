@@ -544,7 +544,12 @@ export default function ModalDespesaPdaf({
     }
     sessaoInicializadaRef.current = chaveSessao;
 
-    const defaultKey = opcoesFonte[0]?.key || "RENDIMENTO";
+    const opcoesComSaldo = opcoesFonte.filter(
+      (o) =>
+        Number(o.saldo_custeio || 0) > 0 || Number(o.saldo_capital || 0) > 0
+    );
+    const defaultKey =
+      opcoesComSaldo[0]?.key || opcoesFonte[0]?.key || "RENDIMENTO";
 
     setOsFiles([]);
     setNfFiles([]);
@@ -604,9 +609,14 @@ export default function ModalDespesaPdaf({
       setDocsSalvos([]);
 
       if (modoRateioInicial && opcoesFonte.length >= 2) {
+        const key1 = defaultKey;
+        const key2 =
+          opcoesComSaldo.find((o) => o.key !== key1)?.key ||
+          opcoesFonte.find((o) => o.key !== key1)?.key ||
+          opcoesFonte[1].key;
         setParcelas([
-          { fonteKey: opcoesFonte[0].key, custeioStr: "", capitalStr: "" },
-          { fonteKey: opcoesFonte[1].key, custeioStr: "", capitalStr: "" },
+          { fonteKey: key1, custeioStr: "", capitalStr: "" },
+          { fonteKey: key2, custeioStr: "", capitalStr: "" },
         ]);
       } else {
         setParcelas([{ fonteKey: defaultKey, custeioStr: "", capitalStr: "" }]);

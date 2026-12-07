@@ -429,33 +429,50 @@ export default function PdafPage() {
     : MODULOS_TRIMESTRE;
 
   function renderizarSeloOrigemLinha(l) {
+    const zeradaNesteTrimestre =
+      Math.round(Number(l.saldo_total || 0) * 100) === 0 &&
+      Math.round(
+        (Number(l.credito_custeio || 0) + Number(l.credito_capital || 0)) * 100
+      ) > 0;
+
+    let seloOrigem = null;
     if (l.origem_credito?.startsWith("SALDO_TRI_")) {
-      return (
+      seloOrigem = (
         <span className="text-[10px] font-bold text-blue-700 block">
           ↩ Saldo transportado do {trimestreSelecionado - 1}º Trimestre
         </span>
       );
-    }
-    if (l.origem_credito?.startsWith("SALDO_ANO_")) {
+    } else if (l.origem_credito?.startsWith("SALDO_ANO_")) {
       const anoAnt = l.ano_transporte_origem || exercicio - 1;
-      return (
+      seloOrigem = (
         <span className="text-[10px] font-bold text-indigo-700 block">
           ↩ Saldo transportado automaticamente do Exercício {anoAnt}
         </span>
       );
-    }
-    if (
+    } else if (
       l.origem_credito === "REPROGRAMADO_2024" ||
       l.origem_credito === "REPROGRAMADO_ANO_ANTERIOR"
     ) {
-      return (
+      seloOrigem = (
         <span className="text-[10px] font-bold text-amber-700 block">
           ↩ Saldo reprogramado de 2024
           {l.data_portaria ? ` • Portaria de ${formatDataBR(l.data_portaria)}` : ""}
         </span>
       );
     }
-    return null;
+
+    if (!seloOrigem && !zeradaNesteTrimestre) return null;
+
+    return (
+      <>
+        {seloOrigem}
+        {zeradaNesteTrimestre && (
+          <span className="text-[10px] font-extrabold text-emerald-700 block mt-0.5">
+            ✓ Saldo zerado neste trimestre (encerrada para os próximos trimestres)
+          </span>
+        )}
+      </>
+    );
   }
 
   return (

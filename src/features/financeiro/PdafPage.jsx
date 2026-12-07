@@ -696,17 +696,17 @@ export default function PdafPage() {
               {
                 titulo: "SALDO EMENDA PARLAMENTAR",
                 valor: dadosTri.saldos_topo?.emenda,
-                cor: "text-violet-900",
+                cor: "text-blue-900",
               },
               {
                 titulo: "SALDO RENDIMENTO",
                 valor: dadosTri.saldos_topo?.rendimento,
-                cor: "text-amber-800",
+                cor: "text-blue-900",
               },
               {
                 titulo: "SALDO TOTAL RECURSOS",
                 valor: dadosTri.saldos_topo?.total_recursos,
-                cor: "text-emerald-800",
+                cor: "text-blue-900",
                 destaque: true,
               },
             ].map((c, idx) => (

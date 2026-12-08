@@ -388,7 +388,7 @@ function RequireModulo({ modulo, children }) {
 export default function App() {
   return (
     <BrowserRouter>
-      <Toaster position="top-right" />
+      <Toaster position="top-right" containerStyle={{ zIndex: 99999 }} />
       <Routes>
         {/* Rotas públicas */}
         <Route path="/" element={<LandingPage />} />

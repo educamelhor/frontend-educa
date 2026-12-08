@@ -6,8 +6,9 @@
 // - Selo Visual Oficial de Lote Fundador (R$ 15 Mensal / R$ 70 Semestral / R$ 120 Anual)
 // ============================================================================
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
+import { toast } from "react-hot-toast";
 import api from "../../services/api";
 
 function formatBRL(v) {
@@ -58,11 +59,15 @@ export default function ContabilidadeCarteira({ abaForcada = null }) {
   const [filtroRegionalCat, setFiltroRegionalCat] = useState("todas");
   const [selecionadasIds, setSelecionadasIds] = useState(new Set());
   const [gerandoCheckout, setGerandoCheckout] = useState(false);
+  const [erroModalVincular, setErroModalVincular] = useState("");
 
   // Modal Pagamento PIX / Boleto Asaas
   const [modalPagamento, setModalPagamento] = useState(null); // fatura
   const [copiadoPix, setCopiadoPix] = useState(false);
   const [verificandoPix, setVerificandoPix] = useState(false);
+  const [avisoModalPagamento, setAvisoModalPagamento] = useState(null); // { texto, tipo: 'erro' | 'ok' | 'info' }
+  const [pixConfirmadoAuto, setPixConfirmadoAuto] = useState(false);
+  const pollingInFlightRef = useRef(false);
 
   useEffect(() => {
     if (abaForcada) setAbaAtiva(abaForcada);
@@ -99,8 +104,16 @@ export default function ContabilidadeCarteira({ abaForcada = null }) {
     carregarCarteira();
   }, [carregarCarteira]);
 
+  const abrirModalPagamentoLimpo = useCallback((fatura) => {
+    setCopiadoPix(false);
+    setAvisoModalPagamento(null);
+    setPixConfirmadoAuto(false);
+    setModalPagamento(fatura);
+  }, []);
+
   const abrirModalVincular = async (preSelecionadas = []) => {
     setModalVincular(true);
+    setErroModalVincular("");
     setBuscaCatalogo("");
     setFiltroTipoCat("todas");
     setFiltroRegionalCat("todas");
@@ -110,7 +123,8 @@ export default function ContabilidadeCarteira({ abaForcada = null }) {
       const { data } = await api.get("/api/contabilidade/catalogo-unidades");
       setCatalogo(Array.isArray(data?.catalogo) ? data.catalogo : []);
     } catch {
-      notificar("Erro ao carregar catálogo oficial de escolas e CREs.", "erro");
+      setErroModalVincular("Erro ao carregar catálogo oficial de escolas e CREs.");
+      toast.error("Erro ao carregar catálogo oficial de escolas e CREs.");
     } finally {
       setLoadingCatalogo(false);
     }
@@ -125,7 +139,7 @@ export default function ContabilidadeCarteira({ abaForcada = null }) {
           (f.itens || []).some((it) => Number(it.escola_id) === Number(unidade.escola_id))
       );
       if (fatPendente) {
-        setModalPagamento(fatPendente);
+        abrirModalPagamentoLimpo(fatPendente);
       } else {
         abrirModalVincular([unidade.escola_id]);
       }
@@ -204,6 +218,7 @@ export default function ContabilidadeCarteira({ abaForcada = null }) {
 
   const confirmarCheckoutVinculos = async () => {
     if (selecionadasIds.size === 0) return;
+    setErroModalVincular("");
     setGerandoCheckout(true);
     try {
       const { data } = await api.post("/api/contabilidade/checkout-vinculos", {
@@ -213,44 +228,89 @@ export default function ContabilidadeCarteira({ abaForcada = null }) {
       setModalVincular(false);
       await carregarCarteira();
       if (data?.cortesia_aplicada) {
+        toast.success(data.message || "Unidades ativadas com sucesso!");
         notificar(data.message || "Unidades ativadas com sucesso!");
       } else if (data?.fatura) {
-        setCopiadoPix(false);
-        setModalPagamento(data.fatura);
-        notificar("Cobrança gerada! Conclua o PIX para liberar o acesso imediato.");
+        abrirModalPagamentoLimpo(data.fatura);
       }
     } catch (err) {
-      notificar(
-        `❌ ${err?.response?.data?.message || "Não foi possível concluir o vínculo."}`,
-        "erro"
-      );
+      const msgErro =
+        err?.response?.data?.message || "Não foi possível concluir o vínculo.";
+      setErroModalVincular(msgErro);
+      toast.error(msgErro);
     } finally {
       setGerandoCheckout(false);
     }
   };
 
-  const verificarPagamentoAgora = async (faturaId) => {
-    setVerificandoPix(true);
-    try {
-      const { data } = await api.post(
-        `/api/contabilidade/faturas/${faturaId}/verificar-pagamento`
-      );
-      if (data?.pago) {
-        notificar(data.message || "✅ Pagamento confirmado e unidades liberadas!");
-        setModalPagamento(null);
-        carregarCarteira();
-      } else {
-        notificar(data?.message || "Aguardando compensação bancária...", "erro");
+  const verificarPagamentoAgora = useCallback(
+    async (faturaId, { silencioso = false } = {}) => {
+      if (!faturaId) return;
+      if (silencioso && pollingInFlightRef.current) return;
+      pollingInFlightRef.current = true;
+      if (!silencioso) {
+        setVerificandoPix(true);
+        setAvisoModalPagamento(null);
       }
-    } catch (err) {
-      notificar(
-        err?.response?.data?.message || "Erro ao verificar pagamento no banco.",
-        "erro"
-      );
-    } finally {
-      setVerificandoPix(false);
-    }
-  };
+
+      try {
+        const { data } = await api.post(
+          `/api/contabilidade/faturas/${faturaId}/verificar-pagamento`
+        );
+        if (data?.pago) {
+          setPixConfirmadoAuto(true);
+          setAvisoModalPagamento({
+            tipo: "ok",
+            texto:
+              data.message ||
+              "✅ Pagamento PIX confirmado! Liberando unidades automaticamente...",
+          });
+          toast.success(
+            data.message || "Pagamento PIX confirmado e unidades liberadas!"
+          );
+          await carregarCarteira();
+          setTimeout(() => {
+            setModalPagamento(null);
+            setPixConfirmadoAuto(false);
+            setAvisoModalPagamento(null);
+          }, 1200);
+        } else if (!silencioso) {
+          const textoPendente =
+            data?.message ||
+            "Ainda não identificamos a compensação no banco. Efetue o PIX e aguarde alguns segundos.";
+          setAvisoModalPagamento({ tipo: "erro", texto: textoPendente });
+          toast.error(textoPendente);
+        }
+      } catch (err) {
+        if (!silencioso) {
+          const textoFalha =
+            err?.response?.data?.message ||
+            "Erro ao consultar confirmação bancária.";
+          setAvisoModalPagamento({ tipo: "erro", texto: textoFalha });
+          toast.error(textoFalha);
+        }
+      } finally {
+        pollingInFlightRef.current = false;
+        if (!silencioso) setVerificandoPix(false);
+      }
+    },
+    [carregarCarteira]
+  );
+
+  // Monitoramento automático em tempo real (padrão NaturaCondo):
+  // Enquanto o modal do QR Code PIX estiver aberto, verifica a cada 4s e fecha sozinho ao compensar!
+  useEffect(() => {
+    const fatId = modalPagamento?.id;
+    const st = String(modalPagamento?.status || "PENDENTE").toUpperCase();
+    if (!fatId || st === "PAGO" || pixConfirmadoAuto) return undefined;
+
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      verificarPagamentoAgora(fatId, { silencioso: true });
+    }, 4000);
+
+    return () => clearInterval(timer);
+  }, [modalPagamento?.id, modalPagamento?.status, pixConfirmadoAuto, verificarPagamentoAgora]);
 
   const unidadesFiltradas = useMemo(() => {
     const lista = dados?.unidades || [];
@@ -358,7 +418,7 @@ export default function ContabilidadeCarteira({ abaForcada = null }) {
           </div>
           <button
             type="button"
-            onClick={() => setModalPagamento(faturasPendentes[0])}
+            onClick={() => abrirModalPagamentoLimpo(faturasPendentes[0])}
             className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold shrink-0"
           >
             Pagar Agora ({formatBRL(faturasPendentes[0].valor_total)})
@@ -681,10 +741,7 @@ export default function ContabilidadeCarteira({ abaForcada = null }) {
                     {["PENDENTE", "VENCIDA"].includes(f.status) && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setCopiadoPix(false);
-                          setModalPagamento(f);
-                        }}
+                        onClick={() => abrirModalPagamentoLimpo(f)}
                         className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold"
                       >
                         PIX / Boleto
@@ -876,6 +933,12 @@ export default function ContabilidadeCarteira({ abaForcada = null }) {
               )}
             </div>
 
+            {erroModalVincular && (
+              <div className="mx-6 mb-2 p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-800">
+                ❌ {erroModalVincular}
+              </div>
+            )}
+
             {/* 4) Rodapé Resumo Consolidado */}
             <div className="px-6 py-4 border-t border-slate-200 bg-slate-900 text-white rounded-b-2xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
@@ -959,74 +1022,109 @@ export default function ContabilidadeCarteira({ abaForcada = null }) {
               )}
             </div>
 
-            {modalPagamento.pix_qrcode_base64 ? (
-              <div className="space-y-3 text-center">
-                <img
-                  src={`data:image/png;base64,${modalPagamento.pix_qrcode_base64}`}
-                  alt="QR Code PIX Oficial"
-                  className="w-48 h-48 mx-auto rounded-xl border border-slate-200 p-2 bg-white"
-                />
-                {modalPagamento.pix_copia_cola && (
-                  <div className="space-y-2">
-                    <div className="p-2.5 rounded-xl bg-slate-100 border border-slate-200 text-[11px] font-mono break-all text-slate-700 max-h-20 overflow-y-auto">
-                      {modalPagamento.pix_copia_cola}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(modalPagamento.pix_copia_cola);
-                        setCopiadoPix(true);
-                        setTimeout(() => setCopiadoPix(false), 5000);
-                      }}
-                      className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold"
-                    >
-                      {copiadoPix ? "✓ Código PIX Copiado!" : "📋 Copiar PIX Copia e Cola"}
-                    </button>
-                  </div>
-                )}
+            {pixConfirmadoAuto ? (
+              <div className="p-6 rounded-2xl bg-emerald-50 border-2 border-emerald-400 text-center space-y-2">
+                <div className="text-3xl">✅</div>
+                <div className="text-base font-extrabold text-emerald-900">
+                  Pagamento PIX Reconhecido Automaticamente!
+                </div>
+                <div className="text-xs text-emerald-700 font-semibold">
+                  Suas unidades já foram liberadas na carteira.
+                </div>
               </div>
             ) : (
-              <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
-                {modalPagamento.invoice_url
-                  ? "Clique em Abrir Fatura / Boleto abaixo para visualizar o QR Code PIX e o Boleto Registrado."
-                  : "Fatura registrada no sistema. Aguardando emissão do link bancário ou confirmação pelo administrador."}
-              </div>
-            )}
-
-            {modalPagamento.boleto_linha_digitavel && (
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                <div className="text-[11px] font-bold text-slate-500 uppercase">
-                  Linha Digitável Boleto Registrado (FEBRABAN)
+              <>
+                <div className="px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-2.5 text-xs text-emerald-900 font-semibold">
+                  <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 animate-ping shrink-0" />
+                  <span>
+                    Reconhecimento automático ativo: ao pagar o PIX no celular, esta janela confirma e fecha sozinha em segundos.
+                  </span>
                 </div>
-                <div className="text-xs font-mono text-slate-800 break-all">
-                  {modalPagamento.boleto_linha_digitavel}
+
+                {modalPagamento.pix_qrcode_base64 ? (
+                  <div className="space-y-3 text-center">
+                    <img
+                      src={`data:image/png;base64,${modalPagamento.pix_qrcode_base64}`}
+                      alt="QR Code PIX Oficial"
+                      className="w-48 h-48 mx-auto rounded-xl border border-slate-200 p-2 bg-white"
+                    />
+                    {modalPagamento.pix_copia_cola && (
+                      <div className="space-y-2">
+                        <div className="p-2.5 rounded-xl bg-slate-100 border border-slate-200 text-[11px] font-mono break-all text-slate-700 max-h-20 overflow-y-auto">
+                          {modalPagamento.pix_copia_cola}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(modalPagamento.pix_copia_cola);
+                            setCopiadoPix(true);
+                            toast.success("Código PIX Copia e Cola copiado!");
+                            setTimeout(() => setCopiadoPix(false), 5000);
+                          }}
+                          className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold"
+                        >
+                          {copiadoPix ? "✓ Código PIX Copiado!" : "📋 Copiar PIX Copia e Cola"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                    {modalPagamento.invoice_url
+                      ? "Clique em Abrir Fatura / Boleto abaixo para visualizar o QR Code PIX e o Boleto Registrado."
+                      : "Fatura registrada no sistema. Aguardando emissão do link bancário ou confirmação pelo administrador."}
+                  </div>
+                )}
+
+                {modalPagamento.boleto_linha_digitavel && (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                    <div className="text-[11px] font-bold text-slate-500 uppercase">
+                      Linha Digitável Boleto Registrado (FEBRABAN)
+                    </div>
+                    <div className="text-xs font-mono text-slate-800 break-all">
+                      {modalPagamento.boleto_linha_digitavel}
+                    </div>
+                  </div>
+                )}
+
+                {avisoModalPagamento && (
+                  <div
+                    className={`p-3 rounded-xl border text-xs font-bold ${
+                      avisoModalPagamento.tipo === "ok"
+                        ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                        : "bg-red-50 border-red-300 text-red-800"
+                    }`}
+                  >
+                    {avisoModalPagamento.tipo === "ok" ? "✅ " : "⚠️ "}
+                    {avisoModalPagamento.texto}
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+                  {(modalPagamento.boleto_url || modalPagamento.invoice_url) && (
+                    <a
+                      href={modalPagamento.boleto_url || modalPagamento.invoice_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex-1 py-2.5 px-4 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-extrabold text-center"
+                    >
+                      📄 Abrir Boleto / Fatura
+                    </a>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={verificandoPix}
+                    onClick={() => verificarPagamentoAgora(modalPagamento.id, { silencioso: false })}
+                    className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold disabled:opacity-50"
+                  >
+                    {verificandoPix
+                      ? "Consultando banco..."
+                      : "🔄 Já paguei — Liberar Unidades Agora"}
+                  </button>
                 </div>
-              </div>
+              </>
             )}
-
-            <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
-              {(modalPagamento.boleto_url || modalPagamento.invoice_url) && (
-                <a
-                  href={modalPagamento.boleto_url || modalPagamento.invoice_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex-1 py-2.5 px-4 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-extrabold text-center"
-                >
-                  📄 Abrir Boleto / Fatura
-                </a>
-              )}
-
-              <button
-                type="button"
-                disabled={verificandoPix}
-                onClick={() => verificarPagamentoAgora(modalPagamento.id)}
-                className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold disabled:opacity-50"
-              >
-                {verificandoPix
-                  ? "Consultando banco..."
-                  : "🔄 Já paguei — Liberar Unidades Agora"}
-              </button>
-            </div>
           </div>
         </div>
       )}

@@ -1,5 +1,6 @@
 // src/features/plataforma/PlataformaContadores.jsx
 import React, { useState, useEffect, useMemo, useCallback } from "react";
+import { toast } from "react-hot-toast";
 import api from "../../services/api";
 
 function formatBRL(v) {
@@ -9,14 +10,36 @@ function formatBRL(v) {
   });
 }
 
+function maskCpf(val) {
+  const d = String(val || "").replace(/\D/g, "").slice(0, 11);
+  if (d.length <= 3) return d;
+  if (d.length <= 6) return `${d.slice(0, 3)}.${d.slice(3)}`;
+  if (d.length <= 9) return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6)}`;
+  return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9, 11)}`;
+}
+
+function maskCnpj(val) {
+  const d = String(val || "").replace(/\D/g, "").slice(0, 14);
+  if (d.length <= 2) return d;
+  if (d.length <= 5) return `${d.slice(0, 2)}.${d.slice(2)}`;
+  if (d.length <= 8) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5)}`;
+  if (d.length <= 12) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8)}`;
+  return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12, 14)}`;
+}
+
+function maskTelefone(val) {
+  const d = String(val || "").replace(/\D/g, "").slice(0, 11);
+  if (!d) return "";
+  if (d.length <= 2) return `(${d}`;
+  if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
+  if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7, 11)}`;
+}
+
 function formatDoc(doc) {
   const d = String(doc || "").replace(/\D/g, "");
-  if (d.length === 11) {
-    return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`;
-  }
-  if (d.length === 14) {
-    return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
-  }
+  if (d.length === 11) return maskCpf(d);
+  if (d.length === 14) return maskCnpj(d);
   return doc || "—";
 }
 
@@ -31,6 +54,8 @@ export default function PlataformaContadores() {
   // Modal Criar / Editar Escritório
   const [modalForm, setModalForm] = useState(null); // { modo: 'criar' | 'editar', escritorio? }
   const [salvando, setSalvando] = useState(false);
+  const [erroForm, setErroForm] = useState("");
+  const [ultimoConviteBanner, setUltimoConviteBanner] = useState(null);
   const [fTipoPessoa, setFTipoPessoa] = useState("PJ");
   const [fNomeExibicao, setFNomeExibicao] = useState("");
   const [fRazaoSocial, setFRazaoSocial] = useState("");
@@ -129,6 +154,7 @@ export default function PlataformaContadores() {
   }, [escritorios]);
 
   const abrirCriar = () => {
+    setErroForm("");
     setFTipoPessoa("PJ");
     setFNomeExibicao("");
     setFRazaoSocial("");
@@ -149,18 +175,19 @@ export default function PlataformaContadores() {
   };
 
   const abrirEditar = (esc) => {
+    setErroForm("");
     setFTipoPessoa(esc.tipo_pessoa || "PJ");
     setFNomeExibicao(esc.nome_exibicao || "");
     setFRazaoSocial(esc.razao_social || "");
     setFCpfCnpj(formatDoc(esc.cpf_cnpj));
     setFCrc(esc.crc_registro || "");
     setFCrcUf(esc.crc_uf || "DF");
-    setFTelefone(esc.telefone || "");
+    setFTelefone(maskTelefone(esc.telefone || ""));
     setFCidade(esc.cidade || "Brasília");
     setFEstado(esc.estado || "DF");
     setFCiclo(esc.ciclo_preferido || "MENSAL");
     setFContadorNome(esc.contador_nome || "");
-    setFContadorCpf(formatDoc(esc.contador_cpf));
+    setFContadorCpf(maskCpf(esc.contador_cpf || ""));
     setFContadorEmail(esc.contador_email || esc.email_cobranca || "");
     setFCortesia(Boolean(esc.cortesia_ceo));
     setFCortesiaAte(esc.cortesia_ate_iso || "");
@@ -170,6 +197,7 @@ export default function PlataformaContadores() {
 
   const salvarEscritorio = async (e) => {
     e.preventDefault();
+    setErroForm("");
     setSalvando(true);
     try {
       const payload = {
@@ -194,21 +222,28 @@ export default function PlataformaContadores() {
 
       if (modalForm?.modo === "editar") {
         await api.put(`/api/plataforma/contadores/${modalForm.escritorio.id}`, payload);
-        notificar("✅ Escritório contábil atualizado!");
         setModalForm(null);
+        toast.success("Escritório contábil atualizado!");
+        notificar("✅ Escritório contábil atualizado!");
       } else {
         const { data } = await api.post("/api/plataforma/contadores", payload);
+        // Fecha o modal imediatamente sem abrir segundo modal bloqueante
         setModalForm(null);
         setCopiado(false);
-        setModalConvite(data);
-        notificar("✅ Contador pré-cadastrado! Envie o link de ativação.");
+        setUltimoConviteBanner(data);
+        toast.success("Contador pré-cadastrado com sucesso!");
+        notificar(
+          data?.email_convite_enviado
+            ? `✅ ${data.nome} pré-cadastrado(a) e convite enviado automaticamente para ${data.email}!`
+            : `✅ ${data.nome} pré-cadastrado(a) com sucesso!`
+        );
       }
       carregarDados();
     } catch (err) {
-      notificar(
-        `❌ ${err?.response?.data?.message || "Erro ao salvar escritório contábil."}`,
-        "erro"
-      );
+      const textoErro =
+        err?.response?.data?.message || "Erro ao salvar escritório contábil.";
+      setErroForm(textoErro);
+      toast.error(textoErro);
     } finally {
       setSalvando(false);
     }
@@ -391,6 +426,51 @@ export default function PlataformaContadores() {
           }`}
         >
           {msg.texto}
+        </div>
+      )}
+
+      {ultimoConviteBanner?.convite_token && (
+        <div className="p-3.5 rounded-xl bg-indigo-50 border border-indigo-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="text-xs text-indigo-950">
+            <strong>🔑 Link de ativação pronto para {ultimoConviteBanner.nome}:</strong>{" "}
+            {ultimoConviteBanner.email_convite_enviado
+              ? `enviado por e-mail para ${ultimoConviteBanner.email}.`
+              : `vinculado ao e-mail ${ultimoConviteBanner.email}.`}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const url = `${window.location.origin}/ativar-diretor?token=${ultimoConviteBanner.convite_token}`;
+                navigator.clipboard?.writeText(url);
+                toast.success("Link de ativação copiado!");
+              }}
+              className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+            >
+              📋 Copiar Link
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const url = `${window.location.origin}/ativar-diretor?token=${ultimoConviteBanner.convite_token}`;
+                const txt =
+                  `Olá, ${ultimoConviteBanner.nome || ""}! Seu escritório (${ultimoConviteBanner.escritorio_nome || "Contabilidade"}) ` +
+                  `foi pré-cadastrado no portal Educa.Melhor.\n\nAtive sua conta pelo link abaixo (o código OTP será enviado para ${ultimoConviteBanner.email}):\n${url}`;
+                window.open(`https://wa.me/?text=${encodeURIComponent(txt)}`, "_blank", "noopener,noreferrer");
+              }}
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+            >
+              📲 WhatsApp
+            </button>
+            <button
+              type="button"
+              onClick={() => setUltimoConviteBanner(null)}
+              className="px-2 py-1 text-slate-400 hover:text-slate-600 font-bold"
+              title="Fechar aviso"
+            >
+              ×
+            </button>
+          </div>
         </div>
       )}
 
@@ -645,7 +725,13 @@ export default function PlataformaContadores() {
                   </label>
                   <select
                     value={fTipoPessoa}
-                    onChange={(e) => setFTipoPessoa(e.target.value)}
+                    onChange={(e) => {
+                      const novoTipo = e.target.value;
+                      setFTipoPessoa(novoTipo);
+                      setFCpfCnpj((atual) =>
+                        novoTipo === "PJ" ? maskCnpj(atual) : maskCpf(atual)
+                      );
+                    }}
                     className="w-full px-3 py-2 text-sm text-slate-900 border border-slate-300 rounded-xl"
                   >
                     <option value="PJ">PJ — Escritório (CNPJ)</option>
@@ -675,8 +761,17 @@ export default function PlataformaContadores() {
                   <input
                     type="text"
                     required
+                    inputMode="numeric"
+                    maxLength={fTipoPessoa === "PJ" ? 18 : 14}
                     value={fCpfCnpj}
-                    onChange={(e) => setFCpfCnpj(e.target.value)}
+                    onChange={(e) => {
+                      const mascarado =
+                        fTipoPessoa === "PJ"
+                          ? maskCnpj(e.target.value)
+                          : maskCpf(e.target.value);
+                      setFCpfCnpj(mascarado);
+                      if (fTipoPessoa === "PF") setFContadorCpf(mascarado);
+                    }}
                     placeholder={fTipoPessoa === "PJ" ? "00.000.000/0001-00" : "000.000.000-00"}
                     className="w-full px-3 py-2 text-sm text-slate-900 border border-slate-300 rounded-xl"
                   />
@@ -734,8 +829,10 @@ export default function PlataformaContadores() {
                     <input
                       type="text"
                       required
+                      inputMode="numeric"
+                      maxLength={14}
                       value={fContadorCpf}
-                      onChange={(e) => setFContadorCpf(e.target.value)}
+                      onChange={(e) => setFContadorCpf(maskCpf(e.target.value))}
                       placeholder="000.000.000-00"
                       className="w-full px-3 py-2 text-sm text-slate-900 border border-slate-300 rounded-xl"
                     />
@@ -759,8 +856,10 @@ export default function PlataformaContadores() {
                     </label>
                     <input
                       type="text"
+                      inputMode="tel"
+                      maxLength={15}
                       value={fTelefone}
-                      onChange={(e) => setFTelefone(e.target.value)}
+                      onChange={(e) => setFTelefone(maskTelefone(e.target.value))}
                       placeholder="(61) 99999-0000"
                       className="w-full px-3 py-2 text-sm text-slate-900 border border-slate-300 rounded-xl"
                     />
@@ -810,6 +909,12 @@ export default function PlataformaContadores() {
                   </div>
                 )}
               </div>
+
+              {erroForm && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-800">
+                  ❌ {erroForm}
+                </div>
+              )}
 
               <div className="flex justify-end gap-2.5 pt-2">
                 <button

@@ -67,6 +67,17 @@ export const UNIDADES_CRE_SEEDF = [
 
 const SIGLAS_SETORES = UNIDADES_CRE_SEEDF.map((u) => u.sigla);
 
+const TIPOS_ESCOLA_PUBLICA = [
+  "Infantil", "Anos Iniciais", "Anos Finais", "Ensino Médio",
+  "Profissionalizante", "Integral", "CCMDF",
+];
+
+const parseTiposEscola = (v) => {
+  if (!v) return [];
+  if (Array.isArray(v)) return v;
+  try { return JSON.parse(v); } catch { return []; }
+};
+
 // ── Catálogo oficial das 14 Coordenações Regionais de Ensino da SEEDF ──
 export const CATALOGO_CRES_SEEDF = [
   { codigo: "CRE-PP",   nome: "Coordenação Regional de Ensino do Plano Piloto",       apelido: "CRE Plano Piloto",       cidade: "Plano Piloto / Cruzeiro",           estado: "DF" },
@@ -203,6 +214,28 @@ export default function PlataformaRegionais() {
   const [modalConfirm, setModalConfirm] = useState(null);   // { titulo, texto, acaoLabel, cor, onConfirm }
   const [modalConvite, setModalConvite] = useState(null);   // { nome, email, papel_label, convite_token, expira_em }
   const [menuRegional, setMenuRegional] = useState(null);   // regional id com menu aberto
+
+  // Modal Híbrido 2 Abas: Escolas da Regional (Vincular Existentes em Lote + Nova Escola nesta CRE)
+  const [modalEscolasReg, setModalEscolasReg] = useState(null); // objeto regional ou null
+  const [abaModalEscolas, setAbaModalEscolas] = useState("vincular"); // 'vincular' | 'criar'
+  const [escolasPublicas, setEscolasPublicas] = useState([]);
+  const [loadingEscolasModal, setLoadingEscolasModal] = useState(false);
+  const [buscaEscolaModal, setBuscaEscolaModal] = useState("");
+  const [filtroEscolaModal, setFiltroEscolaModal] = useState("todas"); // 'todas' | 'sem_cre' | 'nesta_cre'
+  const [selecionadasIds, setSelecionadasIds] = useState(new Set());
+  const [iniciaisIds, setIniciaisIds] = useState(new Set());
+  const [salvandoVinculos, setSalvandoVinculos] = useState(false);
+
+  // Form Aba 2: Nova Escola Pública já vinculada à CRE
+  const [neNome, setNeNome] = useState("");
+  const [neApelido, setNeApelido] = useState("");
+  const [neCidade, setNeCidade] = useState("");
+  const [neEstado, setNeEstado] = useState("DF");
+  const [neEndereco, setNeEndereco] = useState("");
+  const [neCnpj, setNeCnpj] = useState("");
+  const [neTipos, setNeTipos] = useState([]);
+  const [neAplicarTemplate, setNeAplicarTemplate] = useState(true);
+  const [salvandoNovaEscola, setSalvandoNovaEscola] = useState(false);
 
   // Form Regional
   const [presetCre, setPresetCre] = useState("");
@@ -554,10 +587,156 @@ export default function PlataformaRegionais() {
   // ── Opções de setor no formulário de pré-cadastro ──
   const opcoesSetorCriar = linhasSetores.filter((l) => !l.titular);
 
+  // ── Modal 2 Abas: Vincular Escolas Existentes + Nova Escola nesta CRE ──
+  const carregarEscolasParaModal = useCallback(async (regAlvo) => {
+    if (!regAlvo?.id) return;
+    setLoadingEscolasModal(true);
+    try {
+      const { data } = await api.get("/api/plataforma/escolas");
+      const todas = Array.isArray(data) ? data : data?.escolas || [];
+      const publicas = todas.filter(
+        (e) => e.origem !== "particular" && e.status !== "cancelada"
+      );
+      setEscolasPublicas(publicas);
+      const jaDestaCre = new Set(
+        publicas
+          .filter((e) => Number(e.regional_id) === Number(regAlvo.id))
+          .map((e) => Number(e.id))
+      );
+      setIniciaisIds(jaDestaCre);
+      setSelecionadasIds(new Set(jaDestaCre));
+    } catch {
+      mostrarMensagem("Erro ao carregar lista de escolas públicas.", "erro");
+    } finally {
+      setLoadingEscolasModal(false);
+    }
+  }, [mostrarMensagem]);
+
+  const resetFormNovaEscolaCre = (regAlvo) => {
+    setNeNome("");
+    setNeApelido("");
+    setNeCidade(regAlvo?.cidade || "Brasília");
+    setNeEstado(regAlvo?.estado || "DF");
+    setNeEndereco("");
+    setNeCnpj("");
+    setNeTipos([]);
+    setNeAplicarTemplate(true);
+  };
+
+  const abrirModalEscolasRegional = (regAlvo, abaInicial = "vincular") => {
+    if (!regAlvo) return;
+    setMenuRegional(null);
+    setRegionalSelId(regAlvo.id);
+    setModalEscolasReg(regAlvo);
+    setAbaModalEscolas(abaInicial);
+    setBuscaEscolaModal("");
+    setFiltroEscolaModal("todas");
+    resetFormNovaEscolaCre(regAlvo);
+    carregarEscolasParaModal(regAlvo);
+  };
+
+  const toggleSelecaoEscola = (escolaId) => {
+    const idNum = Number(escolaId);
+    setSelecionadasIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(idNum)) next.delete(idNum);
+      else next.add(idNum);
+      return next;
+    });
+  };
+
+  const escolasModalFiltradas = useMemo(() => {
+    if (!modalEscolasReg) return [];
+    const q = buscaEscolaModal.trim().toLowerCase();
+    return escolasPublicas.filter((esc) => {
+      const idNum = Number(esc.id);
+      const destaCre = Number(esc.regional_id) === Number(modalEscolasReg.id) || selecionadasIds.has(idNum);
+      const semCre = !esc.regional_id;
+      if (filtroEscolaModal === "sem_cre" && !semCre) return false;
+      if (filtroEscolaModal === "nesta_cre" && !destaCre) return false;
+      if (!q) return true;
+      return [esc.nome, esc.apelido, esc.cidade, esc.cnpj, esc.regional_apelido, String(esc.id)]
+        .some((v) => String(v || "").toLowerCase().includes(q));
+    });
+  }, [modalEscolasReg, escolasPublicas, buscaEscolaModal, filtroEscolaModal, selecionadasIds]);
+
+  const diffVinculos = useMemo(() => {
+    const vincular = [];
+    const desvincular = [];
+    selecionadasIds.forEach((id) => {
+      if (!iniciaisIds.has(id)) vincular.push(id);
+    });
+    iniciaisIds.forEach((id) => {
+      if (!selecionadasIds.has(id)) desvincular.push(id);
+    });
+    return { vincular, desvincular, totalAlteracoes: vincular.length + desvincular.length };
+  }, [selecionadasIds, iniciaisIds]);
+
+  const marcarVisiveisSemCre = () => {
+    setSelecionadasIds((prev) => {
+      const next = new Set(prev);
+      escolasModalFiltradas.forEach((esc) => {
+        if (!esc.regional_id) next.add(Number(esc.id));
+      });
+      return next;
+    });
+  };
+
+  const salvarVinculosLote = async () => {
+    if (!modalEscolasReg || diffVinculos.totalAlteracoes === 0) return;
+    setSalvandoVinculos(true);
+    try {
+      const { data } = await api.put(`/api/plataforma/regionais/${modalEscolasReg.id}/escolas`, {
+        vincular_ids: diffVinculos.vincular,
+        desvincular_ids: diffVinculos.desvincular,
+      });
+      mostrarMensagem(`✅ ${data?.message || "Escolas vinculadas com sucesso!"}`);
+      setModalEscolasReg(null);
+      fetchAll();
+    } catch (err) {
+      mostrarMensagem(`❌ ${err?.response?.data?.message || "Erro ao salvar vínculos."}`, "erro");
+    } finally {
+      setSalvandoVinculos(false);
+    }
+  };
+
+  const handleCriarNovaEscolaNaCre = async (e) => {
+    e.preventDefault();
+    if (!modalEscolasReg || !neNome.trim()) return;
+    setSalvandoNovaEscola(true);
+    try {
+      const { data } = await api.post("/api/plataforma/escolas", {
+        nome: neNome.trim(),
+        apelido: neApelido.trim() || undefined,
+        endereco: neEndereco.trim() || undefined,
+        cidade: neCidade.trim() || undefined,
+        estado: neEstado.trim() || "DF",
+        cnpj: neCnpj.trim() || undefined,
+        tipo: neTipos.length ? neTipos : undefined,
+        origem: "publica",
+        regional_id: Number(modalEscolasReg.id),
+      });
+      if (neAplicarTemplate && data?.escola_id) {
+        await api.post(`/api/plataforma/modulos/${data.escola_id}/aplicar-template`).catch(() => {});
+      }
+      mostrarMensagem(
+        `✅ Escola "${neNome.trim()}" cadastrada e já vinculada à ${modalEscolasReg.apelido || modalEscolasReg.nome}!`
+      );
+      resetFormNovaEscolaCre(modalEscolasReg);
+      await Promise.all([fetchAll(), carregarEscolasParaModal(modalEscolasReg)]);
+      setAbaModalEscolas("vincular");
+      setFiltroEscolaModal("nesta_cre");
+    } catch (err) {
+      mostrarMensagem(`❌ ${err?.response?.data?.message || "Erro ao cadastrar escola."}`, "erro");
+    } finally {
+      setSalvandoNovaEscola(false);
+    }
+  };
+
   // ═══════════════════════════════════════════
   // RENDER
   // ═══════════════════════════════════════════
-  const algumModal = modalRegional || modalChefe || modalConfirm || modalConvite;
+  const algumModal = modalRegional || modalChefe || modalConfirm || modalConvite || modalEscolasReg;
 
   return (
     <div className="w-full p-4 sm:p-6 lg:p-8">
@@ -702,9 +881,19 @@ export default function PlataformaRegionais() {
                   </div>
 
                   <div className="flex items-center justify-between mt-3 text-xs">
-                    <span className={Number(r.total_escolas) > 0 ? "text-indigo-600 font-medium" : "text-rose-600 font-medium"}>
+                    <button
+                      type="button"
+                      disabled={cancelada}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        abrirModalEscolasRegional(r);
+                      }}
+                      className={`underline-offset-2 hover:underline text-left ${
+                        Number(r.total_escolas) > 0 ? "text-indigo-600 font-medium" : "text-rose-600 font-medium"
+                      }`}
+                    >
                       {Number(r.total_escolas) > 0 ? `🏫 ${r.total_escolas} escola(s) vinculada(s)` : "⚠ Nenhuma escola vinculada"}
-                    </span>
+                    </button>
                     <span className="text-slate-400">{res.totalSetores} setores</span>
                   </div>
 
@@ -725,12 +914,14 @@ export default function PlataformaRegionais() {
                         >
                           🎛️ Modular acessos da CRE
                         </button>
-                        <button
-                          onClick={() => { setMenuRegional(null); navigate("/plataforma/escolas"); }}
-                          className="w-full text-left px-4 py-2.5 text-sm text-slate-700 hover:bg-slate-50"
-                        >
-                          🏫 Vincular escolas
-                        </button>
+                        {r.status !== "cancelada" && (
+                          <button
+                            onClick={() => abrirModalEscolasRegional(r)}
+                            className="w-full text-left px-4 py-2.5 text-sm text-indigo-700 hover:bg-indigo-50 font-medium"
+                          >
+                            🏫 Vincular / Nova escola
+                          </button>
+                        )}
                         <div className="border-t border-slate-100 my-1" />
                         {r.status === "ativa" && (
                           <button onClick={() => confirmarStatusRegional(r, "bloqueada")} className="w-full text-left px-4 py-2.5 text-sm text-orange-600 hover:bg-orange-50">
@@ -783,6 +974,14 @@ export default function PlataformaRegionais() {
                   )}
                   <button
                     type="button"
+                    disabled={regionalSel.status === "cancelada"}
+                    onClick={() => abrirModalEscolasRegional(regionalSel)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-sm font-semibold transition disabled:opacity-40"
+                  >
+                    🏫 Escolas da Regional ({Number(regionalSel.total_escolas) || 0})
+                  </button>
+                  <button
+                    type="button"
                     disabled={regionalSel.status === "cancelada" || setoresVagos.length === 0}
                     onClick={() => abrirPreCadastro()}
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition disabled:opacity-40 disabled:cursor-not-allowed"
@@ -807,8 +1006,9 @@ export default function PlataformaRegionais() {
                         Nenhuma escola pública está vinculada a esta Regional. Os chefes verão o portal vazio até que as escolas sejam vinculadas.
                       </span>
                       <button
-                        onClick={() => navigate("/plataforma/escolas")}
-                        className="px-3 py-1 rounded-md bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
+                        type="button"
+                        onClick={() => abrirModalEscolasRegional(regionalSel)}
+                        className="px-3.5 py-1.5 rounded-md bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
                       >
                         Vincular escolas
                       </button>
@@ -1193,6 +1393,364 @@ export default function PlataformaRegionais() {
               Fechar
             </button>
           </div>
+        </Modal>
+      )}
+
+      {/* ═══ MODAL HÍBRIDO (2 ABAS): ESCOLAS DA REGIONAL (VINCULAR EM LOTE + NOVA ESCOLA) ═══ */}
+      {modalEscolasReg && (
+        <Modal
+          titulo={`Escolas da Regional — ${modalEscolasReg.apelido || modalEscolasReg.nome}`}
+          subtitulo="Vincule escolas públicas já existentes no portal ou cadastre uma nova unidade direto nesta CRE"
+          onClose={() => setModalEscolasReg(null)}
+          largura="max-w-2xl"
+        >
+          <div className="px-6 pt-4">
+            <Alerta msg={mensagem} />
+            {/* Seletor das 2 Abas */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3 bg-slate-100 p-1.5 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setAbaModalEscolas("vincular")}
+                className={`py-2.5 px-3 rounded-lg text-xs sm:text-sm font-bold transition ${
+                  abaModalEscolas === "vincular"
+                    ? "bg-white text-indigo-700 shadow-sm"
+                    : "text-slate-600 hover:text-slate-800"
+                }`}
+              >
+                🔗 Vincular Escolas já Cadastradas ({selecionadasIds.size})
+              </button>
+              <button
+                type="button"
+                onClick={() => setAbaModalEscolas("criar")}
+                className={`py-2.5 px-3 rounded-lg text-xs sm:text-sm font-bold transition ${
+                  abaModalEscolas === "criar"
+                    ? "bg-white text-emerald-700 shadow-sm"
+                    : "text-slate-600 hover:text-slate-800"
+                }`}
+              >
+                + Nova Escola nesta CRE
+              </button>
+            </div>
+          </div>
+
+          {abaModalEscolas === "vincular" ? (
+            <div className="p-6 space-y-4">
+              {/* Busca + Filtros Rápidos */}
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <input
+                  type="text"
+                  value={buscaEscolaModal}
+                  onChange={(e) => setBuscaEscolaModal(e.target.value)}
+                  placeholder="Buscar escola pública por nome, sigla, cidade ou CNPJ..."
+                  className={inputCls}
+                />
+                <button
+                  type="button"
+                  onClick={marcarVisiveisSemCre}
+                  className="px-3 py-2 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 text-xs font-semibold whitespace-nowrap hover:bg-indigo-100 transition"
+                >
+                  ✓ Marcar visíveis sem CRE
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { k: "todas", label: `Todas Públicas (${escolasPublicas.length})` },
+                    {
+                      k: "sem_cre",
+                      label: `Sem CRE (${escolasPublicas.filter((e) => !e.regional_id).length})`,
+                    },
+                    {
+                      k: "nesta_cre",
+                      label: `Marcadas nesta CRE (${selecionadasIds.size})`,
+                    },
+                  ].map((f) => (
+                    <button
+                      key={f.k}
+                      type="button"
+                      onClick={() => setFiltroEscolaModal(f.k)}
+                      className={`px-3 py-1 rounded-full text-xs font-semibold border transition ${
+                        filtroEscolaModal === f.k
+                          ? "bg-indigo-600 text-white border-indigo-600"
+                          : "bg-white text-slate-600 border-slate-200 hover:border-slate-300"
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+                {diffVinculos.totalAlteracoes > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelecionadasIds(new Set(iniciaisIds))}
+                    className="text-xs text-slate-500 hover:text-slate-700 underline"
+                  >
+                    Desfazer alterações
+                  </button>
+                )}
+              </div>
+
+              {/* Lista de Escolas Públicas com Checkbox */}
+              <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-[340px] overflow-y-auto">
+                {loadingEscolasModal ? (
+                  <div className="p-10 text-center text-sm text-slate-500">
+                    Carregando escolas públicas cadastradas...
+                  </div>
+                ) : escolasModalFiltradas.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-slate-500 space-y-2">
+                    <p>Nenhuma escola pública encontrada neste filtro.</p>
+                    <button
+                      type="button"
+                      onClick={() => setAbaModalEscolas("criar")}
+                      className="text-xs font-bold text-emerald-700 hover:underline"
+                    >
+                      Não existe no portal ainda? Cadastre agora na aba "+ Nova Escola nesta CRE" →
+                    </button>
+                  </div>
+                ) : (
+                  escolasModalFiltradas.map((esc) => {
+                    const idNum = Number(esc.id);
+                    const marcada = selecionadasIds.has(idNum);
+                    const emOutraCre =
+                      esc.regional_id && Number(esc.regional_id) !== Number(modalEscolasReg.id);
+                    const tipos = parseTiposEscola(esc.tipo);
+                    return (
+                      <label
+                        key={esc.id}
+                        className={`flex items-start justify-between gap-3 px-4 py-3 cursor-pointer transition ${
+                          marcada ? "bg-indigo-50/60" : "hover:bg-slate-50"
+                        }`}
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={marcada}
+                            onChange={() => toggleSelecaoEscola(idNum)}
+                            className="mt-1 h-4 w-4 accent-indigo-600 rounded"
+                          />
+                          <div className="min-w-0">
+                            <div className="font-semibold text-sm text-slate-800 truncate">
+                              {esc.nome}
+                            </div>
+                            <div className="text-xs text-slate-500 flex flex-wrap items-center gap-1.5 mt-0.5">
+                              {esc.apelido && esc.apelido !== esc.nome && (
+                                <span className="font-medium text-slate-600">{esc.apelido} •</span>
+                              )}
+                              <span>
+                                {esc.cidade || "Brasília"} / {esc.estado || "DF"}
+                              </span>
+                              {tipos.includes("CCMDF") && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                                  🎖️ CCMDF
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="shrink-0">
+                          {Number(esc.regional_id) === Number(modalEscolasReg.id) ? (
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-700">
+                              Nesta CRE
+                            </span>
+                          ) : emOutraCre ? (
+                            <span
+                              title="Ao marcar e salvar, a escola será transferida para esta CRE"
+                              className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800"
+                            >
+                              {esc.regional_apelido || esc.regional_nome || "Outra CRE"}
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600">
+                              Sem CRE
+                            </span>
+                          )}
+                        </div>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Rodapé de Ação em Lote */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                <div className="text-xs text-slate-600">
+                  {diffVinculos.totalAlteracoes === 0 ? (
+                    <span>Marque ou desmarque as escolas para atualizar o vínculo com esta CRE.</span>
+                  ) : (
+                    <span>
+                      Alterações pendentes:{" "}
+                      {diffVinculos.vincular.length > 0 && (
+                        <strong className="text-emerald-700 mr-2">
+                          +{diffVinculos.vincular.length} para vincular
+                        </strong>
+                      )}
+                      {diffVinculos.desvincular.length > 0 && (
+                        <strong className="text-rose-600">
+                          −{diffVinculos.desvincular.length} para desvincular
+                        </strong>
+                      )}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex gap-2.5 ml-auto">
+                  <button
+                    type="button"
+                    onClick={() => setModalEscolasReg(null)}
+                    className="px-4 py-2.5 rounded-lg border border-slate-300 text-slate-700 text-sm font-medium hover:bg-slate-50"
+                  >
+                    Fechar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={salvandoVinculos || diffVinculos.totalAlteracoes === 0}
+                    onClick={salvarVinculosLote}
+                    className="px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold disabled:opacity-40 transition"
+                  >
+                    {salvandoVinculos ? "Salvando..." : "Salvar Vínculos"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            /* ═══ ABA 2: CADASTRAR NOVA ESCOLA PÚBLICA DIRETO NESTA CRE ═══ */
+            <form onSubmit={handleCriarNovaEscolaNaCre} className="p-6 space-y-4">
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-900">
+                🏛️ Esta unidade nascerá automaticamente como <strong>Escola Pública</strong> e já vinculada à{" "}
+                <strong>{modalEscolasReg.apelido || modalEscolasReg.nome}</strong>.
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="sm:col-span-2">
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Nome da Escola *</label>
+                  <input
+                    type="text"
+                    required
+                    value={neNome}
+                    onChange={(e) => setNeNome(e.target.value)}
+                    placeholder="Ex: CEF 01 de Planaltina"
+                    className={inputCls}
+                    autoFocus
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Apelido / Sigla</label>
+                  <input
+                    type="text"
+                    value={neApelido}
+                    onChange={(e) => setNeApelido(e.target.value)}
+                    placeholder="Ex: CEF01_PLAN"
+                    className={inputCls}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Cidade</label>
+                  <input
+                    type="text"
+                    value={neCidade}
+                    onChange={(e) => setNeCidade(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">UF</label>
+                  <input
+                    type="text"
+                    maxLength={2}
+                    value={neEstado}
+                    onChange={(e) => setNeEstado(e.target.value.toUpperCase().slice(0, 2))}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">CNPJ (Caixa Escolar / UEx)</label>
+                  <input
+                    type="text"
+                    maxLength={18}
+                    value={neCnpj}
+                    onChange={(e) => setNeCnpj(fmtCNPJ(e.target.value))}
+                    placeholder="00.000.000/0001-00"
+                    className={inputCls}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Endereço</label>
+                <input
+                  type="text"
+                  value={neEndereco}
+                  onChange={(e) => setNeEndereco(e.target.value)}
+                  placeholder="Setor Educacional / Quadra..."
+                  className={inputCls}
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-2">Etapas / Modalidades</label>
+                <div className="flex flex-wrap gap-2">
+                  {TIPOS_ESCOLA_PUBLICA.map((t) => {
+                    const ativo = neTipos.includes(t);
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() =>
+                          setNeTipos((prev) =>
+                            prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]
+                          )
+                        }
+                        className={`px-3 py-1 rounded-full text-xs font-semibold border transition ${
+                          ativo
+                            ? "bg-indigo-600 text-white border-indigo-600"
+                            : "bg-white text-slate-600 border-slate-300 hover:border-indigo-400"
+                        }`}
+                      >
+                        {t === "CCMDF" ? "🎖️ CCMDF" : t}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={neAplicarTemplate}
+                  onChange={(e) => setNeAplicarTemplate(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-emerald-600 rounded"
+                />
+                <div className="text-xs text-slate-700 leading-relaxed">
+                  <strong className="text-slate-900 block">
+                    ⚡ Já ativar pacote padrão de módulos (Rede Pública)
+                  </strong>
+                  Pré-configura automaticamente Direção, Secretaria, Coordenação, Professores e Financeiro Público (PDAF/PDDE).
+                </div>
+              </label>
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAbaModalEscolas("vincular")}
+                  className="flex-1 border border-slate-300 text-slate-700 font-medium py-2.5 rounded-lg hover:bg-slate-50"
+                >
+                  ← Voltar para lista
+                </button>
+                <button
+                  type="submit"
+                  disabled={salvandoNovaEscola}
+                  className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 rounded-lg disabled:opacity-50"
+                >
+                  {salvandoNovaEscola ? "Cadastrando..." : "Cadastrar e Vincular à CRE"}
+                </button>
+              </div>
+            </form>
+          )}
         </Modal>
       )}
 

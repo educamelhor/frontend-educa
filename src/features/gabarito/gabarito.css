@@ -670,7 +670,7 @@
   position: fixed;
   top: 24px;
   right: 24px;
-  z-index: 9999;
+  z-index: 25000;
   padding: 16px 24px;
   border-radius: var(--gab-radius-sm);
   font-weight: 600;

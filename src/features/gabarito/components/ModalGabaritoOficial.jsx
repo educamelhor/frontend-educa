@@ -37,10 +37,12 @@ export default function ModalGabaritoOficial({ open, onClose, onSave, avaliacaoI
   const [gabarito, setGabarito] = useState([]);
   const [erro, setErro] = useState("");
   const [salvando, setSalvando] = useState(false);
+  const [confirmarReaberturaGab, setConfirmarReaberturaGab] = useState(false);
 
   useEffect(() => {
     if (open) {
       setErro("");
+      setConfirmarReaberturaGab(false);
       setFiltroTexto("");
       setFiltroBimestre("");
       setFiltroTipo("");
@@ -82,6 +84,7 @@ export default function ModalGabaritoOficial({ open, onClose, onSave, avaliacaoI
       setGabarito(Array(nQ).fill(null));
     }
     setErro("");
+    setConfirmarReaberturaGab(false);
     setStep(2);
   }
 
@@ -99,10 +102,21 @@ export default function ModalGabaritoOficial({ open, onClose, onSave, avaliacaoI
       setErro(`Marque todas as questões! Faltam: ${faltantes.map((n) => String(n).padStart(2, "0")).join(", ")}`);
       return;
     }
+    const jaExportada = avalSelecionada?.status === "notas_importadas";
+    if (jaExportada && !confirmarReaberturaGab) {
+      setErro("Marque a confirmação abaixo para estornar as notas anteriores do Diário e reabrir a avaliação para nova correção.");
+      return;
+    }
     setSalvando(true);
     setErro("");
     try {
-      await api.put(`/gabarito-avaliacoes/${avalSelecionada.id}`, { gabarito_oficial: gabarito, status: "publicada" });
+      await api.put(`/gabarito-avaliacoes/${avalSelecionada.id}`, {
+        gabarito_oficial: gabarito,
+        status: "publicada",
+        ...(jaExportada
+          ? { confirmar_reabertura: true, exigir_nova_correcao: true, estornar_diario: true }
+          : {}),
+      });
       onSave({
         id: avalSelecionada.id, titulo: avalSelecionada.titulo, tipo: avalSelecionada.tipo,
         bimestre: avalSelecionada.bimestre, numQuestoes: avalSelecionada.num_questoes,
@@ -111,9 +125,10 @@ export default function ModalGabaritoOficial({ open, onClose, onSave, avaliacaoI
         questoes_ce: avalSelecionada.questoes_ce || null,
         penalidade_ce: avalSelecionada.penalidade_ce || 0,
         gabarito, disciplinas_config: avalSelecionada.disciplinas_config,
+        reaberta: jaExportada,
       });
     } catch (err) {
-      setErro(err?.response?.data?.error || "Erro ao salvar gabarito oficial.");
+      setErro(err?.response?.data?.detalhe || err?.response?.data?.error || "Erro ao salvar gabarito oficial.");
     }
     setSalvando(false);
   }
@@ -553,6 +568,38 @@ export default function ModalGabaritoOficial({ open, onClose, onSave, avaliacaoI
                   );
                 })}
 
+                {/* Aviso de Governança caso a avaliação já tenha notas exportadas */}
+                {avalSelecionada?.status === "notas_importadas" && (
+                  <div style={{
+                    padding: "14px 18px", borderRadius: 12, marginTop: 10,
+                    background: "rgba(245,158,11,0.08)", border: "1px solid rgba(245,158,11,0.28)",
+                    color: "#fde68a", fontSize: "0.8rem", lineHeight: 1.5,
+                  }}>
+                    <div style={{ fontWeight: 800, color: "#fbbf24", marginBottom: 4 }}>
+                      ⚠️ Avaliação com Notas Já Exportadas ao Diário
+                    </div>
+                    <div style={{ color: "rgba(255,255,255,0.82)", marginBottom: 10 }}>
+                      Ao salvar um novo Gabarito Oficial, as notas anteriores serão <strong>estornadas automaticamente do Diário</strong> e a avaliação será reaberta para <strong>nova correção e nova exportação</strong> (todos os gabaritos escaneados e alunos identificados permanecem preservados).
+                    </div>
+                    <label style={{
+                      display: "flex", alignItems: "flex-start", gap: 10, cursor: "pointer",
+                      padding: "8px 10px", borderRadius: 8,
+                      background: confirmarReaberturaGab ? "rgba(245,158,11,0.14)" : "rgba(0,0,0,0.2)",
+                      border: `1px solid ${confirmarReaberturaGab ? "rgba(245,158,11,0.45)" : "rgba(255,255,255,0.1)"}`,
+                    }}>
+                      <input
+                        type="checkbox"
+                        checked={confirmarReaberturaGab}
+                        onChange={(e) => { setConfirmarReaberturaGab(e.target.checked); if (e.target.checked) setErro(""); }}
+                        style={{ marginTop: 2, accentColor: "#f59e0b", width: 16, height: 16 }}
+                      />
+                      <span style={{ fontWeight: 700, color: "#fef3c7", fontSize: "0.79rem" }}>
+                        Confirmo o estorno das notas no Diário e a reabertura para nova correção e nova exportação
+                      </span>
+                    </label>
+                  </div>
+                )}
+
                 {/* Erro */}
                 {erro && (
                   <div style={{
@@ -578,11 +625,11 @@ export default function ModalGabaritoOficial({ open, onClose, onSave, avaliacaoI
                 <button
                   className="gab-btn gab-btn-primary"
                   onClick={handleSalvar}
-                  disabled={salvando || marcadas < nQ}
+                  disabled={salvando || marcadas < nQ || (avalSelecionada?.status === "notas_importadas" && !confirmarReaberturaGab)}
                   type="button"
                   style={{
                     padding: "12px 32px", fontSize: "0.95rem",
-                    opacity: marcadas < nQ ? 0.5 : 1,
+                    opacity: (marcadas < nQ || (avalSelecionada?.status === "notas_importadas" && !confirmarReaberturaGab)) ? 0.5 : 1,
                   }}
                 >
                   {salvando ? (
@@ -592,7 +639,7 @@ export default function ModalGabaritoOficial({ open, onClose, onSave, avaliacaoI
                       <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                         <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                       </svg>
-                      Salvar Gabarito Oficial
+                      {avalSelecionada?.status === "notas_importadas" ? "Estornar e Reabrir Gabarito" : "Salvar Gabarito Oficial"}
                     </>
                   )}
                 </button>

@@ -78,7 +78,17 @@ export default function GabaritoGerar() {
   const [erroAnteriores, setErroAnteriores] = useState("");
   const [buscaReimpressao, setBuscaReimpressao] = useState("");
   const [filtroBimestreHist, setFiltroBimestreHist] = useState("");
-  const [deleteModal, setDeleteModal] = useState(null); // Estado para o modal premium de exclusão
+  const [deleteModal, setDeleteModal] = useState(null); // Modal premium de exclusão / impedimento
+  const [deleteConfirmEstorno, setDeleteConfirmEstorno] = useState(false);
+  const [deletingAval, setDeletingAval] = useState(false);
+  const [deleteModalErro, setDeleteModalErro] = useState("");
+
+  // ─── Reabertura Governada de Avaliação já Exportada ───
+  const [edicaoExportadaLiberada, setEdicaoExportadaLiberada] = useState(false);
+  const [reabrirModal, setReabrirModal] = useState(null); // { payload }
+  const [exigirNovaCorrecaoReabrir, setExigirNovaCorrecaoReabrir] = useState(true);
+  const [salvandoReabertura, setSalvandoReabertura] = useState(false);
+  const [feedbackPremiumModal, setFeedbackPremiumModal] = useState(null); // { tipo: 'sucesso'|'erro', titulo, mensagem, detalhes }
 
   const showToast = useCallback((msg, type = "success") => {
     setToast({ msg, type });
@@ -140,21 +150,48 @@ export default function GabaritoGerar() {
     setLoadingAnteriores(false);
   }
 
-  async function handleDeleteAvaliacao() {
-    if (!deleteModal) return;
-    try {
-      await api.delete(`/gabarito-avaliacoes/${deleteModal.id}`);
-      showToast("Avaliação excluída com sucesso!", "success");
-      setDeleteModal(null);
-      carregarAvaliacoes(); // Recarrega a lista
-    } catch (err) {
-      console.error(err);
-      showToast("Erro ao excluir avaliação.", "error");
-    }
+  function abrirModalExclusao(av) {
+    setDeleteModal(av);
+    setDeleteConfirmEstorno(false);
+    setDeleteModalErro("");
   }
 
-  // ─── Carregar Avaliação Existente (Reimpressão) ───
-  function carregarParaReimpressao(a) {
+  async function handleDeleteAvaliacao() {
+    if (!deleteModal || deletingAval) return;
+    const isExportada = deleteModal.status === "notas_importadas";
+    if (isExportada && !deleteConfirmEstorno) {
+      setDeleteModalErro("Marque a confirmação de estorno das notas no Diário para prosseguir com a exclusão definitiva, ou clique em 'Carregar e Editar Avaliação'.");
+      return;
+    }
+
+    setDeletingAval(true);
+    setDeleteModalErro("");
+    try {
+      const url = isExportada
+        ? `/gabarito-avaliacoes/${deleteModal.id}?confirmar_estorno=1`
+        : `/gabarito-avaliacoes/${deleteModal.id}`;
+      const resp = await api.delete(url);
+      if (avaliacaoSalva?.id === deleteModal.id) {
+        handleNovaAvaliacao();
+      }
+      setDeleteModal(null);
+      setDeleteConfirmEstorno(false);
+      await carregarAvaliacoes();
+      showToast(resp.data?.message || "Avaliação excluída com sucesso!", "success");
+    } catch (err) {
+      console.error("Erro ao excluir avaliação:", err);
+      const dataErr = err?.response?.data;
+      const msg =
+        dataErr?.detalhe
+          ? `${dataErr.error} ${dataErr.detalhe}`
+          : (dataErr?.error || "Não foi possível excluir esta avaliação no momento.");
+      setDeleteModalErro(msg);
+    }
+    setDeletingAval(false);
+  }
+
+  // ─── Carregar Avaliação Existente (Reimpressão / Edição Governada) ───
+  function carregarParaReimpressao(a, autoDesbloquear = false) {
     setTitulo(a.titulo || "");
     setTipo(a.tipo || "");
     setBimestre(a.bimestre || "");
@@ -168,18 +205,24 @@ export default function GabaritoGerar() {
     setDiscConfig(a.disciplinas_config || []);
     setDataAplicacao(a.data_aplicacao ? String(a.data_aplicacao).slice(0, 10) : "");
     setAvaliacaoSalva(a);
+    setEdicaoExportadaLiberada(Boolean(autoDesbloquear));
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (a.status === "notas_importadas") {
-      showToast("Avaliação carregada para reimpressão (notas já exportadas ao Diário).");
+      if (autoDesbloquear) {
+        showToast("Modo de retificação ativado! Altere a disciplina/dados e clique em Salvar Alterações.");
+      } else {
+        showToast("Avaliação carregada. Clique em 'Desbloquear Edição' caso precise corrigir disciplinas ou dados.");
+      }
     } else {
       showToast("Avaliação carregada! Você pode editar os dados e/ou gerar novas impressões.");
     }
   }
 
   // Regras de bloqueio:
-  // 1) Se notas já foram exportadas ao Diário -> bloqueio total de edição (apenas reimpressão)
-  // 2) Se já existem lotes/respostas escaneados -> protege geometria das bolhas OMR, mas libera metadados (Bimestre, Título, Data, Nota Total, Disciplinas)
+  // 1) Se notas já foram exportadas ao Diário -> campos ficam protegidos até clicar em "Desbloquear Edição" (edicaoExportadaLiberada)
+  // 2) Se já existem lotes/respostas escaneados -> protege SEMPRE a geometria física das bolhas OMR, mas permite retificar metadados e Disciplinas
   const notasExportadas = avaliacaoSalva?.status === "notas_importadas";
+  const camposMetaBloqueados = notasExportadas && !edicaoExportadaLiberada;
   const possuiVinculosOMR = Boolean(avaliacaoSalva) && (
     (Number(avaliacaoSalva.total_arquivos_lotes) || 0) > 0 ||
     (Number(avaliacaoSalva.total_respostas) || 0) > 0
@@ -294,6 +337,8 @@ export default function GabaritoGerar() {
   // ─── Resetar formulário (Nova Avaliação) ───
   function handleNovaAvaliacao() {
     setAvaliacaoSalva(null);
+    setEdicaoExportadaLiberada(false);
+    setReabrirModal(null);
     setTitulo("");
     setTipo("");
     setBimestre("");
@@ -363,13 +408,30 @@ export default function GabaritoGerar() {
     }
     setGerando(false);
   }
-  // ─── Salvar Alterações Completas de uma Avaliação Carregada (antes da exportação) ───
+  function montarPayloadEdicaoAtual() {
+    const payload = {
+      titulo: titulo.trim(),
+      tipo,
+      bimestre,
+      nota_total: Number(String(notaTotal).replace(",", ".")) || 10,
+      modelo,
+      data_aplicacao: dataAplicacao,
+      disciplinas_config: discConfig.length > 0 ? discConfig : null,
+      penalidade_ce: formatoQuestoes !== "multipla_escolha" && penalidadeCe ? 1 : 0,
+    };
+
+    if (!geometriaBloqueada) {
+      payload.num_questoes = Number(numQuestoes);
+      payload.num_alternativas = formatoQuestoes === "certo_errado" ? 2 : Number(numAlternativas);
+      payload.formato_questoes = formatoQuestoes;
+      payload.questoes_ce = formatoQuestoes === "mista" ? questoesCeValidas : null;
+    }
+    return payload;
+  }
+
+  // ─── Salvar Alterações Completas de uma Avaliação Carregada ───
   async function handleSalvarEdicaoAvaliacao() {
     if (!avaliacaoSalva) return;
-    if (notasExportadas) {
-      showToast("As notas já foram exportadas ao Diário; não é permitido editar.", "error");
-      return;
-    }
     if (!titulo.trim()) { showToast("Informe o título da avaliação.", "error"); return; }
     if (!tipo) { showToast("Selecione o tipo de avaliação.", "error"); return; }
     if (!bimestre) { showToast("Selecione o Bimestre da avaliação.", "error"); return; }
@@ -389,42 +451,101 @@ export default function GabaritoGerar() {
     const faixaErr = validarFaixas();
     if (faixaErr !== true) { showToast(faixaErr, "error"); return; }
 
+    const payload = montarPayloadEdicaoAtual();
+
+    // Se a avaliação já teve notas exportadas ao Diário, abrir Modal Premium de Reabertura Governada
+    if (notasExportadas) {
+      setExigirNovaCorrecaoReabrir(true);
+      setReabrirModal({ payload });
+      return;
+    }
+
     setGerando(true);
     try {
-      const payload = {
-        titulo: titulo.trim(),
-        tipo,
-        bimestre,
-        nota_total: Number(String(notaTotal).replace(",", ".")) || 10,
-        modelo,
-        data_aplicacao: dataAplicacao,
-        disciplinas_config: discConfig.length > 0 ? discConfig : null,
-        penalidade_ce: formatoQuestoes !== "multipla_escolha" && penalidadeCe ? 1 : 0,
-      };
-
-      if (!geometriaBloqueada) {
-        payload.num_questoes = Number(numQuestoes);
-        payload.num_alternativas = formatoQuestoes === "certo_errado" ? 2 : Number(numAlternativas);
-        payload.formato_questoes = formatoQuestoes;
-        payload.questoes_ce = formatoQuestoes === "mista" ? questoesCeValidas : null;
-      }
-
       const resp = await api.put(`/gabarito-avaliacoes/${avaliacaoSalva.id}`, payload);
       setAvaliacaoSalva(resp.data);
       await carregarAvaliacoes();
       showToast("Avaliação atualizada com sucesso!");
     } catch (err) {
-      showToast(err?.response?.data?.error || "Erro ao salvar alterações da avaliação.", "error");
+      const msg = err?.response?.data?.error || "Erro ao salvar alterações da avaliação.";
+      setFeedbackPremiumModal({
+        tipo: "erro",
+        titulo: "Não foi possível salvar a alteração",
+        mensagem: msg,
+        detalhes: err?.response?.data?.detalhe || null,
+      });
     }
     setGerando(false);
   }
 
+  // ─── Confirmar Reabertura + Edição de Avaliação Já Exportada (Modal Premium) ───
+  async function confirmarReaberturaEEdicao() {
+    if (!avaliacaoSalva || !reabrirModal || salvandoReabertura) return;
+    setSalvandoReabertura(true);
+    try {
+      const resp = await api.put(`/gabarito-avaliacoes/${avaliacaoSalva.id}`, {
+        ...reabrirModal.payload,
+        confirmar_reabertura: true,
+        exigir_nova_correcao: exigirNovaCorrecaoReabrir,
+        estornar_diario: true,
+      });
+      const atualizada = resp.data;
+      const resumo = atualizada?.resumo_reabertura;
+      setAvaliacaoSalva(atualizada);
+      setEdicaoExportadaLiberada(false);
+      setReabrirModal(null);
+      await carregarAvaliacoes();
+
+      const estorno = resumo?.estorno_diario;
+      const estornoTxt = estorno && (estorno.removidas > 0 || estorno.restauradas > 0)
+        ? `Foram estornados/ajustados ${estorno.removidas + estorno.restauradas} lançamento(s) anteriores no Diário${estorno.disciplinasAfetadas?.length ? ` (${estorno.disciplinasAfetadas.join(", ")})` : ""}.`
+        : "O bloqueio de exportação anterior foi removido com segurança.";
+
+      const proxPassoTxt = exigirNovaCorrecaoReabrir
+        ? "Todos os gabaritos escaneados e alunos identificados foram preservados e reabertos para NOVA CORREÇÃO e NOVA EXPORTAÇÃO DE NOTAS em 'Corrigir Lote / Corrigir'."
+        : "As notas já foram recalculadas com a nova configuração e a avaliação está pronta para NOVA EXPORTAÇÃO em 'Corrigir Lote'.";
+
+      setFeedbackPremiumModal({
+        tipo: "sucesso",
+        titulo: "Avaliação Retificada e Reaberta!",
+        mensagem: estornoTxt,
+        detalhes: proxPassoTxt,
+      });
+    } catch (err) {
+      const msg = err?.response?.data?.error || "Erro ao reabrir e atualizar a avaliação.";
+      setReabrirModal(null);
+      setFeedbackPremiumModal({
+        tipo: "erro",
+        titulo: "Impedimento ao Reabrir Avaliação",
+        mensagem: msg,
+        detalhes: err?.response?.data?.detalhe || null,
+      });
+    }
+    setSalvandoReabertura(false);
+  }
+
   // ─── Atualizar Disciplinas (atalho rápido no card de disciplinas) ───
   async function handleAtualizarDisciplinas() {
-    if (!avaliacaoSalva || notasExportadas) return;
+    if (!avaliacaoSalva) return;
+    if (camposMetaBloqueados) {
+      setEdicaoExportadaLiberada(true);
+      showToast("Edição desbloqueada! Ajuste a disciplina desejada e clique novamente em Salvar Alterações.");
+      return;
+    }
     const faixaErr = validarFaixas();
     if (faixaErr !== true) { showToast(faixaErr, "error"); return; }
-    
+
+    if (notasExportadas) {
+      setExigirNovaCorrecaoReabrir(true);
+      setReabrirModal({
+        payload: {
+          ...montarPayloadEdicaoAtual(),
+          disciplinas_config: discConfig.length > 0 ? discConfig : null,
+        },
+      });
+      return;
+    }
+
     setGerando(true);
     try {
       const resp = await api.put(`/gabarito-avaliacoes/${avaliacaoSalva.id}`, {
@@ -434,7 +555,12 @@ export default function GabaritoGerar() {
       await carregarAvaliacoes();
       showToast("Disciplinas atualizadas com sucesso!");
     } catch (err) {
-      showToast(err?.response?.data?.error || "Erro ao atualizar disciplinas.", "error");
+      setFeedbackPremiumModal({
+        tipo: "erro",
+        titulo: "Erro ao atualizar disciplinas",
+        mensagem: err?.response?.data?.error || "Não foi possível salvar as disciplinas.",
+        detalhes: err?.response?.data?.detalhe || null,
+      });
     }
     setGerando(false);
   }
@@ -594,7 +720,7 @@ export default function GabaritoGerar() {
                   value={titulo}
                   onChange={(e) => setTitulo(e.target.value.slice(0, 120))}
                   maxLength={120}
-                  disabled={notasExportadas}
+                  disabled={camposMetaBloqueados}
                 />
               </div>
 
@@ -604,7 +730,7 @@ export default function GabaritoGerar() {
                   className="gab-select"
                   value={tipo}
                   onChange={(e) => setTipo(e.target.value)}
-                  disabled={notasExportadas}
+                  disabled={camposMetaBloqueados}
                 >
                   <option value="">Selecione o tipo</option>
                   {TIPOS_AVALIACAO.map((t) => (
@@ -620,7 +746,7 @@ export default function GabaritoGerar() {
                     className="gab-select"
                     value={bimestre}
                     onChange={(e) => setBimestre(e.target.value)}
-                    disabled={notasExportadas}
+                    disabled={camposMetaBloqueados}
                     style={avaliacaoSalva && !bimestre ? { borderColor: "rgba(245,158,11,0.65)", boxShadow: "0 0 0 2px rgba(245,158,11,0.15)" } : undefined}
                   >
                     <option value="">Selecione o bimestre *</option>
@@ -637,7 +763,7 @@ export default function GabaritoGerar() {
                     placeholder="10"
                     value={notaTotal}
                     onChange={(e) => setNotaTotal(e.target.value.replace(/[^0-9.,]/g, ""))}
-                    disabled={notasExportadas}
+                    disabled={camposMetaBloqueados}
                   />
                 </div>
               </div>
@@ -656,7 +782,7 @@ export default function GabaritoGerar() {
                   type="date"
                   value={dataAplicacao}
                   onChange={(e) => setDataAplicacao(e.target.value)}
-                  disabled={notasExportadas}
+                  disabled={camposMetaBloqueados}
                 />
                 {dataAplicacao && (
                   <p style={{ fontSize: '0.72rem', color: 'var(--gab-cyan-light)', margin: '4px 0 0', display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -665,7 +791,7 @@ export default function GabaritoGerar() {
                 )}
               </div>
 
-              {possuiVinculosOMR && !notasExportadas && (
+              {possuiVinculosOMR && !camposMetaBloqueados && (
                 <div style={{
                   padding: "9px 12px", borderRadius: 9, fontSize: "0.73rem", lineHeight: 1.4,
                   background: "rgba(6, 182, 212, 0.06)", border: "1px solid rgba(6, 182, 212, 0.25)",
@@ -891,7 +1017,7 @@ export default function GabaritoGerar() {
                 <label style={{
                   display: "flex", alignItems: "flex-start", gap: 10,
                   padding: "11px 14px", borderRadius: 10,
-                  cursor: notasExportadas ? "not-allowed" : "pointer",
+                  cursor: camposMetaBloqueados ? "not-allowed" : "pointer",
                   background: penalidadeCe ? "rgba(245,158,11,0.08)" : "rgba(255,255,255,0.02)",
                   border: penalidadeCe ? "1px solid rgba(245,158,11,0.35)" : "1px solid var(--gab-border)",
                   transition: "all 0.2s",
@@ -899,7 +1025,7 @@ export default function GabaritoGerar() {
                   <input
                     type="checkbox"
                     checked={penalidadeCe}
-                    disabled={notasExportadas}
+                    disabled={camposMetaBloqueados}
                     onChange={(e) => setPenalidadeCe(e.target.checked)}
                     style={{ marginTop: 3, accentColor: "#f59e0b" }}
                   />
@@ -918,13 +1044,28 @@ export default function GabaritoGerar() {
 
           {/* Card: Disciplinas por Faixa */}
           <div className="gab-card">
-            <div className="gab-card-header">
-              <div className="gab-card-icon purple">
-                <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25" />
-                </svg>
+            <div className="gab-card-header" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <div className="gab-card-icon purple">
+                  <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25" />
+                  </svg>
+                </div>
+                <div className="gab-card-title">Disciplinas por Faixa de Questões</div>
               </div>
-              <div className="gab-card-title">Disciplinas por Faixa de Questões</div>
+              {camposMetaBloqueados && (
+                <button
+                  type="button"
+                  onClick={() => setEdicaoExportadaLiberada(true)}
+                  style={{
+                    padding: "5px 12px", borderRadius: 8, fontSize: "0.73rem", fontWeight: 700,
+                    background: "rgba(245,158,11,0.14)", border: "1px solid rgba(245,158,11,0.4)",
+                    color: "#fbbf24", cursor: "pointer", transition: "all 0.2s",
+                  }}
+                >
+                  🔓 Desbloquear p/ Editar Disciplina
+                </button>
+              )}
             </div>
 
             {discConfig.length === 0 ? (
@@ -945,10 +1086,11 @@ export default function GabaritoGerar() {
                     type="button"
                     className="gab-btn gab-btn-primary gab-btn-sm"
                     onClick={addDisciplina}
+                    disabled={camposMetaBloqueados}
                   >
                     + Adicionar Disciplina
                   </button>
-                  {avaliacaoSalva && (
+                  {avaliacaoSalva && !camposMetaBloqueados && (
                     <button
                       type="button"
                       className="gab-btn gab-btn-secondary gab-btn-sm"
@@ -974,6 +1116,7 @@ export default function GabaritoGerar() {
                       borderRadius: "8px",
                       background: "rgba(255,255,255,0.02)",
                       border: "1px solid var(--gab-border)",
+                      opacity: camposMetaBloqueados ? 0.65 : 1,
                     }}
                   >
                     <div className="gab-form-group" style={{ margin: 0 }}>
@@ -981,6 +1124,7 @@ export default function GabaritoGerar() {
                       <select
                         className="gab-select"
                         value={dc.disciplina_id || ""}
+                        disabled={camposMetaBloqueados}
                         onChange={(e) => updateDisciplina(idx, "disciplina_id", e.target.value)}
                         style={{ fontSize: "0.82rem" }}
                       >
@@ -1000,6 +1144,7 @@ export default function GabaritoGerar() {
                         min={1}
                         max={nQ}
                         value={dc.de || ""}
+                        disabled={camposMetaBloqueados}
                         onChange={(e) => updateDisciplina(idx, "de", e.target.value)}
                         style={{ fontSize: "0.82rem", textAlign: "center" }}
                       />
@@ -1012,18 +1157,21 @@ export default function GabaritoGerar() {
                         min={1}
                         max={nQ}
                         value={dc.ate || ""}
+                        disabled={camposMetaBloqueados}
                         onChange={(e) => updateDisciplina(idx, "ate", e.target.value)}
                         style={{ fontSize: "0.82rem", textAlign: "center" }}
                       />
                     </div>
                     <button
                       type="button"
-                      onClick={() => removeDisciplina(idx)}
+                      onClick={() => !camposMetaBloqueados && removeDisciplina(idx)}
+                      disabled={camposMetaBloqueados}
                       title="Remover"
                       style={{
                         width: 32, height: 32, borderRadius: "8px",
                         border: "1px solid rgba(239,68,68,0.3)", background: "rgba(239,68,68,0.08)",
-                        cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center",
+                        cursor: camposMetaBloqueados ? "not-allowed" : "pointer",
+                        display: "flex", alignItems: "center", justifyContent: "center",
                         color: "var(--gab-red-light)", fontSize: "1rem", marginBottom: 2,
                       }}
                     >
@@ -1066,16 +1214,17 @@ export default function GabaritoGerar() {
                   </span>
                 </div>
 
-                <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
                   <button
                     type="button"
                     className="gab-btn gab-btn-ghost gab-btn-sm"
                     onClick={addDisciplina}
+                    disabled={camposMetaBloqueados}
                     style={{ alignSelf: "flex-start" }}
                   >
                     + Adicionar outra disciplina
                   </button>
-                  {avaliacaoSalva && (
+                  {avaliacaoSalva && !camposMetaBloqueados && (
                     <button
                       type="button"
                       className="gab-btn gab-btn-primary gab-btn-sm"
@@ -1083,7 +1232,7 @@ export default function GabaritoGerar() {
                       disabled={gerando}
                       style={{ alignSelf: "flex-start" }}
                     >
-                      {gerando ? "Salvando..." : "Salvar Alterações"}
+                      {gerando ? "Salvando..." : (notasExportadas ? "🔄 Salvar & Reabrir Avaliação" : "Salvar Alterações")}
                     </button>
                   )}
                 </div>
@@ -1397,36 +1546,56 @@ export default function GabaritoGerar() {
               <div style={{
                 padding: "12px 16px", borderRadius: 10, marginBottom: 14,
                 background: notasExportadas
-                  ? "rgba(245, 158, 11, 0.08)"
+                  ? (edicaoExportadaLiberada ? "rgba(6, 182, 212, 0.09)" : "rgba(245, 158, 11, 0.08)")
                   : !bimestre
                     ? "rgba(245, 158, 11, 0.1)"
                     : "rgba(16, 185, 129, 0.08)",
                 border: notasExportadas
-                  ? "1px solid rgba(245, 158, 11, 0.35)"
+                  ? (edicaoExportadaLiberada ? "1px solid rgba(6, 182, 212, 0.4)" : "1px solid rgba(245, 158, 11, 0.35)")
                   : !bimestre
                     ? "1px solid rgba(245, 158, 11, 0.45)"
                     : "1px solid rgba(16, 185, 129, 0.3)",
-                display: "flex", alignItems: "center", gap: 10,
+                display: "flex", flexDirection: "column", gap: 10,
                 fontSize: "0.8rem",
-                color: notasExportadas || !bimestre ? "#fbbf24" : "var(--gab-green)",
+                color: notasExportadas
+                  ? (edicaoExportadaLiberada ? "#22d3ee" : "#fbbf24")
+                  : (!bimestre ? "#fbbf24" : "var(--gab-green)"),
               }}>
-                {notasExportadas ? (
-                  <span>
-                    🔒 <strong>Avaliação #{avaliacaoSalva.id} (Notas Exportadas ao Diário)</strong> — Edição bloqueada. Selecione o destino caso deseje reimprimir folhas.
-                  </span>
+                {notasExportadas && !edicaoExportadaLiberada ? (
+                  <>
+                    <div style={{ lineHeight: 1.45 }}>
+                      🔒 <strong>Avaliação #{avaliacaoSalva.id} (Notas Exportadas ao Diário)</strong> — Os campos estão protegidos contra alteração acidental. Precisa corrigir uma disciplina cadastrada errada (ex.: Geografia → Química) ou outro dado?
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setEdicaoExportadaLiberada(true)}
+                      style={{
+                        alignSelf: "flex-start",
+                        padding: "7px 14px", borderRadius: 8, fontSize: "0.76rem", fontWeight: 700,
+                        background: "linear-gradient(135deg, #f59e0b, #d97706)", color: "#fff",
+                        border: "none", cursor: "pointer", boxShadow: "0 4px 12px rgba(245,158,11,0.28)",
+                      }}
+                    >
+                      🔓 Desbloquear Edição e Reabertura
+                    </button>
+                  </>
+                ) : notasExportadas && edicaoExportadaLiberada ? (
+                  <div style={{ lineHeight: 1.45 }}>
+                    ✏️ <strong>Modo de Retificação Ativo (Avaliação #{avaliacaoSalva.id})</strong> — Altere a disciplina ou os dados à esquerda e clique em <strong>Salvar &amp; Reabrir Avaliação</strong>. O sistema estornará automaticamente o lançamento antigo no Diário e abrirá nova correção e exportação sem perder os gabaritos escaneados.
+                  </div>
                 ) : !bimestre ? (
                   <span>
                     ⚠️ <strong>Avaliação #{avaliacaoSalva.id} sem Bimestre!</strong> Selecione o <strong>Bimestre</strong> à esquerda e clique em <strong>Salvar Alterações da Avaliação</strong> para liberar a exportação das notas.
                   </span>
                 ) : (
-                  <>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                     <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                     </svg>
                     <span>
                       <strong>Avaliação #{avaliacaoSalva.id} carregada</strong> — Edite os campos à esquerda e salve, ou gere novas impressões abaixo.
                     </span>
-                  </>
+                  </div>
                 )}
               </div>
             )}
@@ -1454,18 +1623,22 @@ export default function GabaritoGerar() {
               </button>
             ) : (
               <div className="gab-flex gab-flex-col gab-gap-10">
-                {!notasExportadas && (
+                {!camposMetaBloqueados && (
                   <button
                     type="button"
                     className="gab-btn gab-btn-lg gab-w-full"
                     onClick={handleSalvarEdicaoAvaliacao}
                     disabled={gerando || !titulo.trim() || !tipo || !bimestre}
                     style={{
-                      background: "linear-gradient(135deg, #10b981, #059669)",
+                      background: notasExportadas
+                        ? "linear-gradient(135deg, #f59e0b, #ea580c)"
+                        : "linear-gradient(135deg, #10b981, #059669)",
                       color: "#fff",
                       border: "none",
                       fontWeight: 700,
-                      boxShadow: "0 4px 16px rgba(16,185,129,0.28)",
+                      boxShadow: notasExportadas
+                        ? "0 4px 16px rgba(245,158,11,0.3)"
+                        : "0 4px 16px rgba(16,185,129,0.28)",
                     }}
                   >
                     {gerando ? (
@@ -1473,6 +1646,8 @@ export default function GabaritoGerar() {
                         <div className="gab-spinner" />
                         Salvando alterações...
                       </>
+                    ) : notasExportadas ? (
+                      <>🔄 Salvar Alterações &amp; Reabrir Avaliação</>
                     ) : (
                       <>💾 Salvar Alterações da Avaliação</>
                     )}
@@ -1674,13 +1849,13 @@ export default function GabaritoGerar() {
                             onClick={() => carregarParaReimpressao(a)}
                             style={{ fontSize: "0.75rem", padding: "6px 12px" }}
                           >
-                            {a.status === "notas_importadas" ? "Carregar" : "Carregar / Editar"}
+                            Carregar / Editar
                           </button>
                           <button
                             type="button"
                             className="gab-btn gab-btn-ghost gab-btn-sm"
                             style={{ color: "var(--gab-red-light, #ef4444)", padding: "6px 8px" }}
-                            onClick={() => setDeleteModal(a)}
+                            onClick={() => abrirModalExclusao(a)}
                             title="Excluir Avaliação"
                           >
                             <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -1698,115 +1873,445 @@ export default function GabaritoGerar() {
         </div>
       </div>
 
-      {/* ═══ Modal Premium de Confirmação de Exclusão ═══ */}
-      {deleteModal && (
+      {/* ═══ Modal Premium: Reabertura & Retificação de Avaliação Já Exportada ═══ */}
+      {reabrirModal && avaliacaoSalva && (
         <div
           style={{
-            position: "fixed", inset: 0, zIndex: 9999,
+            position: "fixed", inset: 0, zIndex: 10020,
             display: "flex", alignItems: "center", justifyContent: "center",
-            background: "rgba(0,0,0,0.7)", backdropFilter: "blur(8px)",
-            animation: "gab-fade-in 0.25s ease-out",
+            background: "rgba(0,0,0,0.78)", backdropFilter: "blur(10px)",
+            animation: "gab-fade-in 0.22s ease-out",
           }}
-          onClick={() => setDeleteModal(null)}
+          onClick={() => !salvandoReabertura && setReabrirModal(null)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
             style={{
               background: "linear-gradient(145deg, #1a1f2e 0%, #111827 100%)",
-              border: "1px solid rgba(239,68,68,0.2)",
-              borderRadius: 20, maxWidth: 440, width: "95%",
+              border: "1px solid rgba(245,158,11,0.3)",
+              borderRadius: 22, maxWidth: 540, width: "95%",
               padding: 0, overflow: "hidden",
-              boxShadow: "0 24px 64px rgba(0,0,0,0.5), 0 0 40px rgba(239,68,68,0.08)",
-              animation: "gab-slide-up 0.35s ease-out",
+              boxShadow: "0 28px 72px rgba(0,0,0,0.65), 0 0 48px rgba(245,158,11,0.1)",
+              animation: "gab-slide-up 0.3s ease-out",
             }}
           >
-            {/* Header vermelha */}
+            {/* Header */}
             <div style={{
-              padding: "24px 28px 16px",
-              background: "linear-gradient(135deg, rgba(239,68,68,0.12) 0%, rgba(239,68,68,0.03) 100%)",
-              borderBottom: "1px solid rgba(239,68,68,0.15)",
+              padding: "22px 26px 16px",
+              background: "linear-gradient(135deg, rgba(245,158,11,0.14) 0%, rgba(6,182,212,0.06) 100%)",
+              borderBottom: "1px solid rgba(245,158,11,0.2)",
               display: "flex", alignItems: "center", gap: 14,
             }}>
               <div style={{
-                width: 48, height: 48, borderRadius: 14,
-                background: "rgba(239,68,68,0.12)", border: "1px solid rgba(239,68,68,0.25)",
-                display: "flex", alignItems: "center", justifyContent: "center",
-                fontSize: "1.4rem",
-              }}>🗑️</div>
+                width: 48, height: 48, borderRadius: 14, flexShrink: 0,
+                background: "rgba(245,158,11,0.14)", border: "1px solid rgba(245,158,11,0.3)",
+                display: "flex", alignItems: "center", justifyContent: "center", fontSize: "1.4rem",
+              }}>🔄</div>
               <div>
-                <div style={{ fontSize: "1.1rem", fontWeight: 800, color: "var(--gab-red-light, #f87171)", letterSpacing: "0.5px" }}>
-                  Excluir Avaliação
+                <div style={{ fontSize: "1.05rem", fontWeight: 800, color: "#fbbf24" }}>
+                  Retificar &amp; Reabrir Avaliação Exportada
                 </div>
-                <div style={{ fontSize: "0.78rem", color: "var(--gab-text-muted)", marginTop: 2 }}>
-                  Esta ação não poderá ser desfeita
+                <div style={{ fontSize: "0.76rem", color: "var(--gab-text-muted)", marginTop: 2 }}>
+                  Avaliação #{avaliacaoSalva.id} · {reabrirModal.payload?.titulo || avaliacaoSalva.titulo}
                 </div>
               </div>
             </div>
 
             {/* Body */}
-            <div style={{ padding: "20px 28px" }}>
+            <div style={{ padding: "20px 26px", display: "flex", flexDirection: "column", gap: 14 }}>
+              {/* Comparativo de disciplinas */}
               <div style={{
-                padding: "16px 20px", borderRadius: 12,
-                background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)",
-                marginBottom: 20,
+                padding: "14px 16px", borderRadius: 12,
+                background: "rgba(255,255,255,0.025)", border: "1px solid rgba(255,255,255,0.08)",
+                fontSize: "0.8rem", display: "flex", flexDirection: "column", gap: 8,
               }}>
-                <div style={{ fontSize: "0.95rem", fontWeight: 700, color: "var(--gab-text-primary)", marginBottom: 6 }}>
-                  {deleteModal.titulo}
+                <div>
+                  <span style={{ color: "var(--gab-text-muted)", fontSize: "0.72rem", fontWeight: 700, textTransform: "uppercase" }}>
+                    Disciplinas anteriores (serão estornadas do Diário):
+                  </span>
+                  <div style={{ marginTop: 4, color: "#f87171", fontWeight: 700 }}>
+                    {(avaliacaoSalva.disciplinas_config || []).length > 0
+                      ? avaliacaoSalva.disciplinas_config.map((d) => `${d.nome || "Disciplina"} (Q${d.de}–Q${d.ate})`).join(" · ")
+                      : "Nenhuma disciplina configurada"}
+                  </div>
                 </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 12, fontSize: "0.78rem", color: "var(--gab-text-muted)" }}>
-                  <span>{deleteModal.num_questoes} questões</span>
-                  <span>· {deleteModal.num_alternativas} alternativas</span>
-                  <span>· Nota {deleteModal.nota_total}</span>
-                  {deleteModal.bimestre && <span>· {deleteModal.bimestre}</span>}
+                <div style={{ borderTop: "1px solid rgba(255,255,255,0.06)", paddingTop: 8 }}>
+                  <span style={{ color: "var(--gab-text-muted)", fontSize: "0.72rem", fontWeight: 700, textTransform: "uppercase" }}>
+                    Nova configuração a salvar:
+                  </span>
+                  <div style={{ marginTop: 4, color: "#34d399", fontWeight: 700 }}>
+                    {(reabrirModal.payload?.disciplinas_config || []).length > 0
+                      ? reabrirModal.payload.disciplinas_config.map((d) => `${d.nome || "Disciplina"} (Q${d.de}–Q${d.ate})`).join(" · ")
+                      : "Nenhuma disciplina configurada"}
+                  </div>
                 </div>
               </div>
 
+              {/* O que o sistema fará automaticamente */}
               <div style={{
-                padding: "12px 16px", borderRadius: 10,
-                background: "rgba(239,68,68,0.06)", border: "1px solid rgba(239,68,68,0.12)",
-                fontSize: "0.8rem", color: "var(--gab-text-secondary)", lineHeight: 1.5,
+                padding: "12px 14px", borderRadius: 10,
+                background: "rgba(6,182,212,0.06)", border: "1px solid rgba(6,182,212,0.22)",
+                fontSize: "0.77rem", color: "var(--gab-text-secondary)", lineHeight: 1.5,
               }}>
-                ⚠️ Todos os dados vinculados a esta avaliação (gabarito oficial e notas) serão removidos permanentemente.
+                🛡️ <strong>Proteção automática:</strong> as notas lançadas anteriormente no Diário serão estornadas (ou restauradas caso pertençam a outro dia do Provão), e <strong>100% dos gabaritos escaneados e alunos identificados serão mantidos</strong>.
+              </div>
+
+              {/* Escolha do modo pós-edição */}
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--gab-text-primary)" }}>
+                  Como deseja conduzir as correções após salvar?
+                </div>
+                <label style={{
+                  display: "flex", alignItems: "flex-start", gap: 10, padding: "11px 13px", borderRadius: 10, cursor: "pointer",
+                  background: exigirNovaCorrecaoReabrir ? "rgba(245,158,11,0.09)" : "rgba(255,255,255,0.02)",
+                  border: exigirNovaCorrecaoReabrir ? "1.5px solid rgba(245,158,11,0.45)" : "1px solid rgba(255,255,255,0.08)",
+                }}>
+                  <input
+                    type="radio"
+                    name="modoReabertura"
+                    checked={exigirNovaCorrecaoReabrir}
+                    onChange={() => setExigirNovaCorrecaoReabrir(true)}
+                    style={{ marginTop: 3, accentColor: "#f59e0b" }}
+                  />
+                  <div>
+                    <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "#fbbf24" }}>
+                      Reabrir para Nova Correção e Nova Exportação (Recomendado)
+                    </div>
+                    <div style={{ fontSize: "0.71rem", color: "var(--gab-text-muted)", marginTop: 2, lineHeight: 1.4 }}>
+                      Mantém todas as folhas e alunos identificados, voltando os gabaritos para <em>Identificado</em> para que seja feita nova correção e nova exportação ao Diário.
+                    </div>
+                  </div>
+                </label>
+
+                <label style={{
+                  display: "flex", alignItems: "flex-start", gap: 10, padding: "11px 13px", borderRadius: 10, cursor: "pointer",
+                  background: !exigirNovaCorrecaoReabrir ? "rgba(16,185,129,0.09)" : "rgba(255,255,255,0.02)",
+                  border: !exigirNovaCorrecaoReabrir ? "1.5px solid rgba(16,185,129,0.45)" : "1px solid rgba(255,255,255,0.08)",
+                }}>
+                  <input
+                    type="radio"
+                    name="modoReabertura"
+                    checked={!exigirNovaCorrecaoReabrir}
+                    onChange={() => setExigirNovaCorrecaoReabrir(false)}
+                    style={{ marginTop: 3, accentColor: "#10b981" }}
+                  />
+                  <div>
+                    <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "#34d399" }}>
+                      Recalcular Automaticamente e Liberar Nova Exportação Imediata
+                    </div>
+                    <div style={{ fontSize: "0.71rem", color: "var(--gab-text-muted)", marginTop: 2, lineHeight: 1.4 }}>
+                      Mantém as correções já feitas, recalcula imediatamente o desempenho nas novas disciplinas e já libera o botão <em>Importar Notas para o Diário</em>.
+                    </div>
+                  </div>
+                </label>
               </div>
             </div>
 
             {/* Footer */}
             <div style={{
-              padding: "16px 28px",
-              background: "rgba(0,0,0,0.2)",
-              borderTop: "1px solid rgba(255,255,255,0.04)",
-              display: "flex", justifyContent: "flex-end", gap: 12,
+              padding: "14px 26px 18px", background: "rgba(0,0,0,0.22)",
+              borderTop: "1px solid rgba(255,255,255,0.05)",
+              display: "flex", justifyContent: "flex-end", gap: 10,
             }}>
               <button
                 type="button"
-                onClick={() => setDeleteModal(null)}
+                disabled={salvandoReabertura}
+                onClick={() => setReabrirModal(null)}
                 style={{
-                  padding: "10px 16px", borderRadius: 8, fontSize: "0.85rem", fontWeight: 600,
-                  background: "transparent", border: "1px solid rgba(255,255,255,0.1)",
+                  padding: "10px 16px", borderRadius: 9, fontSize: "0.84rem", fontWeight: 600,
+                  background: "transparent", border: "1px solid rgba(255,255,255,0.12)",
                   color: "var(--gab-text-secondary)", cursor: "pointer",
-                  transition: "all 0.2s",
                 }}
-                onMouseOver={(e) => { e.currentTarget.style.background = "rgba(255,255,255,0.05)"; e.currentTarget.style.color = "var(--gab-text-primary)"; }}
-                onMouseOut={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--gab-text-secondary)"; }}
               >
                 Cancelar
               </button>
               <button
                 type="button"
-                onClick={handleDeleteAvaliacao}
+                disabled={salvandoReabertura}
+                onClick={confirmarReaberturaEEdicao}
                 style={{
-                  padding: "10px 18px", borderRadius: 8, fontSize: "0.85rem", fontWeight: 600,
-                  background: "var(--gab-red-light, #ef4444)", border: "none",
-                  color: "#fff", cursor: "pointer",
-                  boxShadow: "0 4px 12px rgba(239,68,68,0.25)",
-                  transition: "all 0.2s",
+                  display: "inline-flex", alignItems: "center", gap: 8,
+                  padding: "10px 20px", borderRadius: 9, fontSize: "0.85rem", fontWeight: 700,
+                  background: "linear-gradient(135deg, #f59e0b, #ea580c)", border: "none",
+                  color: "#fff", cursor: salvandoReabertura ? "wait" : "pointer",
+                  boxShadow: "0 4px 16px rgba(245,158,11,0.35)",
                 }}
-                onMouseOver={(e) => { e.currentTarget.style.transform = "translateY(-1px)"; e.currentTarget.style.boxShadow = "0 6px 16px rgba(239,68,68,0.4)"; }}
-                onMouseOut={(e) => { e.currentTarget.style.transform = "none"; e.currentTarget.style.boxShadow = "0 4px 12px rgba(239,68,68,0.25)"; }}
               >
-                Excluir Definitivamente
+                {salvandoReabertura ? (
+                  <><div className="gab-spinner" /> Processando estorno...</>
+                ) : (
+                  <>🔄 Confirmar e Reabrir Avaliação</>
+                )}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ═══ Modal Premium de Confirmação de Exclusão / Impedimento Governado ═══ */}
+      {deleteModal && (
+        <div
+          style={{
+            position: "fixed", inset: 0, zIndex: 10020,
+            display: "flex", alignItems: "center", justifyContent: "center",
+            background: "rgba(0,0,0,0.78)", backdropFilter: "blur(10px)",
+            animation: "gab-fade-in 0.25s ease-out",
+          }}
+          onClick={() => !deletingAval && setDeleteModal(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: "linear-gradient(145deg, #1a1f2e 0%, #111827 100%)",
+              border: deleteModal.status === "notas_importadas"
+                ? "1px solid rgba(245,158,11,0.35)"
+                : "1px solid rgba(239,68,68,0.25)",
+              borderRadius: 20, maxWidth: 490, width: "95%",
+              padding: 0, overflow: "hidden",
+              boxShadow: "0 28px 72px rgba(0,0,0,0.65), 0 0 40px rgba(239,68,68,0.1)",
+              animation: "gab-slide-up 0.32s ease-out",
+            }}
+          >
+            {/* Header */}
+            <div style={{
+              padding: "22px 26px 16px",
+              background: deleteModal.status === "notas_importadas"
+                ? "linear-gradient(135deg, rgba(245,158,11,0.14) 0%, rgba(239,68,68,0.06) 100%)"
+                : "linear-gradient(135deg, rgba(239,68,68,0.12) 0%, rgba(239,68,68,0.03) 100%)",
+              borderBottom: "1px solid rgba(255,255,255,0.08)",
+              display: "flex", alignItems: "center", gap: 14,
+            }}>
+              <div style={{
+                width: 48, height: 48, borderRadius: 14, flexShrink: 0,
+                background: deleteModal.status === "notas_importadas" ? "rgba(245,158,11,0.14)" : "rgba(239,68,68,0.12)",
+                border: deleteModal.status === "notas_importadas" ? "1px solid rgba(245,158,11,0.3)" : "1px solid rgba(239,68,68,0.25)",
+                display: "flex", alignItems: "center", justifyContent: "center",
+                fontSize: "1.4rem",
+              }}>{deleteModal.status === "notas_importadas" ? "🔒" : "🗑️"}</div>
+              <div>
+                <div style={{
+                  fontSize: "1.06rem", fontWeight: 800,
+                  color: deleteModal.status === "notas_importadas" ? "#fbbf24" : "var(--gab-red-light, #f87171)",
+                }}>
+                  {deleteModal.status === "notas_importadas" ? "Avaliação com Notas Exportadas" : "Excluir Avaliação"}
+                </div>
+                <div style={{ fontSize: "0.76rem", color: "var(--gab-text-muted)", marginTop: 2 }}>
+                  {deleteModal.status === "notas_importadas"
+                    ? "Proteção ativa contra perda de gabaritos e inconsistência no Diário"
+                    : "Esta ação não poderá ser desfeita"}
+                </div>
+              </div>
+            </div>
+
+            {/* Body */}
+            <div style={{ padding: "20px 26px", display: "flex", flexDirection: "column", gap: 14 }}>
+              <div style={{
+                padding: "14px 18px", borderRadius: 12,
+                background: "rgba(255,255,255,0.025)", border: "1px solid rgba(255,255,255,0.06)",
+              }}>
+                <div style={{ fontSize: "0.93rem", fontWeight: 700, color: "var(--gab-text-primary)", marginBottom: 6 }}>
+                  {deleteModal.titulo}
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 10, fontSize: "0.76rem", color: "var(--gab-text-muted)" }}>
+                  <span>{deleteModal.num_questoes} questões</span>
+                  <span>· {deleteModal.num_alternativas} alternativas</span>
+                  <span>· Nota {deleteModal.nota_total}</span>
+                  {deleteModal.bimestre && <span>· {deleteModal.bimestre}</span>}
+                  {(Number(deleteModal.total_arquivos_lotes) > 0 || Number(deleteModal.total_respostas) > 0) && (
+                    <span style={{ color: "#22d3ee", fontWeight: 600 }}>
+                      · {deleteModal.total_arquivos_lotes || deleteModal.total_respostas} gabarito(s) vinculado(s)
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {deleteModal.status === "notas_importadas" ? (
+                <>
+                  {/* Recomendação de edição sem perder folhas */}
+                  <div style={{
+                    padding: "13px 15px", borderRadius: 11,
+                    background: "rgba(6,182,212,0.08)", border: "1px solid rgba(6,182,212,0.28)",
+                    fontSize: "0.79rem", color: "var(--gab-text-primary)", lineHeight: 1.5,
+                  }}>
+                    <div style={{ fontWeight: 700, color: "#22d3ee", marginBottom: 4 }}>
+                      💡 Cadastrou disciplina ou dado errado? Edite em vez de excluir!
+                    </div>
+                    <div style={{ color: "var(--gab-text-secondary)", fontSize: "0.76rem" }}>
+                      Ao clicar em <strong>Carregar e Editar</strong>, você corrige a disciplina (ex.: Geografia → Química), estorna o lançamento errado do Diário e preserva todas as folhas já escaneadas.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const alvo = deleteModal;
+                        setDeleteModal(null);
+                        carregarParaReimpressao(alvo, true);
+                      }}
+                      style={{
+                        marginTop: 10, width: "100%", padding: "9px 14px", borderRadius: 8,
+                        background: "linear-gradient(135deg, #06b6d4, #0891b2)", color: "#fff",
+                        border: "none", fontWeight: 700, fontSize: "0.8rem", cursor: "pointer",
+                        boxShadow: "0 4px 14px rgba(6,182,212,0.28)",
+                      }}
+                    >
+                      ✏️ Carregar e Editar Avaliação (Recomendado)
+                    </button>
+                  </div>
+
+                  {/* Confirmação explícita caso queira mesmo excluir + estornar */}
+                  <label style={{
+                    display: "flex", alignItems: "flex-start", gap: 10,
+                    padding: "11px 14px", borderRadius: 10, cursor: "pointer",
+                    background: deleteConfirmEstorno ? "rgba(239,68,68,0.1)" : "rgba(239,68,68,0.04)",
+                    border: deleteConfirmEstorno ? "1px solid rgba(239,68,68,0.4)" : "1px solid rgba(239,68,68,0.15)",
+                    fontSize: "0.76rem", color: "var(--gab-text-secondary)", lineHeight: 1.45,
+                  }}>
+                    <input
+                      type="checkbox"
+                      checked={deleteConfirmEstorno}
+                      onChange={(e) => {
+                        setDeleteConfirmEstorno(e.target.checked);
+                        setDeleteModalErro("");
+                      }}
+                      style={{ marginTop: 3, accentColor: "#ef4444" }}
+                    />
+                    <span>
+                      Desejo realmente <strong>estornar as notas exportadas no Diário</strong> e excluir permanentemente esta avaliação e todos os gabaritos escaneados.
+                    </span>
+                  </label>
+                </>
+              ) : (
+                <div style={{
+                  padding: "12px 16px", borderRadius: 10,
+                  background: "rgba(239,68,68,0.06)", border: "1px solid rgba(239,68,68,0.15)",
+                  fontSize: "0.8rem", color: "var(--gab-text-secondary)", lineHeight: 1.5,
+                }}>
+                  ⚠️ Todos os dados vinculados a esta avaliação (gabarito oficial, lotes escaneados e notas) serão removidos permanentemente.
+                </div>
+              )}
+
+              {/* Alerta de erro inline (NUNCA fica escondido atrás do modal!) */}
+              {deleteModalErro && (
+                <div style={{
+                  padding: "11px 14px", borderRadius: 10,
+                  background: "rgba(239,68,68,0.14)", border: "1px solid rgba(248,113,113,0.45)",
+                  color: "#fecaca", fontSize: "0.78rem", lineHeight: 1.45, fontWeight: 600,
+                }}>
+                  ⚠️ {deleteModalErro}
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div style={{
+              padding: "15px 26px",
+              background: "rgba(0,0,0,0.22)",
+              borderTop: "1px solid rgba(255,255,255,0.05)",
+              display: "flex", justifyContent: "flex-end", gap: 10,
+            }}>
+              <button
+                type="button"
+                disabled={deletingAval}
+                onClick={() => setDeleteModal(null)}
+                style={{
+                  padding: "10px 16px", borderRadius: 8, fontSize: "0.84rem", fontWeight: 600,
+                  background: "transparent", border: "1px solid rgba(255,255,255,0.12)",
+                  color: "var(--gab-text-secondary)", cursor: "pointer",
+                }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deletingAval || (deleteModal.status === "notas_importadas" && !deleteConfirmEstorno)}
+                onClick={handleDeleteAvaliacao}
+                style={{
+                  display: "inline-flex", alignItems: "center", gap: 8,
+                  padding: "10px 18px", borderRadius: 8, fontSize: "0.84rem", fontWeight: 700,
+                  background: "var(--gab-red-light, #ef4444)", border: "none",
+                  color: "#fff",
+                  cursor: (deletingAval || (deleteModal.status === "notas_importadas" && !deleteConfirmEstorno)) ? "not-allowed" : "pointer",
+                  opacity: (deletingAval || (deleteModal.status === "notas_importadas" && !deleteConfirmEstorno)) ? 0.45 : 1,
+                  boxShadow: "0 4px 12px rgba(239,68,68,0.25)",
+                }}
+              >
+                {deletingAval ? (
+                  <><div className="gab-spinner" /> Excluindo...</>
+                ) : deleteModal.status === "notas_importadas" ? (
+                  <>🗑️ Estornar do Diário e Excluir</>
+                ) : (
+                  <>🗑️ Excluir Definitivamente</>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ═══ Modal Premium de Retorno / Impedimento (Sucesso de Reabertura ou Erro Detalhado) ═══ */}
+      {feedbackPremiumModal && (
+        <div
+          style={{
+            position: "fixed", inset: 0, zIndex: 10030,
+            display: "flex", alignItems: "center", justifyContent: "center",
+            background: "rgba(0,0,0,0.78)", backdropFilter: "blur(10px)",
+            animation: "gab-fade-in 0.22s ease-out",
+          }}
+          onClick={() => setFeedbackPremiumModal(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: "linear-gradient(145deg, #1a1f2e 0%, #111827 100%)",
+              border: feedbackPremiumModal.tipo === "sucesso"
+                ? "1px solid rgba(16,185,129,0.35)"
+                : "1px solid rgba(239,68,68,0.35)",
+              borderRadius: 20, maxWidth: 460, width: "95%",
+              padding: "26px 26px 22px",
+              boxShadow: "0 28px 72px rgba(0,0,0,0.65)",
+              animation: "gab-slide-up 0.3s ease-out",
+              textAlign: "center",
+            }}
+          >
+            <div style={{
+              width: 56, height: 56, borderRadius: 16, margin: "0 auto 14px",
+              background: feedbackPremiumModal.tipo === "sucesso" ? "rgba(16,185,129,0.14)" : "rgba(239,68,68,0.14)",
+              border: feedbackPremiumModal.tipo === "sucesso" ? "1px solid rgba(16,185,129,0.3)" : "1px solid rgba(239,68,68,0.3)",
+              display: "flex", alignItems: "center", justifyContent: "center", fontSize: "1.6rem",
+            }}>
+              {feedbackPremiumModal.tipo === "sucesso" ? "✅" : "⚠️"}
+            </div>
+            <div style={{
+              fontSize: "1.05rem", fontWeight: 800,
+              color: feedbackPremiumModal.tipo === "sucesso" ? "#34d399" : "#f87171",
+              marginBottom: 8,
+            }}>
+              {feedbackPremiumModal.titulo}
+            </div>
+            <div style={{ fontSize: "0.84rem", color: "var(--gab-text-primary)", lineHeight: 1.55, marginBottom: 10 }}>
+              {feedbackPremiumModal.mensagem}
+            </div>
+            {feedbackPremiumModal.detalhes && (
+              <div style={{
+                padding: "11px 14px", borderRadius: 10, marginBottom: 18,
+                background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)",
+                fontSize: "0.78rem", color: "var(--gab-text-secondary)", lineHeight: 1.5, textAlign: "left",
+              }}>
+                {feedbackPremiumModal.detalhes}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setFeedbackPremiumModal(null)}
+              style={{
+                width: "100%", padding: "11px", borderRadius: 10, border: "none",
+                fontWeight: 700, fontSize: "0.86rem", cursor: "pointer", color: "#fff",
+                background: feedbackPremiumModal.tipo === "sucesso"
+                  ? "linear-gradient(135deg, #10b981, #059669)"
+                  : "linear-gradient(135deg, #ef4444, #dc2626)",
+              }}
+            >
+              Entendi
+            </button>
           </div>
         </div>
       )}

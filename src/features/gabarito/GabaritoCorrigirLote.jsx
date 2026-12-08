@@ -49,6 +49,8 @@ export default function GabaritoCorrigirLote() {
   const [expandedGab, setExpandedGab] = useState(null); // ID da avaliação com gabarito expandido
   const [deleteModal, setDeleteModal] = useState(null); // avaliação inteira para modal de exclusão
   const [deletingId, setDeletingId] = useState(null);
+  const [deleteAvConfirmEstorno, setDeleteAvConfirmEstorno] = useState(false);
+  const [deleteAvErro, setDeleteAvErro] = useState("");
   const [modalGabaritoOpen, setModalGabaritoOpen] = useState(false);
   const [modalEditAvaliacao, setModalEditAvaliacao] = useState(null); // avaliação para abrir direto no step 2
 
@@ -300,16 +302,34 @@ export default function GabaritoCorrigirLote() {
   }
 
   // ─── Excluir avaliação ───
-  async function excluirAvaliacao(avId) {
+  useEffect(() => {
+    setDeleteAvConfirmEstorno(false);
+    setDeleteAvErro("");
+  }, [deleteModal?.id]);
+
+  async function excluirAvaliacao(avId, { confirmarEstorno = false } = {}) {
     setDeletingId(avId);
+    setDeleteAvErro("");
     try {
-      await api.delete(`/api/gabarito-avaliacoes/${avId}`);
+      const qs = confirmarEstorno ? "?confirmar_estorno=1" : "";
+      const resp = await api.delete(`/api/gabarito-avaliacoes/${avId}${qs}`);
       setAvaliacoes(prev => prev.filter(a => a.id !== avId));
+      if (avaliacaoAtiva?.id === avId) {
+        setAvaliacaoAtiva(null);
+        setLoteAtivo(null);
+        setSubEtapa(SUB.AVALIACOES);
+      }
       setDeleteModal(null);
-      showToast("Avaliação excluída com sucesso!", "success");
+      setDeleteAvConfirmEstorno(false);
+      setDeleteAvErro("");
+      showToast(resp.data?.message || "Avaliação excluída com sucesso!", "success");
     } catch (err) {
-      const msg = err.response?.data?.error || "Erro ao excluir avaliação.";
-      showToast(msg, "error");
+      const msg =
+        err.response?.data?.detalhe ||
+        err.response?.data?.error ||
+        "Erro ao excluir avaliação.";
+      setDeleteAvErro(msg);
+      showToast(err.response?.data?.error || msg, "error");
     }
     setDeletingId(null);
   }
@@ -317,13 +337,22 @@ export default function GabaritoCorrigirLote() {
   // ─── Callback quando o modal salva o gabarito oficial ───
   function handleGabaritoSalvo(data) {
     setModalGabaritoOpen(false);
-    showToast("Gabarito oficial salvo com sucesso!", "success");
+    showToast(
+      data.reaberta
+        ? "Gabarito oficial retificado! Notas anteriores estornadas do Diário — realize nova correção e exportação."
+        : "Gabarito oficial salvo com sucesso!",
+      "success"
+    );
     // Atualizar a avaliação na lista local
     setAvaliacoes(prev => prev.map(a =>
       a.id === data.id
         ? { ...a, gabarito_oficial: data.gabarito, status: "publicada" }
         : a
     ));
+    if (avaliacaoAtiva?.id === data.id) {
+      setAvaliacaoAtiva(prev => prev ? { ...prev, gabarito_oficial: data.gabarito, status: "publicada" } : prev);
+      carregarLotes(data.id);
+    }
   }
 
   // ─── Carregar lotes de uma avaliação ───
@@ -1109,7 +1138,7 @@ export default function GabaritoCorrigirLote() {
 
       {/* Toast */}
       {toast && (
-        <div className={`gab-toast gab-toast-${toast.type}`} style={{ position: "fixed", top: 20, right: 20, zIndex: 9999 }}>
+        <div className={`gab-toast gab-toast-${toast.type}`} style={{ position: "fixed", top: 20, right: 20, zIndex: 25000 }}>
           {toast.type === "success" ? (
             <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -2486,43 +2515,52 @@ export default function GabaritoCorrigirLote() {
       {deleteModal && (
         <div
           style={{
-            position: "fixed", inset: 0, zIndex: 9999,
+            position: "fixed", inset: 0, zIndex: 10020,
             display: "flex", alignItems: "center", justifyContent: "center",
-            background: "rgba(0,0,0,0.7)", backdropFilter: "blur(8px)",
+            background: "rgba(0,0,0,0.74)", backdropFilter: "blur(8px)",
             animation: "gab-fade-in 0.25s ease-out",
           }}
-          onClick={() => setDeleteModal(null)}
+          onClick={() => { if (!deletingId) setDeleteModal(null); }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
             style={{
               background: "linear-gradient(145deg, #1a1f2e 0%, #111827 100%)",
-              border: "1px solid rgba(239,68,68,0.2)",
-              borderRadius: 20, maxWidth: 440, width: "95%",
+              border: `1px solid ${deleteModal.status === "notas_importadas" ? "rgba(245,158,11,0.32)" : "rgba(239,68,68,0.22)"}`,
+              borderRadius: 20, maxWidth: 500, width: "95%",
               padding: 0, overflow: "hidden",
-              boxShadow: "0 24px 64px rgba(0,0,0,0.5), 0 0 40px rgba(239,68,68,0.08)",
+              boxShadow: "0 24px 64px rgba(0,0,0,0.55), 0 0 40px rgba(239,68,68,0.1)",
               animation: "gab-slide-up 0.35s ease-out",
             }}
           >
-            {/* Header vermelha */}
+            {/* Header */}
             <div style={{
               padding: "24px 28px 16px",
-              background: "linear-gradient(135deg, rgba(239,68,68,0.12) 0%, rgba(239,68,68,0.03) 100%)",
-              borderBottom: "1px solid rgba(239,68,68,0.15)",
+              background: deleteModal.status === "notas_importadas"
+                ? "linear-gradient(135deg, rgba(245,158,11,0.14) 0%, rgba(239,68,68,0.06) 100%)"
+                : "linear-gradient(135deg, rgba(239,68,68,0.12) 0%, rgba(239,68,68,0.03) 100%)",
+              borderBottom: `1px solid ${deleteModal.status === "notas_importadas" ? "rgba(245,158,11,0.2)" : "rgba(239,68,68,0.15)"}`,
               display: "flex", alignItems: "center", gap: 14,
             }}>
               <div style={{
                 width: 48, height: 48, borderRadius: 14,
-                background: "rgba(239,68,68,0.12)", border: "1px solid rgba(239,68,68,0.25)",
+                background: deleteModal.status === "notas_importadas" ? "rgba(245,158,11,0.14)" : "rgba(239,68,68,0.12)",
+                border: `1px solid ${deleteModal.status === "notas_importadas" ? "rgba(245,158,11,0.3)" : "rgba(239,68,68,0.25)"}`,
                 display: "flex", alignItems: "center", justifyContent: "center",
                 fontSize: "1.4rem",
-              }}>🗑️</div>
+              }}>{deleteModal.status === "notas_importadas" ? "🛡️" : "🗑️"}</div>
               <div>
-                <div style={{ fontSize: "1.1rem", fontWeight: 800, color: "var(--gab-red-light, #f87171)", letterSpacing: "0.5px" }}>
-                  Excluir Avaliação
+                <div style={{
+                  fontSize: "1.08rem", fontWeight: 800,
+                  color: deleteModal.status === "notas_importadas" ? "#fbbf24" : "var(--gab-red-light, #f87171)",
+                  letterSpacing: "0.4px",
+                }}>
+                  {deleteModal.status === "notas_importadas" ? "Avaliação com Notas Exportadas" : "Excluir Avaliação"}
                 </div>
                 <div style={{ fontSize: "0.78rem", color: "var(--gab-text-muted)", marginTop: 2 }}>
-                  Esta ação não poderá ser desfeita
+                  {deleteModal.status === "notas_importadas"
+                    ? "Proteção de integridade do Diário de Classe"
+                    : "Esta ação não poderá ser desfeita"}
                 </div>
               </div>
             </div>
@@ -2532,7 +2570,7 @@ export default function GabaritoCorrigirLote() {
               <div style={{
                 padding: "16px 20px", borderRadius: 12,
                 background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)",
-                marginBottom: 20,
+                marginBottom: 16,
               }}>
                 <div style={{ fontSize: "0.95rem", fontWeight: 700, color: "var(--gab-text-primary)", marginBottom: 6 }}>
                   {deleteModal.titulo}
@@ -2558,13 +2596,53 @@ export default function GabaritoCorrigirLote() {
                 )}
               </div>
 
-              <div style={{
-                padding: "12px 16px", borderRadius: 10,
-                background: "rgba(239,68,68,0.06)", border: "1px solid rgba(239,68,68,0.12)",
-                fontSize: "0.8rem", color: "var(--gab-text-secondary)", lineHeight: 1.5,
-              }}>
-                ⚠️ Todos os dados vinculados a esta avaliação (gabarito oficial, lotes e correções) serão removidos permanentemente.
-              </div>
+              {deleteModal.status === "notas_importadas" ? (
+                <>
+                  <div style={{
+                    padding: "12px 16px", borderRadius: 10, marginBottom: 12,
+                    background: "rgba(6,182,212,0.08)", border: "1px solid rgba(6,182,212,0.22)",
+                    fontSize: "0.8rem", color: "var(--gab-text-secondary)", lineHeight: 1.5,
+                  }}>
+                    💡 <strong>Recomendação:</strong> Se você precisa apenas corrigir uma <strong>disciplina cadastrada errada</strong>, nota total ou metadado sem perder os gabaritos escaneados, acesse a aba <strong>Gerar / Imprimir → Carregar</strong> e clique em <strong>Desbloquear Edição e Reabertura</strong>.
+                  </div>
+
+                  <label style={{
+                    display: "flex", alignItems: "flex-start", gap: 10, cursor: "pointer",
+                    padding: "12px 14px", borderRadius: 10,
+                    background: deleteAvConfirmEstorno ? "rgba(239,68,68,0.12)" : "rgba(255,255,255,0.03)",
+                    border: `1px solid ${deleteAvConfirmEstorno ? "rgba(239,68,68,0.35)" : "rgba(255,255,255,0.08)"}`,
+                    fontSize: "0.79rem", color: "var(--gab-text-primary)", lineHeight: 1.45,
+                  }}>
+                    <input
+                      type="checkbox"
+                      checked={deleteAvConfirmEstorno}
+                      onChange={(e) => { setDeleteAvConfirmEstorno(e.target.checked); setDeleteAvErro(""); }}
+                      style={{ marginTop: 2, accentColor: "#ef4444", width: 16, height: 16 }}
+                    />
+                    <span>
+                      <strong>Quero realmente excluir tudo:</strong> confirmo o <strong>estorno automático das notas no Diário</strong> e a remoção definitiva desta avaliação, seus lotes e correções.
+                    </span>
+                  </label>
+                </>
+              ) : (
+                <div style={{
+                  padding: "12px 16px", borderRadius: 10,
+                  background: "rgba(239,68,68,0.06)", border: "1px solid rgba(239,68,68,0.12)",
+                  fontSize: "0.8rem", color: "var(--gab-text-secondary)", lineHeight: 1.5,
+                }}>
+                  ⚠️ Todos os dados vinculados a esta avaliação (gabarito oficial, lotes e correções) serão removidos permanentemente.
+                </div>
+              )}
+
+              {deleteAvErro && (
+                <div style={{
+                  marginTop: 12, padding: "12px 16px", borderRadius: 10,
+                  background: "rgba(239,68,68,0.14)", border: "1px solid rgba(239,68,68,0.35)",
+                  color: "#fca5a5", fontSize: "0.8rem", fontWeight: 600, lineHeight: 1.45,
+                }}>
+                  ❌ {deleteAvErro}
+                </div>
+              )}
             </div>
 
             {/* Footer com botões */}
@@ -2575,27 +2653,36 @@ export default function GabaritoCorrigirLote() {
               <button
                 className="gab-btn gab-btn-ghost"
                 onClick={() => setDeleteModal(null)}
+                disabled={deletingId === deleteModal.id}
                 type="button"
                 style={{ padding: "10px 24px" }}
               >
                 Cancelar
               </button>
               <button
-                onClick={() => excluirAvaliacao(deleteModal.id)}
-                disabled={deletingId === deleteModal.id}
+                onClick={() => excluirAvaliacao(deleteModal.id, {
+                  confirmarEstorno: deleteModal.status === "notas_importadas" && deleteAvConfirmEstorno,
+                })}
+                disabled={
+                  deletingId === deleteModal.id ||
+                  (deleteModal.status === "notas_importadas" && !deleteAvConfirmEstorno)
+                }
                 type="button"
                 style={{
                   display: "inline-flex", alignItems: "center", gap: 8,
-                  padding: "10px 24px", borderRadius: 10, fontSize: "0.88rem", fontWeight: 700,
+                  padding: "10px 24px", borderRadius: 10, fontSize: "0.86rem", fontWeight: 700,
                   background: "linear-gradient(135deg, #ef4444 0%, #dc2626 100%)",
-                  color: "#fff", border: "none", cursor: "pointer",
+                  color: "#fff", border: "none",
+                  cursor: (deletingId === deleteModal.id || (deleteModal.status === "notas_importadas" && !deleteAvConfirmEstorno)) ? "not-allowed" : "pointer",
                   boxShadow: "0 4px 15px rgba(239,68,68,0.3)",
                   transition: "all 0.2s", fontFamily: "var(--gab-font-body)",
-                  opacity: deletingId === deleteModal.id ? 0.6 : 1,
+                  opacity: (deletingId === deleteModal.id || (deleteModal.status === "notas_importadas" && !deleteAvConfirmEstorno)) ? 0.5 : 1,
                 }}
               >
                 {deletingId === deleteModal.id ? (
                   <><div className="gab-spinner" /> Excluindo...</>
+                ) : deleteModal.status === "notas_importadas" ? (
+                  <>🗑️ Estornar do Diário e Excluir</>
                 ) : (
                   <>🗑️ Sim, Excluir Avaliação</>
                 )}

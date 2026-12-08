@@ -344,6 +344,8 @@ export default function Login() {
     const cargoReg = String(data?.cargo_regional || "coordenador_regional").toLowerCase().trim();
     const modulosCre = Array.isArray(data?.modulos_ativos)
       ? data.modulos_ativos
+      : cargoReg === "servidor_uniag"
+      ? ["cre", "cre.uniag"]
       : ["cre", "cre.gabinete", ...(cargoReg === "coordenador_regional" || cargoReg === "chefe_uniag" ? ["cre.uniag"] : [])];
 
     localStorage.setItem("token", data.token);
@@ -367,7 +369,7 @@ export default function Login() {
     localStorage.removeItem("disciplinas_professor_ctx");
     localStorage.removeItem("disciplinas_professor");
 
-    return cargoReg === "chefe_uniag" ? "/cre/uniag" : "/cre/gabinete";
+    return cargoReg === "chefe_uniag" || cargoReg === "servidor_uniag" ? "/cre/uniag" : "/cre/gabinete";
   };
 
   const limparSessaoContabilidade = () => {

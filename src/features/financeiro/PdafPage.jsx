@@ -73,6 +73,11 @@ const STATUS_META = {
     dot: "bg-emerald-500",
     badge: "bg-emerald-100 text-emerald-800 border-emerald-300",
   },
+  CONFERIDO_UNIAG: {
+    label: "Conferido pela UNIAG",
+    dot: "bg-teal-500",
+    badge: "bg-teal-100 text-teal-900 border-teal-300",
+  },
 };
 
 const MODULOS_TRIMESTRE = [

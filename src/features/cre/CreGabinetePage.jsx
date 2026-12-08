@@ -24,6 +24,7 @@ const STATUS_TRI_DOT = {
   EM_ANALISE: { label: "Em conferência", dot: "bg-indigo-600" },
   EM_DILIGENCIA: { label: "Em diligência", dot: "bg-amber-500" },
   VALIDADO_SEI: { label: "Validado p/ SEI", dot: "bg-emerald-600" },
+  CONFERIDO_UNIAG: { label: "Conferido • aguarda Chefe", dot: "bg-teal-500" },
 };
 
 export default function CreGabinetePage() {

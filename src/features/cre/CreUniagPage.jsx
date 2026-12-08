@@ -22,6 +22,8 @@ import {
   ShieldCheckIcon,
   BanknotesIcon,
   EyeIcon,
+  UserGroupIcon,
+  LockOpenIcon,
 } from "@heroicons/react/24/outline";
 import api from "../../services/api";
 import {
@@ -57,6 +59,19 @@ const STATUS_META = {
     dot: "bg-emerald-600",
     badge: "bg-emerald-100 text-emerald-800 border-emerald-300",
   },
+  CONFERIDO_UNIAG: {
+    label: "Conferido • aguarda Chefe",
+    dot: "bg-teal-500",
+    badge: "bg-teal-100 text-teal-900 border-teal-300",
+  },
+};
+
+const PAGAMENTO_META = {
+  PAGO: { label: "PDAF pago", cls: "bg-emerald-50 text-emerald-800 border-emerald-300" },
+  CORTESIA: { label: "Cortesia", cls: "bg-sky-50 text-sky-800 border-sky-300" },
+  VENCIDO: { label: "Assinatura vencida", cls: "bg-amber-50 text-amber-900 border-amber-300" },
+  AGUARDANDO: { label: "Aguardando pagamento", cls: "bg-slate-100 text-slate-700 border-slate-300" },
+  SEM_CONTRATO: { label: "Sem contador", cls: "bg-slate-100 text-slate-500 border-slate-300" },
 };
 
 export default function CreUniagPage() {
@@ -97,6 +112,14 @@ export default function CreUniagPage() {
   const [salvandoParecer, setSalvandoParecer] = useState(false);
   const [baixandoPlanilha, setBaixandoPlanilha] = useState(false);
 
+  // Escopo da sessão (Chefia vê a Regional inteira; Servidor(a) só a carteira paga)
+  const [escopo, setEscopo] = useState(null);
+  const [somenteMinhaCarteira, setSomenteMinhaCarteira] = useState(false);
+  const [historico, setHistorico] = useState([]);
+  const cargoLocal = String(localStorage.getItem("cargo_regional") || "").toLowerCase().trim();
+  const ehChefia = escopo ? escopo.modo === "CHEFE" : cargoLocal !== "servidor_uniag";
+  const podeValidarSei = Boolean(escopo?.pode_validar_sei);
+
   const carregarResumoRegional = useCallback(
     async (ano = exercicio) => {
       setCarregandoResumo(true);
@@ -107,6 +130,7 @@ export default function CreUniagPage() {
         if (data?.ok) {
           setRegional(data.regional || null);
           setTrimestresRede(data.trimestres_rede || {});
+          setEscopo(data.escopo || null);
           const listaEsc = Array.isArray(data.escolas) ? data.escolas : [];
           setEscolas(listaEsc);
 
@@ -127,7 +151,8 @@ export default function CreUniagPage() {
               const triPendente = [1, 2, 3, 4].find(
                 (t) =>
                   escAlvo.trimestres?.[t]?.status === "ENVIADO_UNIAG" ||
-                  escAlvo.trimestres?.[t]?.status === "EM_ANALISE"
+                  escAlvo.trimestres?.[t]?.status === "EM_ANALISE" ||
+                  escAlvo.trimestres?.[t]?.status === "CONFERIDO_UNIAG"
               );
               setTrimestreSelecionado(triPendente || 1);
             }
@@ -194,6 +219,26 @@ export default function CreUniagPage() {
     setProcessoSeiUniag(dadosTriEscola.prestacao?.processo_sei_prestacao || "");
   }, [dadosTriEscola, trimestreSelecionado, escolaSelecionadaId]);
 
+  const carregarHistorico = useCallback(async () => {
+    if (!escolaSelecionadaId || !trimestreSelecionado) {
+      setHistorico([]);
+      return;
+    }
+    try {
+      const { data } = await api.get(
+        `/api/cre/uniag/escolas/${escolaSelecionadaId}/trimestres/${trimestreSelecionado}/historico`,
+        { params: { exercicio } }
+      );
+      setHistorico(Array.isArray(data?.historico) ? data.historico : []);
+    } catch {
+      setHistorico([]);
+    }
+  }, [escolaSelecionadaId, trimestreSelecionado, exercicio]);
+
+  useEffect(() => {
+    if (abaAtiva === "parecer") carregarHistorico();
+  }, [abaAtiva, carregarHistorico]);
+
   function handleSelecionarTrimestre(tri) {
     setTrimestreSelecionado(tri);
     setEscolaSelecionadaId(null);
@@ -209,7 +254,8 @@ export default function CreUniagPage() {
       ?.trimestres?.[trimestreSelecionado];
     if (
       resumoTri?.status === "ENVIADO_UNIAG" ||
-      resumoTri?.status === "EM_ANALISE"
+      resumoTri?.status === "EM_ANALISE" ||
+      resumoTri?.status === "CONFERIDO_UNIAG"
     ) {
       setAbaAtiva("parecer");
     } else {
@@ -233,6 +279,18 @@ export default function CreUniagPage() {
       );
       return;
     }
+    if (acao === "REABRIR_ANALISE" && !parecerUniag.trim()) {
+      toast.error("Escreva no campo Parecer a justificativa da reabertura.");
+      return;
+    }
+    if (
+      acao === "VALIDADO_SEI" &&
+      !window.confirm(
+        `Confirma a VALIDAÇÃO p/ SEI do ${trimestreSelecionado}º Trimestre/${exercicio}? A ação fica registrada em seu nome no histórico.`
+      )
+    ) {
+      return;
+    }
 
     setSalvandoParecer(true);
     try {
@@ -249,6 +307,7 @@ export default function CreUniagPage() {
       await Promise.all([
         carregarResumoRegional(exercicio),
         carregarEspelhoEscola(escolaSelecionadaId, exercicio),
+        carregarHistorico(),
       ]);
     } catch (err) {
       toast.error(
@@ -318,18 +377,49 @@ export default function CreUniagPage() {
     STATUS_META[dadosTriEscola?.status || "EM_ELABORACAO"] ||
     STATUS_META.EM_ELABORACAO;
 
+  const statusAtualTri = String(dadosTriEscola?.status || "EM_ELABORACAO");
+  const podeConferir = ["ENVIADO_UNIAG", "EM_ANALISE"].includes(statusAtualTri);
+  const podeDiligenciar = ["ENVIADO_UNIAG", "EM_ANALISE", "CONFERIDO_UNIAG"].includes(statusAtualTri);
+  const podeValidarAgora =
+    podeValidarSei && ["ENVIADO_UNIAG", "EM_ANALISE", "CONFERIDO_UNIAG"].includes(statusAtualTri);
+  const podeReabrir = podeValidarSei && ["VALIDADO_SEI", "CONFERIDO_UNIAG"].includes(statusAtualTri);
+
+  const meuId = Number(escopo?.usuario_id || 0);
+  const escolasExibidas =
+    ehChefia && somenteMinhaCarteira
+      ? escolas.filter((e) => Number(e.responsavel_id) === meuId)
+      : escolas;
+  const totalMinhaCarteiraChefe = escolas.filter((e) => Number(e.responsavel_id) === meuId).length;
+
   return (
     <div className="p-6 max-w-7xl mx-auto">
       {/* Barra Discreta Superior: Voltar ao Gabinete + Selo da Regional */}
       <div className="flex items-center justify-between mb-2">
-        <button
-          type="button"
-          onClick={() => navigate("/cre/gabinete")}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-violet-950 bg-white border border-violet-200 hover:bg-violet-50 shadow-xs transition cursor-pointer"
-        >
-          <ArrowLeftIcon className="w-4 h-4" />
-          Gabinete Regional
-        </button>
+        {ehChefia ? (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigate("/cre/gabinete")}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-violet-950 bg-white border border-violet-200 hover:bg-violet-50 shadow-xs transition cursor-pointer"
+            >
+              <ArrowLeftIcon className="w-4 h-4" />
+              Gabinete Regional
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate("/cre/uniag/equipe")}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-violet-700 hover:bg-violet-800 shadow-xs transition cursor-pointer"
+            >
+              <UserGroupIcon className="w-4 h-4" />
+              Equipe UNIAG
+            </button>
+          </div>
+        ) : (
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-violet-950 border border-violet-200">
+            <UserGroupIcon className="w-4 h-4 text-violet-700" />
+            Minha carteira: {escopo?.total_carteira ?? "—"} escola(s)
+          </span>
+        )}
 
         <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-violet-50 text-violet-900 border border-violet-200">
           <BuildingLibraryIcon className="w-4 h-4 text-violet-700" />
@@ -381,7 +471,9 @@ export default function CreUniagPage() {
       <div className="flex flex-wrap justify-center gap-4 mb-9">
         {[1, 2, 3, 4].map((tri) => {
           const rTri = trimestresRede?.[tri];
-          const aguardando = Number(rTri?.aguardando_analise || 0);
+          const aguardando =
+            Number(rTri?.aguardando_analise || 0) +
+            (ehChefia ? Number(rTri?.conferidos_aguardando_chefe || 0) : 0);
           const validadas = Number(rTri?.validados_sei || 0);
           const ativo = trimestreSelecionado === tri;
 
@@ -422,15 +514,31 @@ export default function CreUniagPage() {
          ══════════════════════════════════════════════════════════════════════ */}
       {trimestreSelecionado && (
         <div className="space-y-7">
+          {/* Faixa do(a) servidor(a): escolas da carteira ocultas por falta de contratação do PDAF */}
+          {!ehChefia && Number(escopo?.ocultas_nao_pagas || 0) > 0 && (
+            <div className="max-w-4xl mx-auto rounded-xl bg-slate-50 border border-slate-200 px-4 py-2.5 text-xs text-slate-700 text-center">
+              {escopo.ocultas_nao_pagas} escola(s) da sua carteira ainda não contrataram o PDAF no portal e aparecerão aqui automaticamente após o pagamento.
+            </div>
+          )}
+
           {/* Placar Enxuto de Status das Escolas no Trimestre Selecionado */}
           {infoRedeTri && (
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 max-w-4xl mx-auto">
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5 max-w-5xl mx-auto">
               <div className="rounded-xl bg-white border border-blue-200 px-4 py-2.5 text-center shadow-xs">
                 <div className="text-[11px] font-extrabold uppercase text-blue-700">
                   Aguardando UNIAG
                 </div>
                 <div className="text-xl font-extrabold text-blue-900">
                   {infoRedeTri.aguardando_analise}
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-white border border-teal-200 px-4 py-2.5 text-center shadow-xs">
+                <div className="text-[11px] font-extrabold uppercase text-teal-700">
+                  Conferidas • Chefe
+                </div>
+                <div className="text-xl font-extrabold text-teal-900">
+                  {infoRedeTri.conferidos_aguardando_chefe || 0}
                 </div>
               </div>
 
@@ -463,19 +571,50 @@ export default function CreUniagPage() {
             </div>
           )}
 
+          {/* Filtro da Chefia: Regional inteira x carteira própria (D3) */}
+          {ehChefia && totalMinhaCarteiraChefe > 0 && (
+            <div className="flex justify-center gap-2">
+              {[
+                { v: false, l: `Toda a Regional (${escolas.length})` },
+                { v: true, l: `Minha carteira (${totalMinhaCarteiraChefe})` },
+              ].map((opt) => (
+                <button
+                  key={String(opt.v)}
+                  type="button"
+                  onClick={() => setSomenteMinhaCarteira(opt.v)}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                    somenteMinhaCarteira === opt.v
+                      ? "bg-violet-700 text-white border-violet-700"
+                      : "bg-white text-violet-900 border-violet-300 hover:bg-violet-50"
+                  }`}
+                >
+                  {opt.l}
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* Chips Modulares das Escolas da Regional (Idêntico aos Chips de Turmas do Conselho) */}
-          {escolas.length === 0 ? (
+          {escolasExibidas.length === 0 ? (
             <p className="text-center text-slate-500 py-6">
-              Nenhuma unidade escolar vinculada a esta Coordenação Regional.
+              {ehChefia
+                ? "Nenhuma unidade escolar vinculada a esta Coordenação Regional."
+                : Number(escopo?.total_carteira || 0) === 0
+                ? "Sua carteira ainda está vazia. A Chefe da UNIAG precisa vincular as escolas que você acompanha."
+                : "Nenhuma escola da sua carteira contratou o PDAF no portal até o momento."}
             </p>
           ) : (
             <div className="flex flex-wrap justify-center gap-3.5">
-              {escolas.map((esc) => {
+              {escolasExibidas.map((esc) => {
                 const stEsc =
                   esc.trimestres?.[trimestreSelecionado]?.status ||
                   "EM_ELABORACAO";
                 const meta = STATUS_META[stEsc] || STATUS_META.EM_ELABORACAO;
                 const selecionado = escolaSelecionadaId === esc.id;
+                const naoPaga = ehChefia && esc.liberado_uniag === false;
+                const responsavelTxt = esc.responsavel_nome
+                  ? `Responsável: ${esc.responsavel_nome}`
+                  : "Sem responsável na UNIAG";
 
                 return (
                   <div
@@ -483,11 +622,16 @@ export default function CreUniagPage() {
                     onClick={() => handleSelecionarEscola(esc.id)}
                     className={`bg-gradient-to-b from-violet-200 to-violet-50 rounded-lg px-5 py-2.5 shadow-md cursor-pointer hover:shadow-xl transition-transform hover:scale-105 text-center font-bold text-violet-950 text-xs sm:text-sm flex items-center gap-2 whitespace-nowrap ${
                       selecionado ? "ring-2 ring-green-600" : ""
-                    }`}
-                    title={`${esc.nome} — ${meta.label}`}
+                    } ${naoPaga ? "opacity-60" : ""}`}
+                    title={`${esc.nome} — ${meta.label}${ehChefia ? ` • ${responsavelTxt} • ${PAGAMENTO_META[esc.situacao_pagamento]?.label || ""}` : ""}`}
                   >
                     <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${meta.dot}`} />
                     <span>{esc.apelido || esc.nome}</span>
+                    {ehChefia && !esc.responsavel_nome && (
+                      <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
+                        SEM RESP.
+                      </span>
+                    )}
                   </div>
                 );
               })}
@@ -1169,36 +1313,111 @@ export default function CreUniagPage() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2.5">
-                          <button
-                            type="button"
-                            disabled={salvandoParecer}
-                            onClick={() => handleRegistrarDecisaoUniag("EM_ANALISE")}
-                            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-indigo-900 bg-indigo-50 border border-indigo-300 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
-                          >
-                            <ClockIcon className="w-4 h-4" />
-                            Em Conferência
-                          </button>
+                          {podeConferir && (
+                            <button
+                              type="button"
+                              disabled={salvandoParecer || statusAtualTri === "EM_ANALISE"}
+                              onClick={() => handleRegistrarDecisaoUniag("EM_ANALISE")}
+                              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-indigo-900 bg-indigo-50 border border-indigo-300 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
+                            >
+                              <ClockIcon className="w-4 h-4" />
+                              {statusAtualTri === "EM_ANALISE" ? "Em conferência" : "Iniciar Conferência"}
+                            </button>
+                          )}
 
-                          <button
-                            type="button"
-                            disabled={salvandoParecer}
-                            onClick={() => handleRegistrarDecisaoUniag("EM_DILIGENCIA")}
-                            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-amber-950 bg-amber-100 border border-amber-300 hover:bg-amber-200 disabled:opacity-50 cursor-pointer"
-                          >
-                            <ArrowUturnLeftIcon className="w-4 h-4" />
-                            Devolver em Diligência
-                          </button>
+                          {podeDiligenciar && (
+                            <button
+                              type="button"
+                              disabled={salvandoParecer}
+                              onClick={() => handleRegistrarDecisaoUniag("EM_DILIGENCIA")}
+                              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-amber-950 bg-amber-100 border border-amber-300 hover:bg-amber-200 disabled:opacity-50 cursor-pointer"
+                            >
+                              <ArrowUturnLeftIcon className="w-4 h-4" />
+                              Devolver em Diligência
+                            </button>
+                          )}
 
-                          <button
-                            type="button"
-                            disabled={salvandoParecer}
-                            onClick={() => handleRegistrarDecisaoUniag("VALIDADO_SEI")}
-                            className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold text-white bg-green-600 hover:bg-green-700 disabled:opacity-50 shadow-md cursor-pointer"
-                          >
-                            <ShieldCheckIcon className="w-4 h-4" />
-                            Validar p/ SEI!
-                          </button>
+                          {podeConferir && !podeValidarSei && (
+                            <button
+                              type="button"
+                              disabled={salvandoParecer}
+                              onClick={() => handleRegistrarDecisaoUniag("CONFERIDO_UNIAG")}
+                              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold text-white bg-teal-600 hover:bg-teal-700 disabled:opacity-50 shadow-md cursor-pointer"
+                            >
+                              <CheckCircleIcon className="w-4 h-4" />
+                              Conferido • Enviar à Chefe
+                            </button>
+                          )}
+
+                          {podeValidarAgora && (
+                            <button
+                              type="button"
+                              disabled={salvandoParecer}
+                              onClick={() => handleRegistrarDecisaoUniag("VALIDADO_SEI")}
+                              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold text-white bg-green-600 hover:bg-green-700 disabled:opacity-50 shadow-md cursor-pointer"
+                            >
+                              <ShieldCheckIcon className="w-4 h-4" />
+                              Validar p/ SEI!
+                            </button>
+                          )}
+
+                          {podeReabrir && (
+                            <button
+                              type="button"
+                              disabled={salvandoParecer}
+                              onClick={() => handleRegistrarDecisaoUniag("REABRIR_ANALISE")}
+                              title="Volta o trimestre para conferência. Exige justificativa no campo Parecer."
+                              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                            >
+                              <LockOpenIcon className="w-4 h-4" />
+                              Reabrir Análise
+                            </button>
+                          )}
+
+                          {!podeConferir && !podeDiligenciar && !podeValidarAgora && !podeReabrir && (
+                            <span className="text-xs font-semibold text-slate-500">
+                              {statusAtualTri === "EM_ELABORACAO" || statusAtualTri === "EM_DILIGENCIA"
+                                ? "Aguardando a escola enviar o trimestre à UNIAG."
+                                : statusAtualTri === "VALIDADO_SEI"
+                                ? "Trimestre validado pela Chefe da UNIAG."
+                                : "Aguardando a Chefe da UNIAG."}
+                            </span>
+                          )}
                         </div>
+                      </div>
+
+                      {/* Histórico imutável da prestação (quem fez o quê e quando) */}
+                      <div className="pt-3 border-t border-slate-200 space-y-2">
+                        <div className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
+                          Histórico da Prestação — {trimestreSelecionado}º Trimestre/{exercicio}
+                        </div>
+                        {historico.length === 0 ? (
+                          <p className="text-xs text-slate-500">Nenhuma movimentação registrada ainda.</p>
+                        ) : (
+                          <ul className="space-y-1.5">
+                            {historico.map((h) => (
+                              <li
+                                key={h.id}
+                                className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-xs text-slate-700"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span>
+                                    <strong className="text-slate-900">{h.status_novo_label}</strong>
+                                    {" • "}
+                                    {h.usuario_nome || (h.origem === "ESCOLA" ? "Escola" : "UNIAG")}
+                                    {h.cargo_label ? ` (${h.cargo_label})` : h.origem === "ESCOLA" ? " (Escola)" : ""}
+                                  </span>
+                                  <span className="text-slate-500">
+                                    {h.criado_em ? new Date(h.criado_em).toLocaleString("pt-BR") : ""}
+                                  </span>
+                                </div>
+                                {h.parecer && (
+                                  <p className="mt-1 text-slate-600 whitespace-pre-line">{h.parecer}</p>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
                       </div>
                     </div>
                   )}

@@ -186,7 +186,7 @@ import PdafPage from "./features/financeiro/PdafPage";
 import PddePage from "./features/financeiro/PddePage";
 
 // ✅ MÓDULO CRE — Coordenações Regionais de Ensino (Gabinete & UNIAG)
-import { CreGabinetePage, CreUniagPage } from "./features/cre";
+import { CreGabinetePage, CreUniagPage, CreUniagEquipePage } from "./features/cre";
 
 // ✅ PORTAL CONTABILIDADE MULTI-UNIDADE (PDAF: Escolas UExL + Regionais UExR)
 import ContabilidadeCarteira from "./features/contabilidade/ContabilidadeCarteira.jsx";
@@ -285,18 +285,34 @@ function RequireContabilidadeAuth({ children }) {
   return children;
 }
 
-function RequireCreUniag({ children }) {
-  const token = localStorage.getItem("token");
-  const payload = parseJwtPayload(token);
-  const cargo = String(
+function getCargoRegionalSessao() {
+  const payload = parseJwtPayload(localStorage.getItem("token"));
+  return String(
     payload?.cargo_regional || localStorage.getItem("cargo_regional") || "coordenador_regional"
   )
     .toLowerCase()
     .trim();
-  if (cargo === "coordenador_regional" || cargo === "chefe_uniag") {
+}
+
+function RequireCreUniag({ children }) {
+  const cargo = getCargoRegionalSessao();
+  if (cargo === "coordenador_regional" || cargo === "chefe_uniag" || cargo === "servidor_uniag") {
     return children;
   }
   return <Navigate to="/cre/gabinete" replace />;
+}
+
+// Equipe & carteiras: exclusivo da Chefia da UNIAG (o backend também bloqueia)
+function RequireCreChefiaUniag({ children }) {
+  const cargo = getCargoRegionalSessao();
+  if (cargo === "coordenador_regional" || cargo === "chefe_uniag") return children;
+  return <Navigate to="/cre/uniag" replace />;
+}
+
+// Servidor(a) da UNIAG não possui Gabinete: vai direto para a própria carteira
+function RequireCreGabinete({ children }) {
+  if (getCargoRegionalSessao() === "servidor_uniag") return <Navigate to="/cre/uniag" replace />;
+  return children;
 }
 
 function RequireDiretor({ children }) {
@@ -432,10 +448,11 @@ export default function App() {
 
         {/* Rotas protegidas da COORDENAÇÃO REGIONAL DE ENSINO (CRE) — Escopo isolado "cre" */}
         <Route element={<RequireCreAuth><ProtectedLayout /></RequireCreAuth>}>
-          <Route path="/cre" element={<Navigate to="/cre/gabinete" replace />} />
-          <Route path="/cre/gabinete" element={<CreGabinetePage />} />
+          <Route path="/cre" element={<RequireCreGabinete><Navigate to="/cre/gabinete" replace /></RequireCreGabinete>} />
+          <Route path="/cre/gabinete" element={<RequireCreGabinete><CreGabinetePage /></RequireCreGabinete>} />
           <Route path="/cre/uniag" element={<RequireCreUniag><CreUniagPage /></RequireCreUniag>} />
-          <Route path="/cre/*" element={<Navigate to="/cre/gabinete" replace />} />
+          <Route path="/cre/uniag/equipe" element={<RequireCreChefiaUniag><CreUniagEquipePage /></RequireCreChefiaUniag>} />
+          <Route path="/cre/*" element={<RequireCreGabinete><Navigate to="/cre/gabinete" replace /></RequireCreGabinete>} />
         </Route>
 
         {/* Rotas protegidas da CONTABILIDADE MULTI-UNIDADE (PDAF) — Escopo isolado "contabilidade" */}

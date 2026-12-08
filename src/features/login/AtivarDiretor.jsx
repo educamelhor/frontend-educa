@@ -464,7 +464,7 @@ export default function AtivarDiretor() {
               </p>
               <button
                 onClick={() => {
-                  const isChefeCre = ["chefe_regional", "coordenador_regional"].includes(String(usuario?.perfil || "").toLowerCase());
+                  const isChefeCre = ["chefe_regional", "coordenador_regional", "servidor_regional"].includes(String(usuario?.perfil || "").toLowerCase());
                   navigate("/login", { replace: true, state: { email: isEmailVinculado ? "" : email, portal: isChefeCre ? "cre" : "escola" } });
                 }}
                 className="w-full bg-gradient-to-r from-green-500 to-blue-500 text-white font-bold py-3.5 rounded-xl shadow-lg hover:shadow-xl hover:scale-[1.01] transition-all duration-200 text-lg">

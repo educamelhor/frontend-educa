@@ -85,6 +85,9 @@ export default function Sidebar({ isOpen, onClose }) {
   const codigoCreSidebar = String(localStorage.getItem('codigo_cre') || '').trim();
   const canCreUniag =
     isScopeCre &&
+    (cargoRegional === 'coordenador_regional' || cargoRegional === 'chefe_uniag' || cargoRegional === 'servidor_uniag');
+  const canCreEquipeUniag =
+    isScopeCre &&
     (cargoRegional === 'coordenador_regional' || cargoRegional === 'chefe_uniag');
 
   const hasPerm = (perm) => getPermissoes().includes(perm);
@@ -733,6 +736,28 @@ export default function Sidebar({ isOpen, onClose }) {
                   }}
                 >
                   PDAF
+                </span>
+              </Link>
+            )}
+
+            {/* 3) EQUIPE UNIAG — servidores e carteiras de escolas (exclusivo da Chefia) */}
+            {canCreEquipeUniag && (_modulos === null || hasModulo('cre.uniag')) && (
+              <Link
+                to="/cre/uniag/equipe"
+                className={getMainLinkClasses('/cre/uniag/equipe')}
+                style={{
+                  marginBottom: 6,
+                  background: isActive('/cre/uniag/equipe')
+                    ? 'linear-gradient(90deg, rgba(168,85,247,0.28), transparent)'
+                    : undefined,
+                }}
+              >
+                <UserGroupIcon
+                  className="h-5 w-5 mr-2"
+                  style={{ color: isActive('/cre/uniag/equipe') ? '#d8b4fe' : undefined }}
+                />
+                <span className="flex-1 text-left" style={{ fontWeight: 700 }}>
+                  Equipe UNIAG
                 </span>
               </Link>
             )}

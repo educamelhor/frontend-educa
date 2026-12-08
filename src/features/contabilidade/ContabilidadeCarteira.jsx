@@ -32,6 +32,7 @@ const TRIMESTRE_PILL = {
   EM_ANALISE: { label: "Em Análise", cls: "bg-indigo-100 text-indigo-800 border-indigo-300" },
   EM_DILIGENCIA: { label: "Diligência!", cls: "bg-amber-100 text-amber-900 border-amber-400" },
   VALIDADO_SEI: { label: "Validado SEI", cls: "bg-emerald-100 text-emerald-800 border-emerald-300" },
+  CONFERIDO_UNIAG: { label: "Conferido UNIAG", cls: "bg-teal-100 text-teal-900 border-teal-300" },
 };
 
 export default function ContabilidadeCarteira({ abaForcada = null }) {

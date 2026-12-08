@@ -398,7 +398,7 @@ export default function App() {
           <Route path="/plataforma/escolas"       element={<RequireCeo><PlataformaEscolas /></RequireCeo>} />
           <Route path="/plataforma/diretores"     element={<RequireCeo><PlataformaDiretores /></RequireCeo>} />
           <Route path="/plataforma/regionais"     element={<RequireCeo><PlataformaRegionais /></RequireCeo>} />
-          <Route path="/plataforma/chefes"        element={<RequireCeo><PlataformaChefes /></RequireCeo>} />
+          <Route path="/plataforma/chefes"        element={<Navigate to="/plataforma/regionais" replace />} />
           <Route path="/plataforma/auditoria-rbac" element={<RequireCeo><PlataformaAuditoriaRBAC /></RequireCeo>} />
           <Route path="/plataforma/usage"          element={<RequireCeo><PlataformaUsageInsights /></RequireCeo>} />
           <Route path="/plataforma/usage/:id"      element={<RequireCeo><UsageEscolaDetalhe /></RequireCeo>} />

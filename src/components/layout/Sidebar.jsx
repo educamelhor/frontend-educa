@@ -427,43 +427,15 @@ export default function Sidebar({ isOpen, onClose }) {
                   )}
                 </li>
 
-                {/* 2) Sub-menu REGIONAIS -> CHEFES */}
+                {/* 2) Menu único REGIONAIS (Cards das CREs + Tabela de Chefes de Setor na mesma página) */}
                 <li>
-                  <div className="flex items-center">
-                    <Link
-                      to="/plataforma/regionais"
-                      onClick={() => setOpenRegionaisSub(true)}
-                      className={`${getSubmenuLinkClasses('/plataforma/regionais', true)} flex-1`}
-                    >
-                      <AcademicCapIcon className="h-5 w-5 mr-2" />
-                      <span className="flex-1 text-left">Regionais</span>
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => setOpenRegionaisSub(v => !v)}
-                      className="p-1.5 rounded hover:bg-blue-700/70 transition text-blue-200"
-                      title={openRegionaisSub ? 'Recolher Chefes' : 'Expandir Chefes'}
-                    >
-                      {openRegionaisSub ? (
-                        <ChevronDownIcon className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronRightIcon className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                  </div>
-
-                  {openRegionaisSub && (
-                    <ul className="ml-6 mt-0.5 border-l border-blue-400/30 pl-2">
-                      <li>
-                        <Link
-                          to="/plataforma/chefes"
-                          className={getSubmenuLinkClasses('/plataforma/chefes', true)}
-                        >
-                          <UserGroupIcon className="h-4 w-4 mr-2" /> Chefes
-                        </Link>
-                      </li>
-                    </ul>
-                  )}
+                  <Link
+                    to="/plataforma/regionais"
+                    className={getSubmenuLinkClasses('/plataforma/regionais', true)}
+                  >
+                    <AcademicCapIcon className="h-5 w-5 mr-2" />
+                    <span className="flex-1 text-left">Regionais</span>
+                  </Link>
                 </li>
               </ul>
             )}

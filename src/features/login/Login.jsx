@@ -74,10 +74,10 @@ const PORTAIS_CONFIG = {
     subtitulo: "Coordenações Regionais de Ensino",
     descricao:
       "Supervisão regional da rede, acompanhamento das escolas vinculadas, planejamento territorial e gestão de pessoas.",
-    publico: ["Coordenador Regional", "UNIEB", "UNIPLAT", "UNIGEP", "UNIAE", "UNIAG"],
+    publico: ["UNIEB", "UNIPLAT", "UNIGEP", "UNIAE", "UNIAG"],
     placeholderLogin: "seu.email@email.com.br",
     labelLogin: "E-mail institucional (CRE)",
-    dicaSeguranca: "Acesso exclusivo por e-mail e senha para Coordenadores Regionais de Ensino e Chefes das Unidades Orgânicas.",
+    dicaSeguranca: "Acesso exclusivo por e-mail e senha para os Chefes de Setor das Coordenações Regionais de Ensino.",
     Icon: BuildingLibraryIcon,
     cardGradient: "linear-gradient(152deg, rgba(40, 18, 84, 0.95) 0%, rgba(27, 16, 66, 0.96) 52%, rgba(15, 19, 48, 0.97) 100%)",
     cornerGlow: "rgba(168, 85, 247, 0.32)",

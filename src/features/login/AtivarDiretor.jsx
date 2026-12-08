@@ -69,11 +69,18 @@ export default function AtivarDiretor() {
   };
 
   /* ═══ ETAPA 2: Enviar OTP ═══ */
+  const isEmailVinculado = Boolean(usuario?.email_vinculado);
+  const emailExibicao = isEmailVinculado ? (usuario?.email_mascarado || "e-mail cadastrado") : email;
+
   const enviarCodigo = async () => {
-    if (!email || !email.includes("@")) { setErro("Informe um e-mail válido."); return; }
+    if (!isEmailVinculado && (!email || !email.includes("@"))) {
+      setErro("Informe um e-mail válido.");
+      return;
+    }
     setLoading(true); setErro("");
     try {
-      const { data } = await api.post(`/api/convites-ativacao/${tokenLimpo}/enviar-codigo`, { email });
+      const payload = isEmailVinculado ? {} : { email };
+      const { data } = await api.post(`/api/convites-ativacao/${tokenLimpo}/enviar-codigo`, payload);
       // Em dev, pode vir o código no response
       if (data._dev_codigo) console.log("[DEV] Código OTP:", data._dev_codigo);
       setCodigoDigitos(["", "", "", "", "", ""]);
@@ -125,7 +132,7 @@ export default function AtivarDiretor() {
     try {
       await api.post(`/api/convites-ativacao/${tokenLimpo}/ativar`, {
         codigo: codigoCompleto,
-        email: email.trim().toLowerCase(),
+        ...(isEmailVinculado ? {} : { email: email.trim().toLowerCase() }),
         senha,
       });
       setEtapa("concluido");
@@ -223,22 +230,37 @@ export default function AtivarDiretor() {
                 </div>
               </div>
 
-              <h2 className="text-lg font-bold text-slate-800 mb-1">Confirme seu e-mail</h2>
+              <h2 className="text-lg font-bold text-slate-800 mb-1">
+                {isEmailVinculado ? "Verificação de identidade" : "Confirme seu e-mail"}
+              </h2>
               <p className="text-sm text-slate-500 mb-5">
-                Enviaremos um código de verificação para confirmar seu e-mail. Você pode corrigir se necessário.
+                {isEmailVinculado
+                  ? "Por segurança, o código de ativação será enviado exclusivamente para o e-mail institucional vinculado pelo administrador."
+                  : "Enviaremos um código de verificação para confirmar seu e-mail. Você pode corrigir se necessário."}
               </p>
 
               {erro && <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm font-medium">{erro}</div>}
 
-              <div className="mb-5">
-                <label className="block text-sm font-medium text-slate-700 mb-1.5">E-mail *</label>
-                <input type="email" value={email} onChange={e => { setEmail(e.target.value); setErro(""); }}
-                  placeholder="seu.email@email.com.br"
-                  className="w-full border border-slate-300 rounded-xl px-4 py-3 text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                  autoFocus autoComplete="email" />
-              </div>
+              {isEmailVinculado ? (
+                <div className="mb-5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5">
+                  <span className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                    🔒 E-mail vinculado ao convite
+                  </span>
+                  <span className="font-mono text-sm font-bold text-slate-800">
+                    {emailExibicao}
+                  </span>
+                </div>
+              ) : (
+                <div className="mb-5">
+                  <label className="block text-sm font-medium text-slate-700 mb-1.5">E-mail *</label>
+                  <input type="email" value={email} onChange={e => { setEmail(e.target.value); setErro(""); }}
+                    placeholder="seu.email@email.com.br"
+                    className="w-full border border-slate-300 rounded-xl px-4 py-3 text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    autoFocus autoComplete="email" />
+                </div>
+              )}
 
-              <button onClick={enviarCodigo} disabled={loading || !email.includes("@")}
+              <button onClick={enviarCodigo} disabled={loading || (!isEmailVinculado && !email.includes("@"))}
                 className="w-full bg-gradient-to-r from-green-500 to-blue-500 text-white font-bold py-3 rounded-xl shadow-lg hover:shadow-xl hover:scale-[1.01] transition-all duration-200 disabled:opacity-50">
                 {loading ? (
                   <span className="flex items-center justify-center gap-2">
@@ -261,7 +283,7 @@ export default function AtivarDiretor() {
               </div>
               <h2 className="text-lg font-bold text-slate-800 mb-1">Verificação de e-mail</h2>
               <p className="text-sm text-slate-500 mb-1">Enviamos um código de 6 dígitos para:</p>
-              <p className="text-sm font-semibold text-blue-600 mb-5">{email}</p>
+              <p className="text-sm font-semibold text-blue-600 mb-5">{emailExibicao}</p>
 
               {erro && <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm font-medium">{erro}</div>}
 
@@ -384,7 +406,7 @@ export default function AtivarDiretor() {
               </div>
               <h2 className="text-xl font-bold text-slate-800 mb-2">Conta ativada com sucesso! 🎉</h2>
               <p className="text-slate-500 mb-1">
-                Seu e-mail <strong>{email}</strong> foi verificado.
+                Seu e-mail <strong>{emailExibicao}</strong> foi verificado.
               </p>
               <p className="text-slate-500 mb-6">
                 Agora faça login utilizando seu <strong>e-mail verificado</strong> e a senha que criou.
@@ -392,7 +414,7 @@ export default function AtivarDiretor() {
               <button
                 onClick={() => {
                   const isChefeCre = ["chefe_regional", "coordenador_regional"].includes(String(usuario?.perfil || "").toLowerCase());
-                  navigate("/login", { replace: true, state: { email, portal: isChefeCre ? "cre" : "escola" } });
+                  navigate("/login", { replace: true, state: { email: isEmailVinculado ? "" : email, portal: isChefeCre ? "cre" : "escola" } });
                 }}
                 className="w-full bg-gradient-to-r from-green-500 to-blue-500 text-white font-bold py-3.5 rounded-xl shadow-lg hover:shadow-xl hover:scale-[1.01] transition-all duration-200 text-lg">
                 Ir para Login →

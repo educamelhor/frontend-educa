@@ -366,12 +366,11 @@ const PERFIS_ESCOLA_PARTICULAR = [
 ];
 
 const CARGOS_CRE_LISTA = [
-  { key: 'coordenador_regional', label: 'Coordenador(a) Geral (Gabinete)', sigla: 'GABINETE' },
-  { key: 'chefe_uniag',          label: 'Administração Geral (UNIAG)',     sigla: 'UNIAG' },
-  { key: 'chefe_unieb',          label: 'Educação Básica (UNIEB)',         sigla: 'UNIEB' },
-  { key: 'chefe_uniplat',        label: 'Planejamento & Tec. (UNIPLAT)',   sigla: 'UNIPLAT' },
-  { key: 'chefe_unigep',         label: 'Gestão de Pessoas (UNIGEP)',      sigla: 'UNIGEP' },
-  { key: 'chefe_uniae',          label: 'Infraestrutura & Apoio (UNIAE)',  sigla: 'UNIAE' },
+  { key: 'chefe_uniag',   label: 'Administração Geral (UNIAG)',    sigla: 'UNIAG' },
+  { key: 'chefe_unieb',   label: 'Educação Básica (UNIEB)',        sigla: 'UNIEB' },
+  { key: 'chefe_uniplat', label: 'Planejamento & Tec. (UNIPLAT)',  sigla: 'UNIPLAT' },
+  { key: 'chefe_unigep',  label: 'Gestão de Pessoas (UNIGEP)',     sigla: 'UNIGEP' },
+  { key: 'chefe_uniae',   label: 'Infraestrutura & Apoio (UNIAE)', sigla: 'UNIAE' },
 ];
 
 const PERFIL_ICONS = {

@@ -91,9 +91,23 @@ export default function AtivarDiretor() {
     } finally { setLoading(false); }
   };
 
-  /* ═══ ETAPA 3: Input OTP com 6 caixas ═══ */
+  /* ═══ ETAPA 3: Input OTP com 6 caixas + validação real no servidor antes da senha ═══ */
   const handleDigitoChange = (idx, val) => {
-    const digit = val.replace(/\D/g, "").slice(-1);
+    const digitsOnly = String(val || "").replace(/\D/g, "");
+    if (digitsOnly.length > 1) {
+      // Caso o navegador/teclado mobile insira os 6 dígitos de uma vez em um input
+      const novo = [...codigoDigitos];
+      for (let k = 0; k < digitsOnly.length && idx + k < 6; k++) {
+        novo[idx + k] = digitsOnly[k];
+      }
+      setCodigoDigitos(novo);
+      setErro("");
+      const nextFocus = Math.min(5, idx + digitsOnly.length);
+      inputsRef.current[nextFocus]?.focus();
+      return;
+    }
+
+    const digit = digitsOnly.slice(-1);
     const novo = [...codigoDigitos];
     novo[idx] = digit;
     setCodigoDigitos(novo);
@@ -102,25 +116,61 @@ export default function AtivarDiretor() {
   };
 
   const handleDigitoKeyDown = (idx, e) => {
-    if (e.key === "Backspace" && !codigoDigitos[idx] && idx > 0) {
+    if (e.key === "Backspace") {
+      if (!codigoDigitos[idx] && idx > 0) {
+        const novo = [...codigoDigitos];
+        novo[idx - 1] = "";
+        setCodigoDigitos(novo);
+        inputsRef.current[idx - 1]?.focus();
+      }
+    } else if (e.key === "ArrowLeft" && idx > 0) {
       inputsRef.current[idx - 1]?.focus();
+    } else if (e.key === "ArrowRight" && idx < 5) {
+      inputsRef.current[idx + 1]?.focus();
+    } else if (e.key === "Enter" && codigoDigitos.join("").length === 6) {
+      e.preventDefault();
+      verificarCodigoOtp();
     }
   };
 
   const handlePaste = (e) => {
     e.preventDefault();
     const paste = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
-    const novo = [...codigoDigitos];
+    if (!paste) return;
+    const novo = ["", "", "", "", "", ""];
     for (let i = 0; i < 6; i++) novo[i] = paste[i] || "";
     setCodigoDigitos(novo);
-    if (paste.length >= 6) inputsRef.current[5]?.focus();
+    setErro("");
+    inputsRef.current[Math.min(5, paste.length - 1)]?.focus();
   };
 
   const codigoCompleto = codigoDigitos.join("");
 
   const reenviarCodigo = async () => {
-    setTimer(60);
+    setCodigoDigitos(["", "", "", "", "", ""]);
+    setErro("");
     await enviarCodigo();
+  };
+
+  const verificarCodigoOtp = async () => {
+    if (codigoCompleto.length < 6 || loading) return;
+    setLoading(true);
+    setErro("");
+    try {
+      await api.post(`/api/convites-ativacao/${tokenLimpo}/verificar-codigo`, {
+        codigo: codigoCompleto,
+        ...(isEmailVinculado ? {} : { email: email.trim().toLowerCase() }),
+      });
+      setEtapa("senha");
+    } catch (err) {
+      const msgErro = err?.response?.data?.message || "Código inválido ou expirado.";
+      setErro(msgErro);
+      if (err?.response?.data?.codigo_destruido || err?.response?.status === 410) {
+        setCodigoDigitos(["", "", "", "", "", ""]);
+      }
+    } finally {
+      setLoading(false);
+    }
   };
 
   /* ═══ ETAPA 4: Ativar conta ═══ */
@@ -291,11 +341,12 @@ export default function AtivarDiretor() {
               <div className="flex justify-center gap-2 mb-5" onPaste={handlePaste}>
                 {codigoDigitos.map((d, i) => (
                   <input key={i} ref={el => inputsRef.current[i] = el}
-                    type="text" inputMode="numeric" maxLength={1}
+                    type="text" inputMode="numeric" maxLength={6}
                     value={d}
+                    onFocus={e => e.target.select()}
                     onChange={e => handleDigitoChange(i, e.target.value)}
                     onKeyDown={e => handleDigitoKeyDown(i, e)}
-                    className="w-12 h-14 text-center text-2xl font-bold border-2 border-slate-300 rounded-xl focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none transition-all"
+                    className="w-12 h-14 text-center text-2xl font-bold text-slate-900 border-2 border-slate-300 rounded-xl focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none transition-all"
                     autoFocus={i === 0}
                   />
                 ))}
@@ -312,10 +363,10 @@ export default function AtivarDiretor() {
                 )}
               </div>
 
-              <button onClick={() => { setErro(""); setEtapa("senha"); }}
-                disabled={codigoCompleto.length < 6}
+              <button onClick={verificarCodigoOtp}
+                disabled={codigoCompleto.length < 6 || loading}
                 className="w-full bg-gradient-to-r from-green-500 to-blue-500 text-white font-bold py-3 rounded-xl shadow-lg hover:shadow-xl hover:scale-[1.01] transition-all duration-200 disabled:opacity-50">
-                Verificar e continuar
+                {loading ? "Verificando código..." : "Verificar e continuar"}
               </button>
               <button onClick={() => setEtapa("email")} className="w-full mt-3 text-slate-500 hover:text-slate-700 font-medium py-2 text-sm transition">← Voltar</button>
             </div>
@@ -328,7 +379,7 @@ export default function AtivarDiretor() {
                 <div className="w-6 h-6 rounded-full bg-green-100 flex items-center justify-center">
                   <svg className="h-3.5 w-3.5 text-green-600" fill="none" stroke="currentColor" strokeWidth={3} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" /></svg>
                 </div>
-                <span className="text-sm font-medium text-green-700">E-mail verificado: {email}</span>
+                <span className="text-sm font-medium text-green-700">E-mail verificado: {emailExibicao}</span>
               </div>
 
               <h2 className="text-lg font-bold text-slate-800 mb-1">Defina sua senha</h2>
@@ -342,7 +393,7 @@ export default function AtivarDiretor() {
                 <div className="relative">
                   <input type={showSenha ? "text" : "password"} value={senha}
                     onChange={e => { setSenha(e.target.value); setErro(""); }}
-                    className="w-full border border-slate-300 rounded-xl px-4 py-3 focus:ring-2 focus:ring-blue-500 focus:outline-none pr-12"
+                    className="w-full text-slate-900 border border-slate-300 rounded-xl px-4 py-3 focus:ring-2 focus:ring-blue-500 focus:outline-none pr-12"
                     placeholder="Crie sua senha" autoFocus autoComplete="new-password" />
                   <button type="button" onClick={() => setShowSenha(!showSenha)}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
@@ -373,7 +424,7 @@ export default function AtivarDiretor() {
                 <div className="relative">
                   <input type={showSenha2 ? "text" : "password"} value={senha2}
                     onChange={e => { setSenha2(e.target.value); setErro(""); }}
-                    className="w-full border border-slate-300 rounded-xl px-4 py-3 focus:ring-2 focus:ring-blue-500 focus:outline-none pr-12"
+                    className="w-full text-slate-900 border border-slate-300 rounded-xl px-4 py-3 focus:ring-2 focus:ring-blue-500 focus:outline-none pr-12"
                     placeholder="Repita a senha" autoComplete="new-password" />
                   <button type="button" onClick={() => setShowSenha2(!showSenha2)}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">

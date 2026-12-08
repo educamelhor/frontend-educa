@@ -85,6 +85,8 @@ import PlataformaSuporte from "./features/plataforma/PlataformaSuporte.jsx";
 import PlataformaGovernanca from "./features/plataforma/PlataformaGovernanca.jsx";
 import PlataformaDashboard from "./features/plataforma/PlataformaDashboard.jsx";
 import PlataformaModulos from "./features/plataforma/PlataformaModulos.jsx";
+import PlataformaContadores from "./features/plataforma/PlataformaContadores.jsx";
+import PlataformaFaturamento from "./features/plataforma/PlataformaFaturamento.jsx";
 import BancoMaster from "./features/plataforma/BancoMaster.jsx";
 import MobileResponsaveisDashboard from "./features/plataforma/mobile/MobileResponsaveisDashboard.jsx";
 import MobileEstudantesDashboard from "./features/plataforma/mobile/MobileEstudantesDashboard.jsx";
@@ -186,6 +188,10 @@ import PddePage from "./features/financeiro/PddePage";
 // ✅ MÓDULO CRE — Coordenações Regionais de Ensino (Gabinete & UNIAG)
 import { CreGabinetePage, CreUniagPage } from "./features/cre";
 
+// ✅ PORTAL CONTABILIDADE MULTI-UNIDADE (PDAF: Escolas UExL + Regionais UExR)
+import ContabilidadeCarteira from "./features/contabilidade/ContabilidadeCarteira.jsx";
+import ContabilidadePdafWrapper from "./features/contabilidade/ContabilidadePdafWrapper.jsx";
+
 // Layout protegido para rotas autenticadas
 function ProtectedLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -260,6 +266,19 @@ function RequireCreAuth({ children }) {
   const scope = String(payload?.scope || "").toLowerCase();
   const regionalId = Number(payload?.regional_id || 0);
   if (scope !== "cre" || !regionalId || regionalId <= 0) {
+    try { localStorage.removeItem("token"); } catch { }
+    return <Navigate to="/login" replace />;
+  }
+  return children;
+}
+
+function RequireContabilidadeAuth({ children }) {
+  const token = localStorage.getItem("token");
+  if (!token) return <Navigate to="/login" replace />;
+  const payload = parseJwtPayload(token);
+  const scope = String(payload?.scope || "").toLowerCase();
+  const escritorioId = Number(payload?.escritorio_id || 0);
+  if (scope !== "contabilidade" || !escritorioId || escritorioId <= 0) {
     try { localStorage.removeItem("token"); } catch { }
     return <Navigate to="/login" replace />;
   }
@@ -398,6 +417,8 @@ export default function App() {
           <Route path="/plataforma/escolas"       element={<RequireCeo><PlataformaEscolas /></RequireCeo>} />
           <Route path="/plataforma/diretores"     element={<RequireCeo><PlataformaDiretores /></RequireCeo>} />
           <Route path="/plataforma/regionais"     element={<RequireCeo><PlataformaRegionais /></RequireCeo>} />
+          <Route path="/plataforma/contadores"    element={<RequireCeo><PlataformaContadores /></RequireCeo>} />
+          <Route path="/plataforma/faturamento"   element={<RequireCeo><PlataformaFaturamento /></RequireCeo>} />
           <Route path="/plataforma/chefes"        element={<Navigate to="/plataforma/regionais" replace />} />
           <Route path="/plataforma/auditoria-rbac" element={<RequireCeo><PlataformaAuditoriaRBAC /></RequireCeo>} />
           <Route path="/plataforma/usage"          element={<RequireCeo><PlataformaUsageInsights /></RequireCeo>} />
@@ -415,6 +436,15 @@ export default function App() {
           <Route path="/cre/gabinete" element={<CreGabinetePage />} />
           <Route path="/cre/uniag" element={<RequireCreUniag><CreUniagPage /></RequireCreUniag>} />
           <Route path="/cre/*" element={<Navigate to="/cre/gabinete" replace />} />
+        </Route>
+
+        {/* Rotas protegidas da CONTABILIDADE MULTI-UNIDADE (PDAF) — Escopo isolado "contabilidade" */}
+        <Route element={<RequireContabilidadeAuth><ProtectedLayout /></RequireContabilidadeAuth>}>
+          <Route path="/contabilidade" element={<Navigate to="/contabilidade/carteira" replace />} />
+          <Route path="/contabilidade/carteira" element={<ContabilidadeCarteira />} />
+          <Route path="/contabilidade/pdaf" element={<ContabilidadePdafWrapper />} />
+          <Route path="/contabilidade/faturas" element={<ContabilidadeCarteira abaForcada="faturas" />} />
+          <Route path="/contabilidade/*" element={<Navigate to="/contabilidade/carteira" replace />} />
         </Route>
 
         {/* Rotas protegidas do SISTEMA ESCOLAR */}

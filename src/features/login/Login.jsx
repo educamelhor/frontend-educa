@@ -45,7 +45,7 @@ const PORTAIS_CONFIG = {
     subtitulo: "Ambiente Escolar Integrado",
     descricao:
       "Gestão pedagógica, diário eletrônico, chamada inteligente, gabaritos, frequência, secretaria e equipe técnica.",
-    publico: ["Direção", "Coordenação", "Secretaria", "Professores", "Disciplinar & Equipe"],
+    publico: ["Direção", "Coordenação", "Secretaria", "Professores", "Contabilidade (PDAF)"],
     placeholderLogin: "seu.email@email.com.br",
     labelLogin: "E-mail de acesso",
     dicaSeguranca: "Autenticação corporativa unificada por e-mail e senha com verificação em 2 etapas (2FA) e opção de dispositivo confiado.",
@@ -368,6 +368,48 @@ export default function Login() {
     localStorage.removeItem("disciplinas_professor");
 
     return cargoReg === "chefe_uniag" ? "/cre/uniag" : "/cre/gabinete";
+  };
+
+  const limparSessaoContabilidade = () => {
+    try {
+      localStorage.removeItem("escritorio_id");
+      localStorage.removeItem("nome_escritorio");
+      localStorage.removeItem("crc_registro");
+    } catch {}
+  };
+
+  const persistirSessaoContabilidade = (data) => {
+    limparSessaoPlataforma();
+    limparSessaoCre();
+
+    const nomeEscritorio =
+      data?.nome_escritorio || data?.nome_escola || "Escritório Contábil";
+
+    localStorage.setItem("token", data.token);
+    localStorage.setItem("userName", data.nome || "Contador");
+    localStorage.setItem("scope", "contabilidade");
+    localStorage.setItem("perfil", "contador");
+    localStorage.setItem("escritorio_id", String(data.escritorio_id || ""));
+    localStorage.setItem("nome_escritorio", nomeEscritorio);
+    localStorage.setItem("nome_escola", nomeEscritorio);
+    localStorage.setItem("cargo_label", String(data.cargo_label || "Contador(a) • PDAF"));
+    localStorage.setItem("crc_registro", String(data.crc_registro || ""));
+    localStorage.setItem("perfis", JSON.stringify(["contador"]));
+    localStorage.setItem("permissoes", JSON.stringify([]));
+    localStorage.setItem(
+      "modulos_ativos",
+      JSON.stringify(["financeiro", "financeiro.pdaf"])
+    );
+    localStorage.setItem("cpf", String(data?.cpf || "").replace(/\D/g, ""));
+    localStorage.setItem("foto_url", String(data?.foto_url || data?.fotoUrl || ""));
+    sessionStorage.removeItem("modulos_last_refresh");
+
+    localStorage.removeItem("escola_id");
+    localStorage.removeItem("last_escola_id");
+    localStorage.removeItem("disciplinas_professor_ctx");
+    localStorage.removeItem("disciplinas_professor");
+
+    return "/contabilidade/carteira";
   };
 
   const carregarDisciplinasProfessor = async (token) => {
@@ -706,7 +748,19 @@ export default function Login() {
           return;
         }
 
+        // ── Sessão isolada Contabilidade Multi-Unidade (scope: "contabilidade") ──
+        if (String(data?.scope || "").toLowerCase() === "contabilidade") {
+          const destinoCont = persistirSessaoContabilidade(data);
+          setNomeUsuarioLogin(data.nome || "");
+          setTipoMensagem("sucesso");
+          setMensagem("Escritório contábil reconhecido!");
+          setSuccess(true);
+          setTimeout(() => navigate(destinoCont), 1100);
+          return;
+        }
+
         limparSessaoCre();
+        limparSessaoContabilidade();
         localStorage.setItem("token", data.token);
         localStorage.setItem("userName", data.nome || "Usuário");
         localStorage.setItem("escola_id", data.escola_id ?? 1);
@@ -891,8 +945,23 @@ export default function Login() {
         return;
       }
 
+      // ── Sessão isolada Contabilidade Multi-Unidade (scope: "contabilidade") ──
+      if (String(data?.scope || "").toLowerCase() === "contabilidade") {
+        if (data?.device_token) saveDeviceToken(data.device_token);
+        if (!confirarDispositivo && !getDeviceToken()) clearDeviceToken();
+
+        const destinoCont = persistirSessaoContabilidade(data);
+        setNomeUsuarioLogin(data.nome || "");
+        setTipoMensagem("sucesso");
+        setMensagem("Carteira Contábil Confirmada!");
+        setSuccess(true);
+        setTimeout(() => navigate(destinoCont), 1200);
+        return;
+      }
+
       limparSessaoPlataforma();
       limparSessaoCre();
+      limparSessaoContabilidade();
       localStorage.setItem("token", data.token);
       localStorage.setItem("userName", data.nome || "Usuário");
       localStorage.setItem("escola_id", data.escola_id ?? 1);
@@ -1471,7 +1540,7 @@ export default function Login() {
                 className="inline-flex items-center gap-1.5 font-semibold text-sky-300 hover:text-sky-200 underline underline-offset-4 transition"
               >
                 <KeyIcon className="h-3.5 w-3.5" />
-                <span>Tenho um código de convite (Diretor / Chefe CRE)</span>
+                <span>Tenho um código de convite (Diretor / Chefe CRE / Contador)</span>
               </button>
             </div>
           </>

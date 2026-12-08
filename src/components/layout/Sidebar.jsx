@@ -78,6 +78,7 @@ export default function Sidebar({ isOpen, onClose }) {
   const isScopeEscola = scope === 'escola';
   const isScopePlataforma = scope === 'plataforma';
   const isScopeCre = scope === 'cre';
+  const isScopeContabilidade = scope === 'contabilidade';
   const cargoRegional = String(localStorage.getItem('cargo_regional') || 'coordenador_regional')
     .toLowerCase()
     .trim();
@@ -437,6 +438,17 @@ export default function Sidebar({ isOpen, onClose }) {
                     <span className="flex-1 text-left">Regionais</span>
                   </Link>
                 </li>
+
+                {/* 3) Menu CONTADORES / ESCRITÓRIOS (Acesso Multi-Unidade PDAF) */}
+                <li>
+                  <Link
+                    to="/plataforma/contadores"
+                    className={getSubmenuLinkClasses('/plataforma/contadores', true)}
+                  >
+                    <BanknotesIcon className="h-5 w-5 mr-2" />
+                    <span className="flex-1 text-left">Contadores</span>
+                  </Link>
+                </li>
               </ul>
             )}
 
@@ -462,6 +474,30 @@ export default function Sidebar({ isOpen, onClose }) {
                 borderRadius: '8px',
                 letterSpacing: '0.5px',
               }}>LIC</span>
+            </Link>
+
+            {/* LINK: Plataforma - Faturamento SaaS & Lote Fundador */}
+            <Link
+              to="/plataforma/faturamento"
+              className={getMainLinkClasses('/plataforma/faturamento')}
+              style={{
+                marginTop: 4,
+                background: isActive('/plataforma/faturamento')
+                  ? 'linear-gradient(90deg, rgba(245,158,11,0.18), transparent)'
+                  : undefined,
+              }}
+            >
+              <BanknotesIcon className="h-5 w-5 mr-2" style={{ color: isActive('/plataforma/faturamento') ? '#fbbf24' : undefined }} />
+              <span className="flex-1 text-left" style={{ fontWeight: 600 }}>Faturamento SaaS</span>
+              <span style={{
+                fontSize: '0.55rem',
+                fontWeight: 800,
+                background: 'linear-gradient(135deg, #f59e0b, #d97706)',
+                color: '#0f172a',
+                padding: '2px 6px',
+                borderRadius: '8px',
+                letterSpacing: '0.5px',
+              }}>SAAS</span>
             </Link>
 
             {/* LINK: Plataforma - Usage Insights */}
@@ -700,6 +736,96 @@ export default function Sidebar({ isOpen, onClose }) {
                 </span>
               </Link>
             )}
+          </>
+        ) : isScopeContabilidade ? (
+          <>
+            {/* ─── ESFERA CONTABILIDADE MULTI-UNIDADE (PDAF: Escolas UExL + Regionais UExR) ─── */}
+            <div
+              className="mb-3 px-3 py-2.5 rounded-xl border"
+              style={{
+                background: 'linear-gradient(135deg, rgba(16,185,129,0.24), rgba(15,118,110,0.18))',
+                borderColor: 'rgba(110,231,183,0.3)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-200 truncate">
+                  {localStorage.getItem('nome_escritorio') || 'CONTABILIDADE'}
+                </span>
+                <span
+                  style={{
+                    fontSize: '0.52rem',
+                    fontWeight: 800,
+                    background: 'linear-gradient(135deg, #10b981, #059669)',
+                    color: '#fff',
+                    padding: '1px 6px',
+                    borderRadius: '8px',
+                    letterSpacing: '0.5px',
+                  }}
+                >
+                  PDAF
+                </span>
+              </div>
+              <p className="text-[11px] text-blue-100/90 font-semibold mt-1 truncate">
+                {localStorage.getItem('cargo_label') || 'Contador(a) Multi-Unidade'}
+              </p>
+            </div>
+
+            <Link
+              to="/contabilidade/carteira"
+              className={getMainLinkClasses('/contabilidade/carteira')}
+              style={{
+                marginBottom: 6,
+                background: isActive('/contabilidade/carteira')
+                  ? 'linear-gradient(90deg, rgba(16,185,129,0.25), transparent)'
+                  : undefined,
+              }}
+            >
+              <BuildingLibraryIcon
+                className="h-5 w-5 mr-2"
+                style={{ color: isActive('/contabilidade/carteira') ? '#6ee7b7' : undefined }}
+              />
+              <span className="flex-1 text-left" style={{ fontWeight: 700 }}>
+                Carteira de Unidades
+              </span>
+            </Link>
+
+            <Link
+              to="/contabilidade/pdaf"
+              className={getMainLinkClasses('/contabilidade/pdaf')}
+              style={{
+                marginBottom: 6,
+                background: isActive('/contabilidade/pdaf')
+                  ? 'linear-gradient(90deg, rgba(16,185,129,0.25), transparent)'
+                  : undefined,
+              }}
+            >
+              <BanknotesIcon
+                className="h-5 w-5 mr-2"
+                style={{ color: isActive('/contabilidade/pdaf') ? '#6ee7b7' : undefined }}
+              />
+              <span className="flex-1 text-left" style={{ fontWeight: 700 }}>
+                Prestação PDAF
+              </span>
+            </Link>
+
+            <Link
+              to="/contabilidade/faturas"
+              className={getMainLinkClasses('/contabilidade/faturas')}
+              style={{
+                marginBottom: 6,
+                background: isActive('/contabilidade/faturas')
+                  ? 'linear-gradient(90deg, rgba(245,158,11,0.24), transparent)'
+                  : undefined,
+              }}
+            >
+              <DocumentTextIcon
+                className="h-5 w-5 mr-2"
+                style={{ color: isActive('/contabilidade/faturas') ? '#fcd34d' : undefined }}
+              />
+              <span className="flex-1 text-left" style={{ fontWeight: 700 }}>
+                Faturas & Planos
+              </span>
+            </Link>
           </>
         ) : (
           <>

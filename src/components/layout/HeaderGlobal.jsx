@@ -101,6 +101,10 @@ export default function HeaderGlobal({ onToggleSidebar, sidebarOpen }) {
           resp = await fetch(`${API_BASE}/cre/me/foto`, {
             headers: { Authorization: `Bearer ${token}` },
           });
+        } else if (savedScope === "contabilidade") {
+          resp = await fetch(`${API_BASE}/contabilidade/me/foto`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
         } else {
           const escolaId = localStorage.getItem("escola_id");
           if (!escolaId) return;
@@ -149,8 +153,23 @@ export default function HeaderGlobal({ onToggleSidebar, sidebarOpen }) {
       }
     };
 
+    const onUnidadeContabilChange = () => {
+      const scope = (localStorage.getItem("scope") || "escola").toLowerCase().trim();
+      if (scope === "contabilidade") {
+        setNomeEscola(
+          localStorage.getItem("nome_escola") ||
+            localStorage.getItem("nome_escritorio") ||
+            "Escritório Contábil"
+        );
+      }
+    };
+
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    window.addEventListener("contabilidade_unidade_changed", onUnidadeContabilChange);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("contabilidade_unidade_changed", onUnidadeContabilChange);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

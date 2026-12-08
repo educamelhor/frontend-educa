@@ -17,6 +17,7 @@ import {
   ChartBarIcon,
   ExclamationTriangleIcon,
   TrophyIcon,
+  IdentificationIcon,
 } from "@heroicons/react/24/outline";
 
 // ─── Ano letivo atual ───
@@ -119,6 +120,14 @@ const TIPOS_LISTA = [
     color: "from-yellow-500 to-amber-600",
     badge: "NOVO",
   },
+  {
+    id: "professores",
+    nome: "Lista de Professores",
+    desc: "Relação nominal do corpo docente por turno, vínculo (efetivo/contrato) e assinatura",
+    icon: IdentificationIcon,
+    color: "from-sky-600 to-indigo-800",
+    badge: "NOVO",
+  },
 ];
 
 export default function ListasImpressao() {
@@ -152,6 +161,14 @@ export default function ListasImpressao() {
   const [loadingTurmasNotas, setLoadingTurmasNotas] = useState(false);
   const [turmaNota, setTurmaNota] = useState(null);
   const [gerandoNotas, setGerandoNotas] = useState(false);
+
+  // ─── Lista de Professores: filtros ───
+  const [profTurno, setProfTurno] = useState("todos");
+  const [profIncluirIntegral, setProfIncluirIntegral] = useState(true);
+  const [profVinculo, setProfVinculo] = useState("todos");
+  const [profStatus, setProfStatus] = useState("ativos");
+  const [profAbrangencia, setProfAbrangencia] = useState("regencia");
+  const [profModelo, setProfModelo] = useState("quadro");
 
   const turnos = ["Matutino", "Vespertino", "Noturno"];
   const bimestres = ["1º Bimestre", "2º Bimestre", "3º Bimestre", "4º Bimestre"];
@@ -458,6 +475,71 @@ export default function ListasImpressao() {
     }
   };
 
+  // ═══ GERAR PDF (Lista de Professores) ═══
+  const handleGerarPDFProfessores = async () => {
+    setGerando(true);
+    try {
+      const params = new URLSearchParams({
+        turno: profTurno,
+        incluir_integral: profIncluirIntegral ? "1" : "0",
+        vinculo: profVinculo,
+        status: profStatus,
+        abrangencia: profAbrangencia,
+        modelo: profModelo,
+        data: dataAplicacao,
+      });
+      if (tituloPersonalizado.trim()) params.set("titulo", tituloPersonalizado.trim());
+
+      let response = null;
+      let ultimoErro = null;
+      for (let tentativa = 1; tentativa <= 2; tentativa++) {
+        try {
+          response = await api.get(
+            `/api/listas-impressao/professores?${params.toString()}`,
+            { responseType: "blob", timeout: 120000 }
+          );
+          break;
+        } catch (e) {
+          ultimoErro = e;
+          const st = e?.response?.status;
+          if (tentativa < 2 && (!st || st >= 502)) {
+            await new Promise((r) => setTimeout(r, 1500));
+            continue;
+          }
+          throw e;
+        }
+      }
+      if (!response) throw ultimoErro;
+
+      const blob = new Blob([response.data], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      window.open(url, "_blank");
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) {
+      console.error("Erro ao gerar Lista de Professores:", err);
+      let detalhe = "Erro ao gerar o PDF de professores. Verifique a conexão e tente novamente.";
+      try {
+        if (err?.response?.data instanceof Blob) {
+          const txt = await err.response.data.text();
+          const parsed = JSON.parse(txt);
+          if (parsed?.error || parsed?.message) {
+            detalhe =
+              parsed.error === "Turma não encontrada."
+                ? "O servidor está finalizando a atualização desta nova rota. Aguarde cerca de 1 minuto e clique novamente."
+                : parsed.error || parsed.message;
+          }
+        } else if (err?.code === "ECONNABORTED") {
+          detalhe = "Tempo limite excedido ao gerar o PDF de professores. Tente novamente.";
+        }
+      } catch {
+        // mantém mensagem padrão
+      }
+      alert(detalhe);
+    } finally {
+      setGerando(false);
+    }
+  };
+
   // ═══ GERAR PDF POR TURNO (todas as turmas) ═══
   const handleGerarPDFTurno = async () => {
     if (!tipoLista || !turnoSelecionado) return;
@@ -488,6 +570,7 @@ export default function ListasImpressao() {
   const isMedias = tipoLista?.id === "medias";
   const isNotasFaltantes = tipoLista?.id === "notas_faltantes";
   const isRanking = tipoLista?.id === "ranking";
+  const isProfessores = tipoLista?.id === "professores";
   const bimestreEfetivo = bimestreSelecionado || bimestrePadrao;
   const periodosRanking = [...bimestres, "Acumulado Anual"];
 
@@ -499,6 +582,8 @@ export default function ListasImpressao() {
     ? (!tipoLista ? 1 : !turnoSelecionado ? 2 : !turmaSelecionada ? 3 : !bimestreEfetivo ? 4 : 5)
     : isRanking
     ? (!tipoLista ? 1 : !turnoSelecionado ? 2 : !serieSelecionada ? 3 : !turmaSelecionada ? 4 : 5)
+    : isProfessores
+    ? (!tipoLista ? 1 : 4)
     : (!tipoLista ? 1 : !turnoSelecionado ? 2 : !turmaSelecionada ? 3 : 4);
 
   const stepLabels = isNotas
@@ -509,6 +594,8 @@ export default function ListasImpressao() {
     ? [{ n: 1, label: "Tipo" }, { n: 2, label: "Turno" }, { n: 3, label: "Turma" }, { n: 4, label: "Bimestre" }, { n: 5, label: "Gerar PDF" }]
     : isRanking
     ? [{ n: 1, label: "Tipo" }, { n: 2, label: "Turno" }, { n: 3, label: "Série" }, { n: 4, label: "Turma" }, { n: 5, label: "Gerar PDF" }]
+    : isProfessores
+    ? [{ n: 1, label: "Tipo" }, { n: 2, label: "Turno" }, { n: 3, label: "Vínculo" }, { n: 4, label: "Gerar PDF" }]
     : [{ n: 1, label: "Tipo" }, { n: 2, label: "Turno" }, { n: 3, label: "Turma" }, { n: 4, label: "Gerar PDF" }];
 
   const stepHint = isNotas
@@ -519,6 +606,8 @@ export default function ListasImpressao() {
     ? (step === 1 ? "Escolha o tipo de lista" : step === 2 ? "Selecione o turno" : step === 3 ? "Selecione a turma" : step === 4 ? "Selecione o bimestre" : "Pronto para gerar!")
     : isRanking
     ? (step === 1 ? "Escolha o tipo de lista" : step === 2 ? "Selecione o turno" : "Pronto para gerar (ou filtre Série/Turma)!")
+    : isProfessores
+    ? "Ajuste os filtros (Turno, Efetivo/Contrato, Formato) e gere o PDF!"
     : (step === 1 ? "Escolha o tipo de lista" : step === 2 ? "Selecione o turno" : step === 3 ? "Selecione a turma" : "Pronto para gerar!");
 
   return (
@@ -591,6 +680,14 @@ export default function ListasImpressao() {
                   setBimestreSelecionado(
                     t.id === "notas_faltantes" || t.id === "ranking" ? bimestrePadrao : null
                   );
+                  if (t.id === "professores") {
+                    setProfTurno("todos");
+                    setProfIncluirIntegral(true);
+                    setProfVinculo("todos");
+                    setProfStatus("ativos");
+                    setProfAbrangencia("regencia");
+                    setProfModelo("quadro");
+                  }
                 }}
                 className={`group relative overflow-hidden rounded-xl border-2 text-left p-4 transition-all duration-200 ${
                   sel
@@ -1078,9 +1175,324 @@ export default function ListasImpressao() {
       )}
 
       {/* ════════════════════════════════════════════════════════
+          FLUXO ESPECIAL: LISTA DE PROFESSORES
+          ════════════════════════════════════════════════════════ */}
+      {tipoLista?.id === "professores" && (
+        <div className="animate-fadeIn">
+          {/* ─── STEP 2: Turno ─── */}
+          <div className="mb-8">
+            <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+              <span className="h-7 w-7 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center text-sm font-extrabold">
+                2
+              </span>
+              Turno de Atuação
+            </h2>
+            <div className="flex flex-wrap gap-2.5">
+              {[
+                { id: "todos", label: "Todos os Turnos" },
+                { id: "Matutino", label: "Matutino" },
+                { id: "Vespertino", label: "Vespertino" },
+                { id: "Noturno", label: "Noturno" },
+                { id: "Integral", label: "Integral (2 Turnos)" },
+              ].map((op) => {
+                const sel = profTurno === op.id;
+                return (
+                  <button
+                    key={op.id}
+                    type="button"
+                    onClick={() => setProfTurno(op.id)}
+                    className={`px-5 py-2.5 rounded-xl font-bold text-sm transition-all shadow-sm ${
+                      sel
+                        ? "bg-sky-600 text-white shadow-lg shadow-sky-300/40 scale-105"
+                        : "bg-white text-sky-900 border border-sky-200 hover:bg-sky-50 hover:border-sky-400"
+                    }`}
+                  >
+                    {op.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {(profTurno === "Matutino" ||
+              profTurno === "Vespertino" ||
+              profTurno === "Noturno") && (
+              <label className="mt-3 inline-flex items-center gap-2 text-xs text-gray-700 cursor-pointer select-none bg-sky-50/70 border border-sky-100 px-3 py-2 rounded-lg">
+                <input
+                  type="checkbox"
+                  checked={profIncluirIntegral}
+                  onChange={(e) => setProfIncluirIntegral(e.target.checked)}
+                  className="h-4 w-4 rounded border-gray-300 text-sky-600 focus:ring-sky-500"
+                />
+                <span>
+                  Incluir também professores de <strong>2 turnos (Integral / 40h)</strong> que atuam no turno{" "}
+                  <strong>{profTurno}</strong>
+                </span>
+              </label>
+            )}
+          </div>
+
+          {/* ─── STEP 3: Vínculo Funcional ─── */}
+          <div className="mb-8">
+            <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+              <span className="h-7 w-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center text-sm font-extrabold">
+                3
+              </span>
+              Vínculo Funcional
+            </h2>
+            <div className="flex flex-wrap gap-2.5">
+              {[
+                {
+                  id: "todos",
+                  label: "Todos os Vínculos",
+                  activeCls: "bg-indigo-600 text-white shadow-indigo-300/40",
+                  idleCls: "bg-white text-indigo-900 border-indigo-200 hover:bg-indigo-50",
+                },
+                {
+                  id: "efetivo",
+                  label: "Efetivos (SEEDF)",
+                  activeCls: "bg-emerald-600 text-white shadow-emerald-300/40",
+                  idleCls: "bg-white text-emerald-800 border-emerald-200 hover:bg-emerald-50",
+                },
+                {
+                  id: "temporario",
+                  label: "Contrato Temporário",
+                  activeCls: "bg-amber-600 text-white shadow-amber-300/40",
+                  idleCls: "bg-white text-amber-800 border-amber-200 hover:bg-amber-50",
+                },
+                {
+                  id: "outros",
+                  label: "Outros (Voluntário / Comiss.)",
+                  activeCls: "bg-slate-600 text-white shadow-slate-300/40",
+                  idleCls: "bg-white text-slate-700 border-slate-200 hover:bg-slate-50",
+                },
+              ].map((op) => {
+                const sel = profVinculo === op.id;
+                return (
+                  <button
+                    key={op.id}
+                    type="button"
+                    onClick={() => setProfVinculo(op.id)}
+                    className={`px-5 py-2.5 rounded-xl font-bold text-sm transition-all shadow-sm border ${
+                      sel
+                        ? `${op.activeCls} border-transparent shadow-lg scale-105`
+                        : op.idleCls
+                    }`}
+                  >
+                    {op.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* ─── STEP 4: Situação, Abrangência e Formato do PDF ─── */}
+          <div className="mb-8 grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* Situação */}
+            <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+              <p className="text-xs font-bold text-gray-600 uppercase tracking-wider mb-2.5">
+                Situação Cadastral
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { id: "ativos", label: "Ativos" },
+                  { id: "todos", label: "Todos" },
+                  { id: "inativos", label: "Inativos" },
+                ].map((op) => {
+                  const sel = profStatus === op.id;
+                  return (
+                    <button
+                      key={op.id}
+                      type="button"
+                      onClick={() => setProfStatus(op.id)}
+                      className={`px-3.5 py-2 rounded-lg font-bold text-xs transition-all ${
+                        sel
+                          ? "bg-indigo-600 text-white shadow-md"
+                          : "bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100"
+                      }`}
+                    >
+                      {op.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Abrangência */}
+            <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+              <p className="text-xs font-bold text-gray-600 uppercase tracking-wider mb-2.5">
+                Abrangência Docente
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { id: "regencia", label: "Professores Regentes" },
+                  { id: "ampliado", label: "Regência + Sala Rec. / Coord." },
+                ].map((op) => {
+                  const sel = profAbrangencia === op.id;
+                  return (
+                    <button
+                      key={op.id}
+                      type="button"
+                      onClick={() => setProfAbrangencia(op.id)}
+                      className={`px-3.5 py-2 rounded-lg font-bold text-xs transition-all ${
+                        sel
+                          ? "bg-indigo-600 text-white shadow-md"
+                          : "bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100"
+                      }`}
+                    >
+                      {op.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Formato da Tabela */}
+            <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+              <p className="text-xs font-bold text-gray-600 uppercase tracking-wider mb-2.5">
+                Formato da Tabela PDF
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { id: "quadro", label: "Quadro (Disciplinas e CH)" },
+                  { id: "assinatura", label: "Lista com Assinatura" },
+                ].map((op) => {
+                  const sel = profModelo === op.id;
+                  return (
+                    <button
+                      key={op.id}
+                      type="button"
+                      onClick={() => setProfModelo(op.id)}
+                      className={`px-3.5 py-2 rounded-lg font-bold text-xs transition-all ${
+                        sel
+                          ? "bg-sky-700 text-white shadow-md"
+                          : "bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100"
+                      }`}
+                    >
+                      {op.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* ─── STEP 5: Configurar e Gerar PDF de Professores ─── */}
+          <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 mb-6">
+            <h3 className="text-sm font-bold text-gray-700 uppercase tracking-wider mb-4 flex items-center gap-2">
+              <span className="h-6 w-6 rounded-md bg-sky-100 text-sky-700 flex items-center justify-center text-xs font-extrabold">
+                4
+              </span>
+              Gerar Lista de Professores
+            </h3>
+
+            <div className="flex flex-wrap items-end gap-4">
+              <div className="flex-1 min-w-[220px]">
+                <label className="text-xs font-bold text-gray-600 uppercase tracking-wider">
+                  Título da lista (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={tituloPersonalizado}
+                  onChange={(e) => setTituloPersonalizado(e.target.value)}
+                  placeholder={
+                    profModelo === "assinatura"
+                      ? "LISTA DE ASSINATURA — PROFESSORES"
+                      : "LISTA DE PROFESSORES"
+                  }
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-gray-300 text-sm focus:ring-2 focus:ring-sky-500 focus:border-sky-500 outline-none"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-bold text-gray-600 uppercase tracking-wider">
+                  Data
+                </label>
+                <input
+                  type="date"
+                  value={dataAplicacao}
+                  onChange={(e) => setDataAplicacao(e.target.value)}
+                  className="mt-1 px-3 py-2 rounded-lg border border-gray-300 text-sm focus:ring-2 focus:ring-sky-500 focus:border-sky-500 outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleGerarPDFProfessores}
+                disabled={gerando}
+                className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-sky-600 to-indigo-800 text-white font-bold text-sm shadow-lg hover:shadow-xl hover:scale-105 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {gerando ? (
+                  <>
+                    <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-r-transparent" />
+                    Gerando...
+                  </>
+                ) : (
+                  <>
+                    <PrinterIcon className="h-5 w-5" />
+                    Gerar Lista de Professores
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="mt-4 p-3 bg-gradient-to-r from-sky-50 to-indigo-50 rounded-lg border border-sky-200">
+              <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-gray-700">
+                <span>
+                  <strong className="text-sky-900">Turno:</strong>{" "}
+                  {profTurno === "todos"
+                    ? "Todos os Turnos"
+                    : profTurno === "Integral"
+                    ? "Integral (2 Turnos)"
+                    : profIncluirIntegral
+                    ? `${profTurno} (+ Integral)`
+                    : `Só ${profTurno}`}
+                </span>
+                <span>
+                  <strong className="text-sky-900">Vínculo:</strong>{" "}
+                  {profVinculo === "efetivo"
+                    ? "Efetivos (SEEDF)"
+                    : profVinculo === "temporario"
+                    ? "Contrato Temporário"
+                    : profVinculo === "outros"
+                    ? "Outros Vínculos"
+                    : "Todos os Vínculos"}
+                </span>
+                <span>
+                  <strong className="text-sky-900">Situação:</strong>{" "}
+                  {profStatus === "ativos"
+                    ? "Ativos"
+                    : profStatus === "inativos"
+                    ? "Somente Inativos"
+                    : "Ativos e Inativos"}
+                </span>
+                <span>
+                  <strong className="text-sky-900">Formato:</strong>{" "}
+                  {profModelo === "assinatura"
+                    ? "Lista com Assinatura"
+                    : "Quadro Docente (Disciplinas e CH)"}
+                </span>
+                <span>
+                  <strong className="text-sky-900">Ano Letivo:</strong> {ANO_LETIVO}
+                </span>
+              </div>
+              <p className="mt-2 text-xs text-gray-600">
+                {"\uD83D\uDC69\u200D\uD83C\uDFEB"} O PDF premium A4 retrato integra automaticamente os cadastros de{" "}
+                <strong>Secretaria {"\u2192"} Professores</strong> e{" "}
+                <strong>Administrativo {"\u2192"} Servidores</strong>, incluindo cabeçalho institucional, estatísticas por vínculo/regime, matrícula (ou CPF protegido pela LGPD), vínculo e{" "}
+                {profModelo === "assinatura"
+                  ? "espaço amplo para assinatura."
+                  : "componentes curriculares / atuação."}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ════════════════════════════════════════════════════════
           FLUXO PADRÃO E LISTA DE MÉDIAS
           ════════════════════════════════════════════════════════ */}
-      {tipoLista && tipoLista.id !== "notas" && tipoLista.id !== "ranking" && (
+      {tipoLista &&
+        tipoLista.id !== "notas" &&
+        tipoLista.id !== "ranking" &&
+        tipoLista.id !== "professores" && (
         <>
           {/* ─── STEP 2: Bimestre (Apenas Lista de Médias) ─── */}
           {tipoLista.id === "medias" && (

@@ -34,6 +34,7 @@ import {
   parseMoedaInput,
   maskCpfCnpj,
   sugerirProximaCompra,
+  calcularCompraCronologica,
   abrirDocumentoDossiePdaf,
 } from "./financeiroUtils";
 
@@ -629,31 +630,25 @@ export default function ModalDespesaPdaf({
     : "";
   const assinaturaElegiveis = opcoesFonteElegiveis.map((o) => o.key).join("|");
 
-  // Sequência automática estrita por trimestre ("01", "02", "03"...) — não editável pelo usuário
-  const compraAutomatica = useMemo(() => {
+  // Sequência automática CRONOLÓGICA por trimestre ("01", "02", "03"...) — não editável pelo usuário.
+  // Lançamento retroativo (Data Pagto anterior a compras já lançadas) é encaixado na posição correta
+  // e o backend renumera automaticamente as compras seguintes.
+  const infoCompraCronologica = useMemo(() => {
     const listaTri = dadosTrimestre?.despesas || [];
     if (despesaEdicao?.id) {
       const mesmoTrimestre =
         Number(despesaEdicao.exercicio) === Number(exercicio) &&
         Number(despesaEdicao.trimestre) === Number(trimestre);
-      if (mesmoTrimestre && String(despesaEdicao.compra || "").trim()) {
-        const m = String(despesaEdicao.compra).trim().match(/^(\d+)/);
-        return m ? String(parseInt(m[1], 10)).padStart(2, "0") : String(despesaEdicao.compra).trim();
-      }
-      const semPropria = listaTri.filter((d) => {
-        if (Number(d.id) === Number(despesaEdicao.id)) return false;
-        if (
-          despesaEdicao.grupo_rateio_uid &&
-          d.grupo_rateio_uid === despesaEdicao.grupo_rateio_uid
-        ) {
-          return false;
-        }
-        return true;
+      const m = String(despesaEdicao.compra || "").trim().match(/^(\d+)/);
+      return calcularCompraCronologica(listaTri, dataPagamento, {
+        ignorarId: despesaEdicao.id,
+        ignorarGrupo: despesaEdicao.grupo_rateio_uid || null,
+        numeroAtual: mesmoTrimestre && m ? parseInt(m[1], 10) : null,
       });
-      return sugerirProximaCompra(semPropria);
     }
-    return sugerirProximaCompra(listaTri);
-  }, [dadosTrimestre, despesaEdicao, exercicio, trimestre]);
+    return calcularCompraCronologica(listaTri, dataPagamento);
+  }, [dadosTrimestre, despesaEdicao, exercicio, trimestre, dataPagamento]);
+  const compraAutomatica = infoCompraCronologica.compra;
 
   useEffect(() => {
     setCompra(compraAutomatica);
@@ -2429,9 +2424,14 @@ export default function ModalDespesaPdaf({
                 disabled
                 tabIndex={-1}
                 aria-readonly="true"
-                title={`Sequência automática do ${trimestre}º Trimestre/${exercicio}`}
+                title={`Sequência automática cronológica do ${trimestre}º Trimestre/${exercicio}`}
                 className="w-full rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 text-sm font-extrabold text-center text-blue-950 select-none cursor-not-allowed"
               />
+              {infoCompraCronologica.retroativa && (
+                <div className="mt-1 text-[10px] font-semibold leading-tight text-amber-700">
+                  Encaixada por data — as compras seguintes serão renumeradas.
+                </div>
+              )}
             </div>
 
             <div className="sm:col-span-3">

@@ -130,6 +130,51 @@ export function sugerirProximaCompra(despesasTrimestre = []) {
 }
 
 /**
+ * Posição cronológica que a compra ocupará no trimestre (espelha o renumerador do backend):
+ * ordena por Data Pagto; na mesma data, novas compras entram após as existentes e,
+ * em edição, mantém a ordem numérica atual. Parcelas de rateio contam como 1 compra.
+ */
+export function calcularCompraCronologica(
+  despesasTrimestre = [],
+  dataIso = "",
+  { ignorarId = null, ignorarGrupo = null, numeroAtual = null } = {}
+) {
+  const grupos = new Map();
+  (despesasTrimestre || []).forEach((item, idx) => {
+    if (!item) return;
+    if (ignorarId != null && Number(item.id) === Number(ignorarId)) return;
+    if (ignorarGrupo && item.grupo_rateio_uid === ignorarGrupo) return;
+    const chave = item.grupo_rateio_uid ? `G_${item.grupo_rateio_uid}` : `I_${item.id ?? idx}`;
+    const data = String(item.data_pagamento || "9999-12-31").slice(0, 10);
+    const m = String(item.compra || "").trim().match(/^(\d+)/);
+    const num = m ? parseInt(m[1], 10) : 999999;
+    const g = grupos.get(chave);
+    if (!g) grupos.set(chave, { data, num });
+    else {
+      if (data < g.data) g.data = data;
+      if (num < g.num) g.num = num;
+    }
+  });
+
+  const total = grupos.size;
+  const alvo = /^\d{4}-\d{2}-\d{2}$/.test(String(dataIso || "")) ? dataIso : null;
+  if (!alvo) return { compra: String(total + 1).padStart(2, "0"), retroativa: false, total };
+
+  let antes = 0;
+  for (const g of grupos.values()) {
+    if (g.data < alvo) antes++;
+    else if (g.data === alvo) {
+      if (numeroAtual == null || g.num < numeroAtual) antes++;
+    }
+  }
+  return {
+    compra: String(antes + 1).padStart(2, "0"),
+    retroativa: antes < total,
+    total,
+  };
+}
+
+/**
  * Abre documento comprobatório do dossiê PDAF (OS, NF ou CP) em nova aba segura:
  * - Em Produção (DigitalOcean Spaces S3): redireciona para URL Pré-Assinada temporária (15 min)
  * - Em Ambiente Local: carrega via Blob autenticado com JWT sem expor rota pública

@@ -235,9 +235,25 @@ export default function GabaritoCorrigirProfessor() {
   const [ajusteSalvando, setAjusteSalvando] = useState(false);
   const [ajustesManuais, setAjustesManuais] = useState([]); // lista de ajustes do arquivo atual
 
-  // ─── Professor ID e usuario_id (para qualquer perfil pedagógico) ───
+  // ─── Professor ID, usuario_id e perfil de gestão (para qualquer perfil pedagógico) ───
   const [professorIds, setProfessorIds] = useState([]);
-  const [currentUserId, setCurrentUserId] = useState(null); // fallback para não-professores
+  const [currentUserId, setCurrentUserId] = useState(null);
+  const [relatedUserIds, setRelatedUserIds] = useState([]);
+  const [isGestao, setIsGestao] = useState(() => {
+    const p = String(localStorage.getItem("perfil") || "").toLowerCase().trim();
+    return Boolean(p && p !== "professor");
+  });
+
+  // ─── Filtros rápidos & busca na lista de avaliações ───
+  const [filtroEscopo, setFiltroEscopo] = useState("auto"); // 'auto' | 'minhas' | 'pendentes' | 'todas'
+  const [buscaAv, setBuscaAv] = useState("");
+
+  // ─── Modal rápido de Troca de Professor Corretor (Gestão dentro da aba Corrigir) ───
+  const [trocaProfLote, setTrocaProfLote] = useState(null);
+  const [corretoresDisp, setCorretoresDisp] = useState([]);
+  const [loadingCorretores, setLoadingCorretores] = useState(false);
+  const [filtroCorretor, setFiltroCorretor] = useState("");
+  const [trocandoProf, setTrocandoProf] = useState(false);
 
   // ─── Liberação por turma (re-correção após importação) ───
   // avaliacao_id -> { liberado_correcao, turma_nome }
@@ -420,16 +436,97 @@ export default function GabaritoCorrigirProfessor() {
 
 
 
-  // ─── Resolver professor_ids + usuario_id via endpoint autenticado ───
-  // professor_ids: IDs na tabela professores (para professores)
-  // usuario_id: ID na tabela usuarios (fallback para coord, supervisor, apoio, diretor, etc.)
+  // ─── Helper unificado: verifica se um lote pertence ao usuário logado ───
+  function ehLoteDoUsuario(l) {
+    if (!l) return false;
+    if (l.vinculado_a_mim) return true;
+    const pId = Number(l.professor_id || 0);
+    const cUid = Number(l.corretor_usuario_id || 0);
+    if (cUid > 0 && currentUserId && cUid === Number(currentUserId)) return true;
+    if (cUid > 0 && relatedUserIds.includes(cUid)) return true;
+    if (pId > 0 && professorIds.includes(pId)) return true;
+    if (pId > 0 && !l.prof_table_id && currentUserId && pId === Number(currentUserId)) return true;
+    return false;
+  }
+
+  // ─── Troca rápida de professor corretor (Coordenação / Direção dentro da aba Corrigir) ───
+  async function abrirModalTrocarProfessor(lote, e) {
+    if (e) e.stopPropagation();
+    setTrocaProfLote(lote);
+    setFiltroCorretor("");
+    setLoadingCorretores(true);
+    try {
+      const resp = await api.get("/api/gabarito-lotes/corretores-disponiveis");
+      setCorretoresDisp((resp.data || []).filter((p) => p.status === "ativo"));
+    } catch {
+      setCorretoresDisp([]);
+    }
+    setLoadingCorretores(false);
+  }
+
+  async function executarTrocaProfessor(loteId, alvo, e) {
+    if (e) e.stopPropagation();
+    setTrocandoProf(true);
+    try {
+      const payload =
+        alvo && typeof alvo === "object" && alvo.assumir_eu
+          ? { assumir_eu: true }
+          : { professor_id: alvo?.id || null, usuario_id: alvo?.usuario_id || null };
+
+      const resp = await api.put(`/api/gabarito-lotes/${loteId}/vincular-professor`, payload);
+      const patchLote = (l) =>
+        l && l.id === loteId
+          ? {
+              ...l,
+              professor_id: resp.data.professor_id,
+              corretor_usuario_id: resp.data.corretor_usuario_id,
+              professor_nome: resp.data.professor_nome,
+              professor_perfil: resp.data.professor_perfil,
+              vinculado_a_mim: Boolean(resp.data.vinculado_a_mim),
+            }
+          : l;
+
+      setLotes((prev) => prev.map(patchLote));
+      setTurmaAtiva((prev) => patchLote(prev));
+      setTrocaProfLote(null);
+
+      // Atualizar contadores da avaliação ativa se assumiu/retirou de si mesmo
+      if (avaliacaoAberta) {
+        try {
+          const avResp = await api.get("/api/gabarito-avaliacoes?status=publicada");
+          const matchAv = (avResp.data || []).find((a) => a.id === avaliacaoAberta);
+          if (matchAv) {
+            setAvaliacoes((prev) => prev.map((a) => (a.id === matchAv.id ? matchAv : a)));
+          }
+        } catch { /* silencioso */ }
+      }
+
+      showToast(
+        payload.assumir_eu
+          ? `⚡ Você assumiu a correção desta turma (${resp.data.professor_nome})!`
+          : `✅ Correção transferida para "${resp.data.professor_nome}"!`,
+        "success"
+      );
+    } catch (err) {
+      showToast(err.response?.data?.error || "Erro ao trocar professor corretor.", "error");
+    }
+    setTrocandoProf(false);
+  }
+
+  // ─── Resolver professor_ids + usuario_id + is_gestao via endpoint autenticado ───
   useEffect(() => {
     (async () => {
       try {
         const resp = await api.get("/api/professores/me/id");
         if (resp.data?.ok) {
-          setProfessorIds(resp.data.professor_ids || []);
-          if (resp.data.usuario_id) setCurrentUserId(resp.data.usuario_id);
+          setProfessorIds((resp.data.professor_ids || []).map(Number));
+          if (resp.data.usuario_id) setCurrentUserId(Number(resp.data.usuario_id));
+          if (Array.isArray(resp.data.related_usuario_ids)) {
+            setRelatedUserIds(resp.data.related_usuario_ids.map(Number));
+          }
+          if (typeof resp.data.is_gestao === "boolean") {
+            setIsGestao(resp.data.is_gestao);
+          }
         }
       } catch (err) {
         console.error("Erro ao resolver professor_ids:", err);
@@ -437,8 +534,7 @@ export default function GabaritoCorrigirProfessor() {
     })();
   }, []);
 
-  // ─── Carregar avaliações (publicadas + notas_importadas) ───
-  // Avaliações com notas_importadas são exibidas com banner de bloqueio
+  // ─── Carregar avaliações (publicadas + notas_importadas) em apenas 2 chamadas ───
   useEffect(() => {
     (async () => {
       setLoadingAv(true);
@@ -451,43 +547,44 @@ export default function GabaritoCorrigirProfessor() {
           ...(respPubl.data || []),
           ...(respImport.data || []),
         ];
-        // Ordena: publicadas primeiro, depois importadas
+
+        const sample = todas[0];
+        if (sample && typeof sample.usuario_is_gestao === "boolean") {
+          setIsGestao(sample.usuario_is_gestao);
+        }
+
+        // Ordena priorizando:
+        //   1) Avaliações publicadas com lotes pendentes vinculados ao usuário
+        //   2) Avaliações publicadas com lotes vinculados ao usuário
+        //   3) Demais avaliações publicadas (mais recentes primeiro)
+        //   4) Avaliações com notas_importadas liberadas para re-correção, depois demais importadas
         todas.sort((a, b) => {
-          if (a.status === b.status) return new Date(b.created_at) - new Date(a.created_at);
-          return a.status === "publicada" ? -1 : 1;
+          const rank = (x) => {
+            if (x.status === "publicada") {
+              if ((x.meus_lotes_pendentes_count || 0) > 0) return 0;
+              if ((x.meus_lotes_count || 0) > 0) return 1;
+              if ((x.lotes_em_aberto || 0) > 0) return 2;
+              return 3;
+            }
+            if (x.liberado_correcao_usuario) return 4;
+            return 5;
+          };
+          const rA = rank(a);
+          const rB = rank(b);
+          if (rA !== rB) return rA - rB;
+          return new Date(b.created_at) - new Date(a.created_at);
         });
         setAvaliacoes(todas);
 
-        // ── Pré-carregar status de liberação para todas as avaliações com notas_importadas ──
-        // O professor não pode clicar no card bloqueado, então precisamos saber ANTES
-        // se a sua turma foi liberada para re-correção.
-        const importadas = (respImport.data || []);
-        if (importadas.length > 0) {
-          const liberacoes = {};
-          await Promise.allSettled(
-            importadas.map(async (av) => {
-              try {
-                const respLotes = await api.get(`/api/gabarito-lotes?avaliacao_id=${av.id}`);
-                const lotes = respLotes.data || [];
-                // Filtrar apenas o lote DESTE professor (igual ao filtro do toggleAvaliacao)
-                const meusLotes = lotes.filter(l =>
-                  professorIds.includes(l.professor_id) ||
-                  (currentUserId && l.professor_id === currentUserId)
-                );
-                // Se nenhum lote do professor encontrado ainda (professorIds pode não ter carregado),
-                // verificar se há algum lote liberado na avaliação como fallback
-                const lotesParaVerificar = meusLotes.length > 0 ? meusLotes : lotes;
-                const loteLiberado = lotesParaVerificar.find(l => l.liberado_correcao);
-                if (loteLiberado) {
-                  liberacoes[av.id] = { liberado_correcao: true, turma_nome: loteLiberado.turma_nome };
-                } else {
-                  liberacoes[av.id] = { liberado_correcao: false };
-                }
-              } catch (_) { /* silencioso */ }
-            })
-          );
-          setLotesLiberados(liberacoes);
+        // Popular status de liberação diretamente dos metadados agregados no backend (zero chamadas N+1)
+        const liberacoes = {};
+        for (const av of respImport.data || []) {
+          liberacoes[av.id] = {
+            liberado_correcao: Boolean(av.liberado_correcao_usuario),
+            turma_nome: av.turma_liberada_nome || "",
+          };
         }
+        setLotesLiberados(liberacoes);
       } catch (err) {
         console.error("Erro ao carregar avaliações:", err);
       }
@@ -524,31 +621,41 @@ export default function GabaritoCorrigirProfessor() {
     try {
       const resp = await api.get(`/api/gabarito-lotes?avaliacao_id=${av.id}`);
       const todosLotes = resp.data || [];
+      const podeGerenciar = isGestao || todosLotes.some((l) => Boolean(l.pode_gerenciar_lote));
+      if (podeGerenciar && !isGestao) setIsGestao(true);
 
-      // Filtrar apenas lotes vinculados a este usuário:
-      // - professor_id é int que pode ser um professors.id (para professores)
-      //   ou um usuarios.id (para coord, supervisor, apoio, diretor sem registro na tabela professores)
-      const meusLotes = todosLotes.filter(l =>
-        professorIds.includes(l.professor_id) ||
-        (currentUserId && l.professor_id === currentUserId)
-      );
-      setLotes(meusLotes);
+      // Governança:
+      // - Professor vê exclusivamente os lotes vinculados a ele (resolvidos no servidor via `vinculado_a_mim` + fallback)
+      // - Gestão (Diretor, Vice-Diretor, Coordenação, Supervisão) vê TODAS as turmas da avaliação para acompanhar,
+      //   trocar professor afastado ou assumir/finalizar a correção sem travar o fechamento bimestral.
+      let lotesVisiveis = podeGerenciar
+        ? [...todosLotes].sort((a, b) => {
+            const meuA = ehLoteDoUsuario(a) ? 1 : 0;
+            const meuB = ehLoteDoUsuario(b) ? 1 : 0;
+            if (meuA !== meuB) return meuB - meuA;
+            const pendA = a.status !== "finalizado" ? 1 : 0;
+            const pendB = b.status !== "finalizado" ? 1 : 0;
+            if (pendA !== pendB) return pendB - pendA;
+            return String(a.turma_nome || "").localeCompare(String(b.turma_nome || ""));
+          })
+        : todosLotes.filter(ehLoteDoUsuario);
 
-      // Se a avaliação está com notas importadas, verificar se a turma do professor está liberada
-      if (av.status === "notas_importadas" && meusLotes.length > 0) {
-        try {
-          const turmaNome = meusLotes[0].turma_nome;
-          const respLote = await api.get(`/api/gabarito-lotes/meu-lote?avaliacao_id=${av.id}&turma_nome=${encodeURIComponent(turmaNome)}`);
-          setLotesLiberados(prev => ({
-            ...prev,
-            [av.id]: { liberado_correcao: !!respLote.data.liberado_correcao, turma_nome: turmaNome }
-          }));
-        } catch (_) { /* silencioso */ }
+      setLotes(lotesVisiveis);
+
+      if (av.status === "notas_importadas" && lotesVisiveis.length > 0) {
+        const loteLib = lotesVisiveis.find((l) => l.liberado_correcao);
+        setLotesLiberados((prev) => ({
+          ...prev,
+          [av.id]: {
+            liberado_correcao: Boolean(loteLib),
+            turma_nome: loteLib?.turma_nome || lotesVisiveis[0].turma_nome,
+          },
+        }));
       }
 
-      // Se tem apenas 1 turma, já abrir direto
-      if (meusLotes.length === 1) {
-        await carregarAlunos(meusLotes[0]);
+      // Já abre automaticamente a primeira turma disponível (economiza 1 clique mesmo quando há várias turmas)
+      if (lotesVisiveis.length >= 1) {
+        await carregarAlunos(lotesVisiveis[0]);
       }
     } catch (err) {
       console.error("Erro ao carregar lotes:", err);
@@ -709,6 +816,34 @@ export default function GabaritoCorrigirProfessor() {
   // ─── Avaliação ativa (para dados) ───
   const avAtiva = avaliacoes.find(a => a.id === avaliacaoAberta);
 
+  // ─── Contadores de filtro da lista de avaliações ───
+  const qtdMinhas = avaliacoes.filter((a) => (a.meus_lotes_count || 0) > 0 && (a.status === "publicada" || a.liberado_correcao_usuario)).length;
+  const qtdPendentesGestao = avaliacoes.filter((a) => a.status === "publicada" && ((a.lotes_em_aberto || 0) > 0 || (a.lotes_sem_professor || 0) > 0)).length;
+  const escopoEfetivo =
+    filtroEscopo !== "auto"
+      ? filtroEscopo
+      : !isGestao && qtdMinhas > 0
+      ? "minhas"
+      : "todas";
+
+  const avaliacoesFiltradas = avaliacoes.filter((av) => {
+    if (buscaAv.trim()) {
+      const q = buscaAv.trim().toLowerCase();
+      const hitTitulo = String(av.titulo || "").toLowerCase().includes(q);
+      const hitBim = String(av.bimestre || "").toLowerCase().includes(q);
+      const hitDisc = Array.isArray(av.disciplinas_config) && av.disciplinas_config.some((d) => String(d.nome || "").toLowerCase().includes(q));
+      if (!hitTitulo && !hitBim && !hitDisc) return false;
+    }
+    if (av.id === avaliacaoAberta) return true;
+    if (escopoEfetivo === "minhas") {
+      return (av.meus_lotes_count || 0) > 0 && (av.status === "publicada" || av.liberado_correcao_usuario);
+    }
+    if (escopoEfetivo === "pendentes") {
+      return av.status === "publicada" && ((av.lotes_em_aberto || 0) > 0 || (av.lotes_sem_professor || 0) > 0);
+    }
+    return true;
+  });
+
   // ─── Contadores ───
   const totalAlunos = alunos.length;
   const corrigidos = alunos.filter(a => a.status === "corrigido").length;
@@ -744,16 +879,76 @@ export default function GabaritoCorrigirProfessor() {
         {/* ═══════════════════════════════════════════════ */}
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
 
-          {/* Header da coluna */}
-          <div className="gab-card" style={{ padding: "16px 24px" }}>
-            <div className="gab-card-header" style={{ margin: 0 }}>
+          {/* Header da coluna + Busca + Filtros Rápidos */}
+          <div className="gab-card" style={{ padding: "16px 20px" }}>
+            <div className="gab-card-header" style={{ margin: 0, marginBottom: !loadingAv && avaliacoes.length > 0 ? 12 : 0 }}>
               <div className="gab-card-icon cyan">
                 <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12c0 1.268-.63 2.39-1.593 3.068a3.745 3.745 0 01-1.043 3.296 3.745 3.745 0 01-3.296 1.043A3.745 3.745 0 0112 21c-1.268 0-2.39-.63-3.068-1.593a3.746 3.746 0 01-3.296-1.043 3.745 3.745 0 01-1.043-3.296A3.745 3.745 0 013 12c0-1.268.63-2.39 1.593-3.068a3.745 3.745 0 011.043-3.296 3.746 3.746 0 013.296-1.043A3.746 3.746 0 0112 3c1.268 0 2.39.63 3.068 1.593a3.746 3.746 0 013.296 1.043 3.745 3.745 0 011.043 3.296A3.745 3.745 0 0121 12z" />
                 </svg>
               </div>
-              <div className="gab-card-title">Selecione a Avaliação</div>
+              <div style={{ flex: 1 }}>
+                <div className="gab-card-title">Selecione a Avaliação</div>
+                <div style={{ fontSize: "0.7rem", color: "var(--gab-text-muted)", marginTop: 1 }}>
+                  {isGestao
+                    ? "Visão de gestão: acompanhe, troque o professor corretor ou assuma correções pendentes"
+                    : "Suas turmas atribuídas aparecem destacadas no topo"}
+                </div>
+              </div>
             </div>
+
+            {!loadingAv && avaliacoes.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <input
+                  className="gab-input"
+                  type="text"
+                  placeholder="🔍 Filtrar por título, série, turno ou disciplina..."
+                  value={buscaAv}
+                  onChange={(e) => setBuscaAv(e.target.value)}
+                  style={{ width: "100%", padding: "8px 12px", fontSize: "0.8rem" }}
+                />
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  <button
+                    type="button"
+                    onClick={() => setFiltroEscopo("minhas")}
+                    style={{
+                      padding: "4px 11px", borderRadius: 8, fontSize: "0.7rem", fontWeight: 700, cursor: "pointer",
+                      border: escopoEfetivo === "minhas" ? "1px solid rgba(16,185,129,0.45)" : "1px solid rgba(255,255,255,0.08)",
+                      background: escopoEfetivo === "minhas" ? "rgba(16,185,129,0.16)" : "rgba(255,255,255,0.03)",
+                      color: escopoEfetivo === "minhas" ? "#34d399" : "var(--gab-text-muted)",
+                    }}
+                  >
+                    🎯 Minhas Turmas ({qtdMinhas})
+                  </button>
+                  {isGestao && (
+                    <button
+                      type="button"
+                      onClick={() => setFiltroEscopo("pendentes")}
+                      style={{
+                        padding: "4px 11px", borderRadius: 8, fontSize: "0.7rem", fontWeight: 700, cursor: "pointer",
+                        border: escopoEfetivo === "pendentes" ? "1px solid rgba(245,158,11,0.45)" : "1px solid rgba(255,255,255,0.08)",
+                        background: escopoEfetivo === "pendentes" ? "rgba(245,158,11,0.16)" : "rgba(255,255,255,0.03)",
+                        color: escopoEfetivo === "pendentes" ? "#fbbf24" : "var(--gab-text-muted)",
+                      }}
+                    >
+                      ⏳ Em Correção ({qtdPendentesGestao})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setFiltroEscopo("todas")}
+                    style={{
+                      padding: "4px 11px", borderRadius: 8, fontSize: "0.7rem", fontWeight: 700, cursor: "pointer",
+                      border: escopoEfetivo === "todas" ? "1px solid rgba(6,182,212,0.45)" : "1px solid rgba(255,255,255,0.08)",
+                      background: escopoEfetivo === "todas" ? "rgba(6,182,212,0.16)" : "rgba(255,255,255,0.03)",
+                      color: escopoEfetivo === "todas" ? "#22d3ee" : "var(--gab-text-muted)",
+                    }}
+                  >
+                    📋 Todas ({avaliacoes.length})
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Lista de avaliações */}
@@ -772,8 +967,25 @@ export default function GabaritoCorrigirProfessor() {
                 Aguarde o coordenador criar e publicar uma avaliação.
               </div>
             </div>
+          ) : avaliacoesFiltradas.length === 0 ? (
+            <div className="gab-card" style={{ textAlign: "center", padding: 32 }}>
+              <div style={{ fontSize: "2rem", marginBottom: 8 }}>🔎</div>
+              <div style={{ color: "var(--gab-text-muted)", fontSize: "0.85rem", fontWeight: 600 }}>
+                Nenhuma avaliação neste filtro
+              </div>
+              <button
+                type="button"
+                onClick={() => { setFiltroEscopo("todas"); setBuscaAv(""); }}
+                style={{
+                  marginTop: 10, padding: "6px 14px", borderRadius: 8, fontSize: "0.75rem", fontWeight: 700,
+                  background: "rgba(6,182,212,0.12)", border: "1px solid rgba(6,182,212,0.3)", color: "#22d3ee", cursor: "pointer",
+                }}
+              >
+                Ver todas as avaliações ({avaliacoes.length})
+              </button>
+            </div>
           ) : (
-            avaliacoes.map(av => {
+            avaliacoesFiltradas.map(av => {
               const isOpen = avaliacaoAberta === av.id;
               const temGabarito = av.gabarito_oficial && av.gabarito_oficial.length > 0;
               const notasImportadas = av.status === "notas_importadas";
@@ -888,10 +1100,31 @@ export default function GabaritoCorrigirProfessor() {
                       </div>
                     )}
 
-                    {/* Disciplinas tags */}
-                    {!notasImportadas && av.disciplinas_config && av.disciplinas_config.length > 0 && (
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
-                        {av.disciplinas_config.map((dc, i) => (
+                    {/* Disciplinas tags + Resumo de vínculo/progresso */}
+                    {!notasImportadas && (
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 6, alignItems: "center" }}>
+                        {(av.meus_lotes_count || 0) > 0 && (
+                          <span style={{
+                            padding: "2px 9px", borderRadius: 6, fontSize: "0.66rem", fontWeight: 800,
+                            background: (av.meus_lotes_pendentes_count || 0) > 0 ? "rgba(6,182,212,0.16)" : "rgba(16,185,129,0.14)",
+                            border: `1px solid ${(av.meus_lotes_pendentes_count || 0) > 0 ? "rgba(6,182,212,0.4)" : "rgba(16,185,129,0.3)"}`,
+                            color: (av.meus_lotes_pendentes_count || 0) > 0 ? "#67e8f9" : "#34d399",
+                          }}>
+                            🎯 {av.meus_lotes_count} turma{av.meus_lotes_count > 1 ? "s" : ""} p/ você · {av.meus_arquivos_corrigidos || 0}/{av.meus_arquivos_total || 0}
+                          </span>
+                        )}
+                        {isGestao && (av.meus_lotes_count || 0) === 0 && (av.total_lotes || 0) > 0 && (
+                          <span style={{
+                            padding: "2px 9px", borderRadius: 6, fontSize: "0.65rem", fontWeight: 700,
+                            background: (av.lotes_em_aberto || 0) > 0 ? "rgba(245,158,11,0.12)" : "rgba(16,185,129,0.1)",
+                            border: `1px solid ${(av.lotes_em_aberto || 0) > 0 ? "rgba(245,158,11,0.3)" : "rgba(16,185,129,0.22)"}`,
+                            color: (av.lotes_em_aberto || 0) > 0 ? "#fbbf24" : "#34d399",
+                          }}>
+                            {(av.lotes_em_aberto || 0) > 0 ? "⏳" : "✓"} {av.total_lotes} turma{av.total_lotes > 1 ? "s" : ""} · {av.total_corrigidos_lotes || 0}/{av.total_arquivos_lotes || 0}
+                            {(av.lotes_sem_professor || 0) > 0 ? ` · ⚠️ ${av.lotes_sem_professor} s/ prof` : ""}
+                          </span>
+                        )}
+                        {av.disciplinas_config && av.disciplinas_config.map((dc, i) => (
                           <span key={i} style={{
                             padding: "2px 8px", borderRadius: 6, fontSize: "0.65rem", fontWeight: 600,
                             background: "rgba(139,92,246,0.08)", border: "1px solid rgba(139,92,246,0.15)",
@@ -944,16 +1177,84 @@ export default function GabaritoCorrigirProfessor() {
                         </div>
                       )}
 
-                      {/* Sem turmas vinculadas */}
+                      {/* Sem turmas vinculadas / enviadas */}
                       {lotes.length === 0 && !loadingAlunos && (
                         <div style={{ textAlign: "center", padding: "24px 18px" }}>
                           <div style={{ fontSize: "1.8rem", marginBottom: 8 }}>📭</div>
                           <div style={{ color: "var(--gab-text-muted)", fontSize: "0.82rem", fontWeight: 600 }}>
-                            Nenhuma turma vinculada
+                            {isGestao ? "Nenhum lote escaneado enviado ainda" : "Nenhuma turma vinculada"}
                           </div>
                           <div style={{ color: "var(--gab-text-muted)", fontSize: "0.72rem", marginTop: 4 }}>
-                            O coordenador ainda não vinculou turmas para você nesta avaliação.
+                            {isGestao
+                              ? "Envie a pasta de gabaritos desta avaliação na aba Corrigir Lote para iniciar a correção."
+                              : "A coordenação ainda não vinculou turmas para você nesta avaliação."}
                           </div>
+                        </div>
+                      )}
+
+                      {/* Barra de Gestão do Corretor (Direção / Coordenação / Supervisão) */}
+                      {turmaAtiva && (isGestao || turmaAtiva.pode_gerenciar_lote) && (
+                        <div style={{
+                          margin: "12px 16px 2px", padding: "9px 12px", borderRadius: 10,
+                          background: ehLoteDoUsuario(turmaAtiva)
+                            ? "rgba(16,185,129,0.08)"
+                            : (turmaAtiva.professor_id || turmaAtiva.corretor_usuario_id)
+                            ? "rgba(6,182,212,0.07)"
+                            : "rgba(239,68,68,0.09)",
+                          border: `1px solid ${
+                            ehLoteDoUsuario(turmaAtiva)
+                              ? "rgba(16,185,129,0.28)"
+                              : (turmaAtiva.professor_id || turmaAtiva.corretor_usuario_id)
+                              ? "rgba(6,182,212,0.22)"
+                              : "rgba(239,68,68,0.28)"
+                          }`,
+                          display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap",
+                        }}>
+                          <div style={{ fontSize: "0.73rem", fontWeight: 700, color: "var(--gab-text-primary)", display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                            <span>👨‍🏫</span>
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {turmaAtiva.professor_nome
+                                ? `Corretor: ${turmaAtiva.professor_nome}`
+                                : "Sem professor vinculado"}
+                            </span>
+                            {ehLoteDoUsuario(turmaAtiva) && (
+                              <span style={{
+                                fontSize: "0.58rem", fontWeight: 800, padding: "1px 6px", borderRadius: 5,
+                                background: "rgba(16,185,129,0.2)", color: "#34d399", border: "1px solid rgba(16,185,129,0.35)",
+                              }}>VOCÊ</span>
+                            )}
+                          </div>
+                          {(!notasImportadas || turmaLiberada) && (
+                            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                              {!ehLoteDoUsuario(turmaAtiva) && (
+                                <button
+                                  type="button"
+                                  disabled={trocandoProf}
+                                  onClick={(e) => executarTrocaProfessor(turmaAtiva.id, { assumir_eu: true }, e)}
+                                  style={{
+                                    padding: "4px 9px", borderRadius: 7, fontSize: "0.67rem", fontWeight: 800,
+                                    background: "rgba(16,185,129,0.16)", border: "1px solid rgba(16,185,129,0.35)",
+                                    color: "#34d399", cursor: trocandoProf ? "not-allowed" : "pointer",
+                                  }}
+                                  title="Transferir esta turma imediatamente para sua conta atual"
+                                >
+                                  ⚡ Assumir p/ mim
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={trocandoProf}
+                                onClick={(e) => abrirModalTrocarProfessor(turmaAtiva, e)}
+                                style={{
+                                  padding: "4px 10px", borderRadius: 7, fontSize: "0.67rem", fontWeight: 800,
+                                  background: "rgba(6,182,212,0.16)", border: "1px solid rgba(6,182,212,0.35)",
+                                  color: "#67e8f9", cursor: trocandoProf ? "not-allowed" : "pointer",
+                                }}
+                              >
+                                🔄 Trocar Professor
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -2002,6 +2303,139 @@ export default function GabaritoCorrigirProfessor() {
                   {desfazerSalvandoProf ? "Restaurando..." : "✓ Confirmar e Reverter"}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ═══ MODAL PREMIUM: Trocar Professor Corretor (Gestão dentro da aba Corrigir) ═══ */}
+      {trocaProfLote && (
+        <div
+          onClick={() => !trocandoProf && setTrocaProfLote(null)}
+          style={{
+            position: "fixed", inset: 0, zIndex: 10020,
+            background: "rgba(0,0,0,0.75)", backdropFilter: "blur(8px)",
+            display: "flex", alignItems: "center", justifyContent: "center", padding: 20,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: "linear-gradient(145deg, #1a1f2e 0%, #111827 100%)",
+              border: "1px solid rgba(6,182,212,0.22)", borderRadius: 20,
+              width: "100%", maxWidth: 480, overflow: "hidden",
+              boxShadow: "0 24px 64px rgba(0,0,0,0.6), 0 0 40px rgba(6,182,212,0.08)",
+            }}
+          >
+            <div style={{
+              padding: "20px 24px 14px",
+              background: "linear-gradient(135deg, rgba(6,182,212,0.12) 0%, rgba(139,92,246,0.06) 100%)",
+              borderBottom: "1px solid rgba(6,182,212,0.14)",
+            }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 10 }}>
+                <div style={{
+                  width: 42, height: 42, borderRadius: 12,
+                  background: "rgba(6,182,212,0.12)", border: "1px solid rgba(6,182,212,0.25)",
+                  display: "flex", alignItems: "center", justifyContent: "center", fontSize: "1.2rem",
+                }}>🔄</div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: "1rem", fontWeight: 800, color: "#22d3ee" }}>
+                    Trocar Professor Corretor
+                  </div>
+                  <div style={{ fontSize: "0.75rem", color: "var(--gab-text-muted)", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    📁 {trocaProfLote.turma_nome}
+                    {trocaProfLote.professor_nome ? ` · Atual: ${trocaProfLote.professor_nome}` : ""}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTrocaProfLote(null)}
+                  style={{ background: "none", border: "none", color: "var(--gab-text-muted)", cursor: "pointer", fontSize: "1.1rem" }}
+                >✕</button>
+              </div>
+
+              <div style={{
+                padding: "8px 12px", borderRadius: 9, marginBottom: 10,
+                background: "rgba(16,185,129,0.08)", border: "1px solid rgba(16,185,129,0.22)",
+                fontSize: "0.73rem", color: "#a7f3d0", lineHeight: 1.4,
+              }}>
+                ✅ Os gabaritos já corrigidos permanecem intactos e o novo professor recebe acesso imediato para concluir a turma.
+              </div>
+
+              <button
+                type="button"
+                disabled={trocandoProf}
+                onClick={() => executarTrocaProfessor(trocaProfLote.id, { assumir_eu: true })}
+                style={{
+                  width: "100%", marginBottom: 10, padding: "9px 14px", borderRadius: 10,
+                  background: "linear-gradient(135deg, rgba(6,182,212,0.2), rgba(139,92,246,0.18))",
+                  border: "1px solid rgba(6,182,212,0.4)", color: "#67e8f9",
+                  fontSize: "0.79rem", fontWeight: 800, cursor: trocandoProf ? "not-allowed" : "pointer",
+                }}
+              >
+                ⚡ Assumir correção para mim (minha conta atual)
+              </button>
+
+              <input
+                className="gab-input"
+                type="text"
+                placeholder="🔍 Buscar professor, coordenador ou gestor..."
+                value={filtroCorretor}
+                onChange={(e) => setFiltroCorretor(e.target.value)}
+                autoFocus
+                style={{ width: "100%", padding: "9px 13px", fontSize: "0.84rem" }}
+              />
+            </div>
+
+            <div style={{ maxHeight: "44vh", overflowY: "auto", padding: "8px 12px" }}>
+              {loadingCorretores ? (
+                <div style={{ textAlign: "center", padding: 32 }}>
+                  <div className="gab-spinner" style={{ margin: "0 auto 10px" }} />
+                  <div style={{ fontSize: "0.8rem", color: "var(--gab-text-muted)" }}>Carregando corretores...</div>
+                </div>
+              ) : (
+                corretoresDisp
+                  .filter((p) => !filtroCorretor || String(p.nome || "").toLowerCase().includes(filtroCorretor.toLowerCase()))
+                  .map((prof) => {
+                    const isAtual = Boolean(
+                      (trocaProfLote.corretor_usuario_id && prof.usuario_id && Number(trocaProfLote.corretor_usuario_id) === Number(prof.usuario_id)) ||
+                      (!trocaProfLote.corretor_usuario_id && trocaProfLote.professor_id && prof.id && Number(trocaProfLote.professor_id) === Number(prof.id))
+                    );
+                    return (
+                      <button
+                        key={`${prof.id || "u"}-${prof.usuario_id || "p"}-${prof.nome}`}
+                        type="button"
+                        disabled={trocandoProf || (!prof.id && !prof.usuario_id)}
+                        onClick={() => executarTrocaProfessor(trocaProfLote.id, prof)}
+                        style={{
+                          width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10,
+                          padding: "10px 14px", borderRadius: 11, textAlign: "left", marginBottom: 3,
+                          background: isAtual ? "rgba(16,185,129,0.08)" : "transparent",
+                          border: isAtual ? "1px solid rgba(16,185,129,0.32)" : "1px solid transparent",
+                          cursor: trocandoProf ? "not-allowed" : "pointer",
+                        }}
+                      >
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--gab-text-primary)", display: "flex", alignItems: "center", gap: 6 }}>
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{prof.nome}</span>
+                            {prof.is_current_user && (
+                              <span style={{ fontSize: "0.58rem", fontWeight: 800, padding: "1px 5px", borderRadius: 4, background: "rgba(6,182,212,0.18)", color: "#67e8f9" }}>VOCÊ</span>
+                            )}
+                            {isAtual && (
+                              <span style={{ fontSize: "0.58rem", fontWeight: 800, padding: "1px 5px", borderRadius: 4, background: "rgba(16,185,129,0.18)", color: "#34d399" }}>ATUAL</span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: "0.69rem", color: "var(--gab-text-muted)", marginTop: 2 }}>
+                            {String(prof.perfil || "professor").replace(/_/g, " ").toUpperCase()}
+                            {prof.disciplina_nome ? ` · ${prof.disciplina_nome}` : ""}
+                            {prof.turno ? ` · ${prof.turno}` : ""}
+                          </div>
+                        </div>
+                        <span style={{ fontSize: "0.75rem", color: "#22d3ee", fontWeight: 700 }}>Selecionar ›</span>
+                      </button>
+                    );
+                  })
+              )}
             </div>
           </div>
         </div>

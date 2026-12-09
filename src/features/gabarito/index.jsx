@@ -69,8 +69,10 @@ export default function GabaritoModule() {
   const navigate = useNavigate();
 
   // ─── Governança: perfil determina quais tabs são visíveis ───
+  // Coordenação (coordenador / coordenacao), supervisão e direção gerenciam lotes e corretores;
+  // apenas o perfil estrito 'professor' vê somente Corrigir + Resultados.
   const perfil = String(localStorage.getItem("perfil") || "").toLowerCase().trim();
-  const isAdmin = !["professor", "coordenador"].includes(perfil);
+  const isAdmin = !["professor"].includes(perfil);
 
   // Tabs disponíveis para este perfil
   const tabs = useMemo(

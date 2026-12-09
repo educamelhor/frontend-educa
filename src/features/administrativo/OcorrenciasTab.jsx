@@ -1214,9 +1214,13 @@ export default function OcorrenciasTab({
                         </td>
 
                         <td className="py-3.5 px-4 max-w-md">
-                          <p className="text-xs text-slate-700 leading-relaxed">
-                            {occ.motivo}
-                          </p>
+                          {occ.motivo && !/^[.\-_—/]+$/.test(String(occ.motivo).trim()) ? (
+                            <p className="text-xs text-slate-700 leading-relaxed">
+                              {occ.motivo}
+                            </p>
+                          ) : (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
 
                           {(occ.tipo === "atestado" ||
                             occ.tipo === "licenca" ||

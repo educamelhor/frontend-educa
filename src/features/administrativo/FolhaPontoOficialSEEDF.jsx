@@ -41,15 +41,10 @@ export function mapearOcorrenciaParaFolhaSEEDF(occ) {
   const tipo = String(occ.tipo || "").toLowerCase();
   const obs = String(occ.motivo || occ.observacao || "").toUpperCase();
 
-  if (
-    sub.includes("FERIAS") ||
-    sub.includes("FÉRIAS") ||
-    obs.includes("FERIAS") ||
-    obs.includes("FÉRIAS")
-  ) {
+  if (sub.includes("FERIAS") || sub.includes("FÉRIAS")) {
     return {
       textoAssinatura: "--- FERIAS ---",
-      codigoSigep: "99902",
+      codigoSigep: "",
       descricaoCurta: "FÉRIAS REGULAMENTARES",
     };
   }
@@ -58,6 +53,13 @@ export function mapearOcorrenciaParaFolhaSEEDF(occ) {
       textoAssinatura: "--- ABONO TRE ---",
       codigoSigep: "00256",
       descricaoCurta: "ABONO TRE (SERV. ELEITORAL)",
+    };
+  }
+  if (sub.includes("ANIVERSÁRIO") || sub.includes("ANIVERSARIO")) {
+    return {
+      textoAssinatura: "--- ABONO ANIVERSARIO ---",
+      codigoSigep: "",
+      descricaoCurta: "ABONO ANIVERSÁRIO",
     };
   }
   if (sub.includes("BIMESTRAL") || sub.includes("449")) {
@@ -804,11 +806,12 @@ export default function FolhaPontoOficialSEEDF({
 
   // Constrói as 6 linhas de quadrículas do RESUMO DA FREQUÊNCIA (Pág. 2 — Efetivo)
   const linhasResumoSigep = useMemo(() => {
-    const preenchidas = ocorrenciasDoMes.slice(0, 6).map((occ) => {
+    const comCodigoSigep = ocorrenciasDoMes.filter((occ) =>
+      Boolean(mapearOcorrenciaParaFolhaSEEDF(occ)?.codigoSigep)
+    );
+    const preenchidas = comCodigoSigep.slice(0, 6).map((occ) => {
       const m = mapearOcorrenciaParaFolhaSEEDF(occ);
-      const cod = String(m?.codigoSigep || "00219")
-        .padStart(5, "0")
-        .slice(0, 5);
+      const cod = String(m.codigoSigep).padStart(5, "0").slice(0, 5);
       let cargaDigito = !turnosCabecalho.unicoTurno && isJornadaDupla ? "3" : "1";
       if (!turnosCabecalho.unicoTurno && isLancamentoPorTurnoUnicoLei(occ.subtipo)) {
         const tOcc = String(occ.turno_ocorrencia || "").trim().toLowerCase();
@@ -896,22 +899,23 @@ export default function FolhaPontoOficialSEEDF({
       partes.push(limpo);
     };
 
+    // Somente renderiza no quadro "Observações:" da Folha PDF quando o usuário preencheu o campo opcional de Justificativa/Observações
     ocorrenciasDoMes.forEach((o) => {
+      const motivoLimpo = String(o.motivo || "").trim();
+      if (!motivoLimpo || /^[.\-_—/]+$/.test(motivoLimpo)) return;
+
+      if (/\b\d{1,2}\/\d{1,2}\b/.test(motivoLimpo)) {
+        adicionarParte(motivoLimpo);
+        return;
+      }
+
       const dIni = String(o.data_inicio || "").slice(8, 10);
       const dFim = String(o.data_fim || o.data_inicio || "").slice(8, 10);
       const per =
         dIni === dFim
           ? `Dia ${dIni}/${String(mesNum).padStart(2, "0")}`
           : `Dias ${dIni} a ${dFim}/${String(mesNum).padStart(2, "0")}`;
-      const sufixoTurno =
-        !turnosCabecalho.unicoTurno &&
-        isLancamentoPorTurnoUnicoLei(o.subtipo) &&
-        o.turno_ocorrencia
-          ? ` [Turno: ${o.turno_ocorrencia}]`
-          : "";
-      adicionarParte(
-        `${per}: ${o.subtipo}${sufixoTurno}${o.documento_ref ? ` (${o.documento_ref})` : ""}`
-      );
+      adicionarParte(`${per}: ${motivoLimpo}`);
     });
 
     mensagensLoteAplicaveis

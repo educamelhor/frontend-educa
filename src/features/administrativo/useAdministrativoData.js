@@ -2447,7 +2447,8 @@ export function useAdministrativoData() {
         const subLow = String(occ.subtipo || "").toLowerCase();
         const isTRE = subLow.includes("tre");
         const isBimestral449 = subLow.includes("bimestral") || subLow.includes("449");
-        if (!isTRE && !isBimestral449) {
+        const isAniversario = subLow.includes("anivers");
+        if (!isTRE && !isBimestral449 && !isAniversario) {
           st.abonosUsados += Number(occ.dias) || 1;
           st.abonosRestantes = Math.max(0, LIMITE_ABONOS_ANUAL - st.abonosUsados);
         }

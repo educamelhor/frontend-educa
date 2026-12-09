@@ -42,6 +42,7 @@ export const SUBTIPOS_POR_TIPO = {
   abono: [
     "ABONO DE PONTO ART 151 LEI COMP 840/2011",
     "ABONO DE PONTO BIMESTRAL LEI 449/1993",
+    "Abono Aniversário",
     "Abono TRE",
   ],
   atestado: [
@@ -63,6 +64,7 @@ export const SUBTIPOS_POR_TIPO = {
     "LICENCA POR ACIDENTE EM SERVICO",
   ],
   afastamento: [
+    "Férias",
     "FORMAÇÃO CONTINUADA",
     "AFAST DOACAO SANGUE ART 62 LEI COMP 840/2011",
     "AFAST CASAMENTO ART 62 LEI COMP 840/2011",
@@ -610,17 +612,6 @@ export default function ModalOcorrenciaAdmin({
       }, 60);
       return;
     }
-    if (!motivo.trim()) {
-      const msg = "Descreva a justificativa, observação ou fundamentação do registro.";
-      setErro(msg);
-      setCampoErro("motivo");
-      toast.error(msg);
-      setTimeout(() => {
-        motivoRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-        motivoRef.current?.focus();
-      }, 60);
-      return;
-    }
 
     // Se o usuário selecionou FALTA PARALISACAO dentro de OUTROS (Lançamento em Lote ou Individual),
     // preserva a classificação oficial SIGEP para refletir código 40034 nas folhas
@@ -1079,6 +1070,7 @@ export default function ModalOcorrenciaAdmin({
 
                 {tipo === "abono" &&
                   subtipo !== "Abono TRE" &&
+                  !String(subtipo).toLowerCase().includes("anivers") &&
                   !isLancamentoPorTurnoUnicoLei(subtipo) &&
                   statsServidor.abonosUsados >= LIMITE_ABONOS_ANUAL &&
                   !registroEdicao && (
@@ -1086,7 +1078,7 @@ export default function ModalOcorrenciaAdmin({
                       <ExclamationTriangleIcon className="h-4 w-4 text-amber-600 flex-shrink-0" />
                       <span>
                         <strong>Atenção:</strong> Este servidor já atingiu a cota de{" "}
-                        <strong>{LIMITE_ABONOS_ANUAL} abonos anuais</strong> (Art. 151 LC 840/2011). Verifique se trata-se de <strong>Abono TRE</strong> ou <strong>Afastamento Legal</strong>.
+                        <strong>{LIMITE_ABONOS_ANUAL} abonos anuais</strong> (Art. 151 LC 840/2011). Verifique se trata-se de <strong>Abono Aniversário</strong>, <strong>Abono TRE</strong> ou <strong>Afastamento Legal</strong>.
                       </span>
                     </div>
                   )}
@@ -1514,24 +1506,24 @@ export default function ModalOcorrenciaAdmin({
             </div>
           )}
 
-          {/* Motivo / Justificativa e Responsável pela Autorização */}
+          {/* Motivo / Justificativa (Opcional — só imprime nas Observações da Folha PDF se preenchido) e Responsável */}
           <div className="space-y-3">
-            <div>
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-500">
+            <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-300">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <label className="block text-xs font-bold uppercase tracking-wider text-emerald-950">
                   Justificativa / Detalhamento / Observações Administrativas{" "}
-                  <span className="text-red-500">*</span>
-                </label>
-                {campoErro === "motivo" && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-red-100 text-red-700 border border-red-200 animate-pulse">
-                    Preenchimento Obrigatório
+                  <span className="font-semibold text-emerald-800 normal-case">
+                    (Opcional)
                   </span>
-                )}
+                </label>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/90 text-emerald-900 border border-emerald-300">
+                  Só renderiza nas Observações do PDF se preenchido
+                </span>
               </div>
               <textarea
                 ref={motivoRef}
                 rows={3}
-                placeholder="Descreva os detalhes do registro para constar no prontuário e espelho de ponto do servidor..."
+                placeholder="Opcional: preencha somente se desejar que esta observação seja impressa no quadro 'Observações:' da Folha de Frequência (PDF)..."
                 value={motivo}
                 onChange={(e) => {
                   setMotivo(e.target.value);
@@ -1540,11 +1532,7 @@ export default function ModalOcorrenciaAdmin({
                     setCampoErro("");
                   }
                 }}
-                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm text-slate-800 outline-none transition ${
-                  campoErro === "motivo"
-                    ? "border-red-500 ring-2 ring-red-200 bg-red-50/40"
-                    : "border-slate-300 focus:ring-2 focus:ring-blue-500"
-                }`}
+                className="w-full rounded-xl border border-emerald-400 bg-white px-3.5 py-2.5 text-sm text-slate-800 focus:ring-2 focus:ring-emerald-500 outline-none transition"
               />
             </div>
 

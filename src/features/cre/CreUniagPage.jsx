@@ -24,6 +24,8 @@ import {
   EyeIcon,
   UserGroupIcon,
   LockOpenIcon,
+  DocumentMagnifyingGlassIcon,
+  DocumentTextIcon,
 } from "@heroicons/react/24/outline";
 import api from "../../services/api";
 import {
@@ -32,6 +34,8 @@ import {
   abrirDocumentoDossiePdaf,
 } from "../financeiro/financeiroUtils";
 import PillsDossiePdaf from "../financeiro/PillsDossiePdaf";
+import ModalPortariasDodfUniag from "./ModalPortariasDodfUniag";
+import ModalRelatorioConferenciaUniag from "./ModalRelatorioConferenciaUniag";
 
 const STATUS_META = {
   EM_ELABORACAO: {
@@ -116,6 +120,13 @@ export default function CreUniagPage() {
   const [escopo, setEscopo] = useState(null);
   const [somenteMinhaCarteira, setSomenteMinhaCarteira] = useState(false);
   const [historico, setHistorico] = useState([]);
+  const [resumoDodf, setResumoDodf] = useState({
+    total_portarias: 0,
+    valor_total_regional: 0,
+  });
+  const [modalDodfAberto, setModalDodfAberto] = useState(false);
+  const [modalConferenciaAberto, setModalConferenciaAberto] = useState(false);
+  const [confirmarValidacaoSei, setConfirmarValidacaoSei] = useState(false);
   const cargoLocal = String(localStorage.getItem("cargo_regional") || "").toLowerCase().trim();
   const ehChefia = escopo ? escopo.modo === "CHEFE" : cargoLocal !== "servidor_uniag";
   const podeValidarSei = Boolean(escopo?.pode_validar_sei);
@@ -131,6 +142,12 @@ export default function CreUniagPage() {
           setRegional(data.regional || null);
           setTrimestresRede(data.trimestres_rede || {});
           setEscopo(data.escopo || null);
+          setResumoDodf(
+            data.portarias_dodf_resumo || {
+              total_portarias: 0,
+              valor_total_regional: 0,
+            }
+          );
           const listaEsc = Array.isArray(data.escolas) ? data.escolas : [];
           setEscolas(listaEsc);
 
@@ -271,11 +288,26 @@ export default function CreUniagPage() {
     );
   }
 
-  async function handleRegistrarDecisaoUniag(acao) {
+  function handleAbrirConferenciaEscola(escId, evt = null) {
+    if (evt) evt.stopPropagation();
+    if (escId !== escolaSelecionadaId) {
+      handleSelecionarEscola(escId);
+    }
+    setModalConferenciaAberto(true);
+  }
+
+  function handleAplicarMinutaConferencia(textoMinuta) {
+    setParecerUniag(textoMinuta);
+    setAbaAtiva("parecer");
+    setModalConferenciaAberto(false);
+    toast.success("Parecer Técnico preenchido automaticamente. Revise e confirme a ação abaixo.");
+  }
+
+  async function handleRegistrarDecisaoUniag(acao, confirmadoViaModal = false) {
     if (!escolaSelecionadaId || !trimestreSelecionado) return;
     if (acao === "EM_DILIGENCIA" && !parecerUniag.trim()) {
       toast.error(
-        "Descreva no Parecer Técnico os ajustes que a direção da escola precisa corrigir."
+        "Descreva no Parecer Técnico os ajustes que a direção/contabilidade precisa corrigir (ou gere em 1 clique no botão Conferir)."
       );
       return;
     }
@@ -283,14 +315,11 @@ export default function CreUniagPage() {
       toast.error("Escreva no campo Parecer a justificativa da reabertura.");
       return;
     }
-    if (
-      acao === "VALIDADO_SEI" &&
-      !window.confirm(
-        `Confirma a VALIDAÇÃO p/ SEI do ${trimestreSelecionado}º Trimestre/${exercicio}? A ação fica registrada em seu nome no histórico.`
-      )
-    ) {
+    if (acao === "VALIDADO_SEI" && !confirmadoViaModal) {
+      setConfirmarValidacaoSei(true);
       return;
     }
+    setConfirmarValidacaoSei(false);
 
     setSalvandoParecer(true);
     try {
@@ -394,9 +423,9 @@ export default function CreUniagPage() {
   return (
     <div className="p-6 max-w-7xl mx-auto">
       {/* Barra Discreta Superior: Voltar ao Gabinete + Selo da Regional */}
-      <div className="flex items-center justify-between mb-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         {ehChefia ? (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => navigate("/cre/gabinete")}
@@ -413,12 +442,30 @@ export default function CreUniagPage() {
               <UserGroupIcon className="w-4 h-4" />
               Equipe UNIAG
             </button>
+            <button
+              type="button"
+              onClick={() => setModalDodfAberto(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-indigo-950 bg-indigo-50 border border-indigo-300 hover:bg-indigo-100 shadow-xs transition cursor-pointer"
+            >
+              <DocumentTextIcon className="w-4 h-4 text-indigo-700" />
+              Portarias DODF ({resumoDodf.total_portarias || 0})
+            </button>
           </div>
         ) : (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-violet-950 border border-violet-200">
-            <UserGroupIcon className="w-4 h-4 text-violet-700" />
-            Minha carteira: {escopo?.total_carteira ?? "—"} escola(s)
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-violet-950 border border-violet-200">
+              <UserGroupIcon className="w-4 h-4 text-violet-700" />
+              Minha carteira: {escopo?.total_carteira ?? "—"} escola(s)
+            </span>
+            <button
+              type="button"
+              onClick={() => setModalDodfAberto(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-indigo-950 bg-indigo-50 border border-indigo-300 hover:bg-indigo-100 shadow-xs transition cursor-pointer"
+            >
+              <DocumentTextIcon className="w-4 h-4 text-indigo-700" />
+              Portarias DODF ({resumoDodf.total_portarias || 0})
+            </button>
+          </div>
         )}
 
         <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-violet-50 text-violet-900 border border-violet-200">
@@ -606,12 +653,17 @@ export default function CreUniagPage() {
           ) : (
             <div className="flex flex-wrap justify-center gap-3.5">
               {escolasExibidas.map((esc) => {
-                const stEsc =
-                  esc.trimestres?.[trimestreSelecionado]?.status ||
-                  "EM_ELABORACAO";
+                const triEscResumo = esc.trimestres?.[trimestreSelecionado] || {};
+                const stEsc = triEscResumo.status || "EM_ELABORACAO";
                 const meta = STATUS_META[stEsc] || STATUS_META.EM_ELABORACAO;
                 const selecionado = escolaSelecionadaId === esc.id;
                 const naoPaga = ehChefia && esc.liberado_uniag === false;
+                const apontamentosCount = Number(
+                  triEscResumo.total_apontamentos_conferencia || 0
+                );
+                const temErros =
+                  Number(triEscResumo.pendencias_erro_count || 0) > 0 ||
+                  Number(triEscResumo.dodf_divergencias_count || 0) > 0;
                 const responsavelTxt = esc.responsavel_nome
                   ? `Responsável: ${esc.responsavel_nome}`
                   : "Sem responsável na UNIAG";
@@ -620,7 +672,7 @@ export default function CreUniagPage() {
                   <div
                     key={esc.id}
                     onClick={() => handleSelecionarEscola(esc.id)}
-                    className={`bg-gradient-to-b from-violet-200 to-violet-50 rounded-lg px-5 py-2.5 shadow-md cursor-pointer hover:shadow-xl transition-transform hover:scale-105 text-center font-bold text-violet-950 text-xs sm:text-sm flex items-center gap-2 whitespace-nowrap ${
+                    className={`bg-gradient-to-b from-violet-200 to-violet-50 rounded-lg px-4 py-2.5 shadow-md cursor-pointer hover:shadow-xl transition-transform hover:scale-105 text-center font-bold text-violet-950 text-xs sm:text-sm flex items-center gap-2 whitespace-nowrap ${
                       selecionado ? "ring-2 ring-green-600" : ""
                     } ${naoPaga ? "opacity-60" : ""}`}
                     title={`${esc.nome} — ${meta.label}${ehChefia ? ` • ${responsavelTxt} • ${PAGAMENTO_META[esc.situacao_pagamento]?.label || ""}` : ""}`}
@@ -632,6 +684,23 @@ export default function CreUniagPage() {
                         SEM RESP.
                       </span>
                     )}
+                    <button
+                      type="button"
+                      onClick={(e) => handleAbrirConferenciaEscola(esc.id, e)}
+                      title="Abrir Relatório Automático de Conferência (Portarias DODF, Carimbo NF, Valores e Dossiê)"
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border transition cursor-pointer ${
+                        temErros
+                          ? "bg-rose-100 text-rose-900 border-rose-300 hover:bg-rose-200"
+                          : apontamentosCount > 0
+                          ? "bg-amber-100 text-amber-950 border-amber-300 hover:bg-amber-200"
+                          : "bg-white/90 text-indigo-900 border-indigo-300 hover:bg-indigo-100"
+                      }`}
+                    >
+                      <DocumentMagnifyingGlassIcon className="w-3 h-3" />
+                      <span>
+                        Conferir{apontamentosCount > 0 ? ` (${apontamentosCount})` : ""}
+                      </span>
+                    </button>
                   </div>
                 );
               })}
@@ -691,6 +760,20 @@ export default function CreUniagPage() {
                       >
                         ⚖️ PARECER PRÉ-SEI &amp; PDF SEI
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setModalConferenciaAberto(true)}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-extrabold border-2 transition cursor-pointer ${
+                          (dadosTriEscola.relatorio_conferencia_uniag?.total_apontamentos || 0) > 0
+                            ? "border-amber-500 bg-amber-50 text-amber-950 hover:bg-amber-100"
+                            : "border-indigo-500 bg-indigo-50 text-indigo-950 hover:bg-indigo-100"
+                        }`}
+                      >
+                        <DocumentMagnifyingGlassIcon className="w-4 h-4" />
+                        Relatório de Conferência (
+                        {dadosTriEscola.relatorio_conferencia_uniag?.total_apontamentos || 0})
+                      </button>
                     </div>
 
                     <span
@@ -736,7 +819,7 @@ export default function CreUniagPage() {
                         <div className="text-[10px] font-extrabold uppercase text-slate-500">
                           Saldo Emenda Parlamentar
                         </div>
-                        <div className="text-base font-extrabold text-violet-900">
+                        <div className="text-base font-extrabold text-blue-900">
                           {formatBRL(dadosTriEscola.saldos_topo?.emenda || 0)}
                         </div>
                       </div>
@@ -745,7 +828,7 @@ export default function CreUniagPage() {
                         <div className="text-[10px] font-extrabold uppercase text-slate-500">
                           Saldo Rendimento
                         </div>
-                        <div className="text-base font-extrabold text-amber-800">
+                        <div className="text-base font-extrabold text-blue-900">
                           {formatBRL(dadosTriEscola.saldos_topo?.rendimento || 0)}
                         </div>
                       </div>
@@ -754,7 +837,7 @@ export default function CreUniagPage() {
                         <div className="text-[10px] font-extrabold uppercase text-emerald-800">
                           Saldo Total Recursos
                         </div>
-                        <div className="text-base font-extrabold text-emerald-900">
+                        <div className="text-base font-extrabold text-blue-900">
                           {formatBRL(dadosTriEscola.saldos_topo?.total_recursos || 0)}
                         </div>
                       </div>
@@ -1425,6 +1508,79 @@ export default function CreUniagPage() {
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Modal Prêmium — Base Oficial de Portarias do DODF na Regional */}
+      <ModalPortariasDodfUniag
+        aberto={modalDodfAberto}
+        onFechar={() => setModalDodfAberto(false)}
+        exercicio={exercicio}
+        ehChefia={ehChefia}
+        regionalNome={regional?.apelido || regional?.nome || ""}
+        onAtualizado={async () => {
+          await carregarResumoRegional(exercicio);
+          if (escolaSelecionadaId) {
+            await carregarEspelhoEscola(escolaSelecionadaId, exercicio);
+          }
+        }}
+      />
+
+      {/* Modal Prêmium — Relatório Automático de Conferência UNIAG por Escola */}
+      <ModalRelatorioConferenciaUniag
+        aberto={modalConferenciaAberto}
+        onFechar={() => setModalConferenciaAberto(false)}
+        carregando={carregandoEscola}
+        dadosEscola={dadosEscola}
+        trimestre={trimestreSelecionado || 1}
+        exercicio={exercicio}
+        onAplicarMinutaNoParecer={handleAplicarMinutaConferencia}
+      />
+
+      {/* Modal Prêmium — Confirmação Institucional de Validação p/ SEI-GDF */}
+      {confirmarValidacaoSei && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full overflow-hidden">
+            <div className="bg-gradient-to-r from-emerald-800 to-emerald-600 px-5 py-3.5 text-white flex items-center gap-2.5">
+              <ShieldCheckIcon className="w-5 h-5" />
+              <h3 className="text-sm sm:text-base font-extrabold">
+                Confirmar Validação Pré-SEI (Chefia UNIAG)
+              </h3>
+            </div>
+            <div className="p-5 space-y-3 text-xs sm:text-sm text-slate-700">
+              <p>
+                Confirma a <strong>VALIDAÇÃO p/ SEI</strong> do{" "}
+                <strong>
+                  {trimestreSelecionado}º Trimestre/{exercicio}
+                </strong>{" "}
+                de{" "}
+                <strong>
+                  {dadosEscola?.escola?.apelido || dadosEscola?.escola?.nome || "Unidade Escolar"}
+                </strong>
+                ?
+              </p>
+              <p className="text-xs text-slate-500">
+                Esta decisão fica gravada na trilha de auditoria oficial da Regional em seu nome e habilita o encaminhamento do demonstrativo em PDF para a GPDAF/SEEDF.
+              </p>
+            </div>
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmarValidacaoSei(false)}
+                className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={salvandoParecer}
+                onClick={() => handleRegistrarDecisaoUniag("VALIDADO_SEI", true)}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-extrabold shadow-xs cursor-pointer"
+              >
+                {salvandoParecer ? "Validando..." : "Confirmar e Validar p/ SEI"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

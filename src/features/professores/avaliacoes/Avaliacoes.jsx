@@ -374,20 +374,30 @@ export default function Avaliacoes() {
 
         const turmaObj = turmas.find(t => String(t.id) === String(turmaSelecionada));
         const turmaNome = turmaObj ? turmaObj.nome : "";
+        const turmaTurno = turmaObj?.turno ? String(turmaObj.turno).trim() : "";
 
-        // 1) Busca planos do professor para esta disciplina/bimestre/ano
+        // 1) Busca planos do professor para esta disciplina/bimestre/ano/turno
         const ano = new Date().getFullYear();
         const resAvaliacoes = await api.get("/avaliacoes", {
-          params: { disciplina: disciplinaSelecionada, bimestre: bimestreSelecionado, ano }
+          params: {
+            disciplina: disciplinaSelecionada,
+            bimestre: bimestreSelecionado,
+            ano,
+            turno: turmaTurno || undefined,
+          }
         });
 
         const planosRetornados = resAvaliacoes.data || [];
         const planoEncontrado = planosRetornados.find((p) => {
           if (!p.turmas) return false;
           const tNorm = String(turmaNome).trim().toLowerCase();
-          return p.turmas
+          const matchTurma = p.turmas
             .split(",")
             .some((item) => item.trim().toLowerCase() === tNorm);
+          if (!matchTurma) return false;
+          const pTurno = String(p.turno || "").trim().toLowerCase();
+          if (turmaTurno && pTurno && pTurno !== turmaTurno.toLowerCase()) return false;
+          return true;
         });
 
         // 2) Verifica se o plano existe e qual seu status

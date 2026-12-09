@@ -236,6 +236,7 @@ function NotaCard({ plano, onExportar, onReexportar, exportandoId, onVerRelatori
               </div>
               <div style={{ fontSize: "0.8rem", color: "#94a3b8", fontWeight: 500 }}>
                 Turma: <strong style={{ color: "#cbd5e1" }}>{plano.turmas}</strong>
+                {plano.turno && <> · Turno: <strong style={{ color: "#cbd5e1" }}>{plano.turno}</strong></>}
                 {plano.ano && <> · Ano: <strong style={{ color: "#cbd5e1" }}>{plano.ano}</strong></>}
               </div>
             </div>

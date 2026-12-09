@@ -150,12 +150,13 @@ export default function Planos() {
     );
 
   const getTurmaBadge = (t) => {
+    const turnoSuffix = t?.turno ? ` · ${t.turno}` : "";
     if (t?.is_agrupamento) {
       const label = t.agrupamento_tipo ? `Agrupamento / ${t.agrupamento_tipo}` : "Agrupamento / IFA";
       const sem = Number(t?.semestre ?? 0);
       const semSuffix = sem === 1 ? " (1º Sem)" : sem === 2 ? " (2º Sem)" : "";
       return {
-        label: `${label}${semSuffix}`,
+        label: `${label}${semSuffix}${turnoSuffix}`,
         bg: "rgba(168,85,247,0.2)",
         text: "#d8b4fe",
         border: "rgba(168,85,247,0.4)",
@@ -166,7 +167,7 @@ export default function Planos() {
       const sem = Number(t?.semestre ?? 0);
       if (sem === 1) {
         return {
-          label: "1º Sem (1º/2º Bim)",
+          label: `1º Sem (1º/2º Bim)${turnoSuffix}`,
           bg: "rgba(6,182,212,0.2)",
           text: "#67e8f9",
           border: "rgba(6,182,212,0.4)",
@@ -174,21 +175,21 @@ export default function Planos() {
       }
       if (sem === 2) {
         return {
-          label: "2º Sem (3º/4º Bim)",
+          label: `2º Sem (3º/4º Bim)${turnoSuffix}`,
           bg: "rgba(245,158,11,0.2)",
           text: "#fcd34d",
           border: "rgba(245,158,11,0.4)",
         };
       }
       return {
-        label: "Semestral",
+        label: `Semestral${turnoSuffix}`,
         bg: "rgba(6,182,212,0.2)",
         text: "#67e8f9",
         border: "rgba(6,182,212,0.4)",
       };
     }
     return {
-      label: "Anual",
+      label: `Anual${turnoSuffix}`,
       bg: "rgba(148,163,184,0.15)",
       text: "#94a3b8",
       border: "rgba(148,163,184,0.3)",
@@ -340,16 +341,26 @@ export default function Planos() {
           disciplinasDaTurma = disciplinas;
         }
 
-        // Para cada disciplina específica da turma, busca o plano correspondente
+        // Para cada disciplina específica da turma, busca o plano correspondente isolando por turno
+        const turmaTurno = turmaObj?.turno ? String(turmaObj.turno).trim() : "";
         const resultados = await Promise.all(
           disciplinasDaTurma.map(async (disc) => {
             try {
               const res = await api.get("/avaliacoes", {
-                params: { disciplina: disc, bimestre: bimestreSelecionado, ano }
+                params: {
+                  disciplina: disc,
+                  bimestre: bimestreSelecionado,
+                  ano,
+                  turno: turmaTurno || undefined,
+                }
               });
               const planos = res.data || [];
               const normStr = (s) => String(s || "").trim().toUpperCase().replace(/\s+/g, " ");
-              const planoNoBanco = planos.find(p => normStr(p.turmas) === normStr(turmaNome));
+              const planoNoBanco = planos.find(
+                (p) =>
+                  normStr(p.turmas) === normStr(turmaNome) &&
+                  (!turmaTurno || !p.turno || normStr(p.turno) === normStr(turmaTurno))
+              );
               return {
                 disciplina: disc,
                 id: planoNoBanco?.id || null,
@@ -379,9 +390,16 @@ export default function Planos() {
   // Controle do Modo "Plano Detalhado" (abrir visualização/edição)
   const [modoEdicaoPlano, setModoEdicaoPlano] = useState(false);
   const [turmasDoPlanoAberto, setTurmasDoPlanoAberto] = useState([]); // Array p/ suportar lote
+  const [turmasDetalhesDoPlanoAberto, setTurmasDetalhesDoPlanoAberto] = useState([]); // [{ nome, turno }]
   
-  const abrirPlano = async (turmasArray, planoId, disciplinaParaAbrir) => {
+  const abrirPlano = async (turmasArray, planoId, disciplinaParaAbrir, turmasDetalhes = null) => {
     setTurmasDoPlanoAberto(turmasArray);
+    const turnoFallback = findTurmaByKeyOrId(turmaSelecionada)?.turno || null;
+    setTurmasDetalhesDoPlanoAberto(
+      Array.isArray(turmasDetalhes) && turmasDetalhes.length > 0
+        ? turmasDetalhes
+        : (turmasArray || []).map((nm) => ({ nome: nm, turno: turnoFallback }))
+    );
 
     // Se for um plano existente
     if (planoId) {
@@ -483,6 +501,7 @@ export default function Planos() {
         disciplina: disciplinaSelecionada,
         bimestre: bimestreSelecionado,
         turmas: turmasDoPlanoAberto,
+        turmas_detalhes: turmasDetalhesDoPlanoAberto,
         turno: turmaObj?.turno || null,
         ano: new Date().getFullYear(),
         nome_codigo: "Plano-" + Math.floor(Math.random() * 10000),
@@ -520,15 +539,17 @@ export default function Planos() {
 
   const abrirPlanoDisc = (disc, planoId) => {
     setDisciplinaSelecionada(disc);
-    // Se multi-turma ativo: usa o array completo; senão: somente a turma principal
-    const turmasParaAbrir = modoMultiTurma && turmasSelecionadas.length > 1
+    // Se multi-turma ativo: usa o array completo com o turno de cada turma; senão: somente a turma principal
+    const usarMulti = modoMultiTurma && turmasSelecionadas.length > 1;
+    const turmasDetalhes = usarMulti
       ? turmasSelecionadas.map(id => {
           const obj = findTurmaByKeyOrId(id);
-          return obj?.nome || id;
+          return { nome: obj?.nome || id, turno: obj?.turno || null };
         })
-      : [turmaNomeSelecionada];
+      : [{ nome: turmaNomeSelecionada, turno: findTurmaByKeyOrId(turmaSelecionada)?.turno || null }];
+    const turmasParaAbrir = turmasDetalhes.map(td => td.nome);
     // Passa a disciplina como terceiro argumento para respeitar exceções de governança
-    abrirPlano(turmasParaAbrir, planoId, disc);
+    abrirPlano(turmasParaAbrir, planoId, disc, turmasDetalhes);
   };
 
   const handleExcluirPlano = async () => {
@@ -1618,6 +1639,7 @@ export default function Planos() {
                       disciplina: disciplinaSelecionada,
                       bimestre: bimestreSelecionado,
                       turmas: turmasDoPlanoAberto,
+                      turmas_detalhes: turmasDetalhesDoPlanoAberto,
                       turno: turmaObj?.turno || null,
                       ano: new Date().getFullYear(),
                       nome_codigo: nomeCodigo,
@@ -2302,6 +2324,7 @@ export default function Planos() {
                       disciplina: disciplinaSelecionada,
                       bimestre: bimestreSelecionado,
                       turmas: turmasDoPlanoAberto,
+                      turmas_detalhes: turmasDetalhesDoPlanoAberto,
                       turno: turmaObj?.turno || null,
                       ano: new Date().getFullYear(),
                       nome_codigo: nomeCodigo,

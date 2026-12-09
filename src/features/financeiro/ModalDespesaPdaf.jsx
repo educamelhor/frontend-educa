@@ -339,6 +339,7 @@ export default function ModalDespesaPdaf({
 
   const sessaoInicializadaRef = useRef(null);
   const ultimaAssinaturaAnalisadaRef = useRef("");
+  const sessaoRecemInicializadaRef = useRef(false);
   const inputOsRef = useRef(null);
   const inputNfRef = useRef(null);
   const inputCpRef = useRef(null);
@@ -663,6 +664,13 @@ export default function ModalDespesaPdaf({
   useEffect(() => {
     if (!aberto) {
       sessaoInicializadaRef.current = null;
+      // Limpa os arquivos do dossiê ao fechar: evita que anexos da compra recém-salva
+      // fiquem "presos" no estado e disparem falso alerta de duplicidade na próxima abertura.
+      setOsFiles([]);
+      setNfFiles([]);
+      setCpFiles([]);
+      setResultadoExtracao(null);
+      ultimaAssinaturaAnalisadaRef.current = "";
       setModalDivergenciaTri(null);
       setModalDuplicidade(null);
       setModalRateioSaldo(null);
@@ -683,6 +691,9 @@ export default function ModalDespesaPdaf({
       return;
     }
     sessaoInicializadaRef.current = chaveSessao;
+    // Nesta mesma renderização o efeito de auto-análise ainda enxerga os arquivos antigos
+    // (os setState abaixo só valem na próxima renderização) — sinaliza para ele ignorar.
+    sessaoRecemInicializadaRef.current = true;
 
     const opcoesComSaldo = opcoesFonte.filter(
       (o) =>
@@ -1037,6 +1048,10 @@ export default function ModalDespesaPdaf({
   // Disparo automático quando o usuário completa os 3 cards num novo lançamento
   useEffect(() => {
     if (!aberto || despesaEdicao || analisando) return;
+    if (sessaoRecemInicializadaRef.current) {
+      sessaoRecemInicializadaRef.current = false;
+      return;
+    }
     if (osFiles.length > 0 && nfFiles.length > 0 && cpFiles.length > 0) {
       const sig = assinaturaArquivos(osFiles, nfFiles, cpFiles);
       if (sig !== ultimaAssinaturaAnalisadaRef.current) {

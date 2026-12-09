@@ -448,6 +448,10 @@ export default function AgenteNotas() {
   const traduzirErroAgente = (msg) => {
     if (!msg) return 'O agente encontrou um erro no EDUCADF. Tente novamente.';
     const m = msg.toLowerCase();
+    if (m.includes('estrutura_diario'))
+      return `📘 ${msg.replace(/^.*ESTRUTURA_DIARIO:\s*/i, '')} Este diário tem um formato diferente no EDUCADF (não é congestionamento). Informe ao suporte Educa.Melhor com este print.`;
+    if (m.includes('professor_nao_vinculado'))
+      return `👤 ${msg.replace(/^.*PROFESSOR_NAO_VINCULADO:\s*/i, '')}`;
     if (m.includes('diario_fechado') || m.includes('diário fechado') || m.includes('já está fechado'))
       return '🔒 O Diário deste bimestre já está FECHADO no EDUCADF. Peça a reabertura à direção/secretaria no próprio EDUCADF e tente novamente.';
     if (m.includes('portal instável. tentativa'))

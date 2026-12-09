@@ -231,3 +231,58 @@ export async function abrirDocumentoDossiePdaf(
     throw err;
   }
 }
+
+/**
+ * Abre em nova aba UM único PDF com todos os arquivos de um mesmo card do dossiê
+ * (ex.: várias Notas Fiscais da mesma compra), mesclados no backend.
+ */
+export async function abrirDossieMescladoPdaf(
+  apiClient,
+  docIds = [],
+  { escolaId = null, isCre = false } = {}
+) {
+  const novaAba = window.open("", "_blank");
+  if (novaAba) {
+    try {
+      novaAba.opener = null;
+      novaAba.document.title = "Unindo documentos do dossiê...";
+      novaAba.document.body.innerHTML =
+        '<div style="font-family:system-ui,sans-serif;padding:32px;color:#334155;font-size:14px;">Unindo os arquivos em um único PDF...</div>';
+    } catch {
+      // ignore
+    }
+  }
+  const endpoint = isCre
+    ? `/api/cre/uniag/escolas/${escolaId}/documentos-mesclados`
+    : `/api/financeiro/pdaf/documentos-mesclados`;
+  try {
+    const resp = await apiClient.get(endpoint, {
+      params: { ids: docIds.join(",") },
+      responseType: "blob",
+      timeout: 90000,
+    });
+    const blob = new Blob([resp.data], { type: "application/pdf" });
+    const blobUrl = URL.createObjectURL(blob);
+    if (novaAba) novaAba.location.href = blobUrl;
+    else window.open(blobUrl, "_blank");
+  } catch (err) {
+    if (novaAba) {
+      try {
+        novaAba.close();
+      } catch {
+        // ignore
+      }
+    }
+    // Respostas de erro chegam como Blob: converte para JSON legível
+    const d = err?.response?.data;
+    if (d instanceof Blob) {
+      try {
+        const j = JSON.parse(await d.text());
+        if (j?.message) err.response.data = j;
+      } catch {
+        // ignore
+      }
+    }
+    throw err;
+  }
+}

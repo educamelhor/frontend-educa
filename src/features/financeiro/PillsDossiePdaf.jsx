@@ -7,7 +7,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { toast } from "react-hot-toast";
 import api from "../../services/api";
-import { abrirDocumentoDossiePdaf } from "./financeiroUtils";
+import { abrirDocumentoDossiePdaf, abrirDossieMescladoPdaf } from "./financeiroUtils";
 
 const TIPOS_META = [
   {
@@ -62,6 +62,24 @@ export default function PillsDossiePdaf({
     }
   }
 
+  async function handleAbrirMesclado(docs, codigo) {
+    setMenuAbertoTipo(null);
+    setAbrindoId(`MESCLA_${codigo}`);
+    try {
+      await abrirDossieMescladoPdaf(
+        api,
+        docs.map((d) => d.id),
+        { escolaId, isCre }
+      );
+    } catch (err) {
+      toast.error(
+        err?.response?.data?.message || "Não foi possível unir os documentos."
+      );
+    } finally {
+      setAbrindoId(null);
+    }
+  }
+
   const listaDocs = Array.isArray(documentos) ? documentos : [];
 
   return (
@@ -94,7 +112,9 @@ export default function PillsDossiePdaf({
           );
         }
 
-        const carregandoEste = doTipo.some((d) => d.id === abrindoId);
+        const carregandoEste =
+          doTipo.some((d) => d.id === abrindoId) ||
+          abrindoId === `MESCLA_${meta.codigo}`;
 
         return (
           <div key={meta.codigo} className="relative inline-block">
@@ -105,15 +125,14 @@ export default function PillsDossiePdaf({
                 if (doTipo.length === 1) {
                   handleAbrirDoc(doTipo[0]);
                 } else {
-                  setMenuAbertoTipo((prev) =>
-                    prev === meta.codigo ? null : meta.codigo
-                  );
+                  // Vários arquivos no mesmo card: abre UM único PDF mesclado (ordem de envio)
+                  handleAbrirMesclado(doTipo, meta.codigo);
                 }
               }}
               title={
                 doTipo.length === 1
                   ? `Abrir ${meta.titulo}: ${doTipo[0].nome_original}`
-                  : `${meta.titulo} (${doTipo.length} arquivos anexados — clique para escolher)`
+                  : `${meta.titulo}: ${doTipo.length} arquivos — abre todos unidos em um único PDF`
               }
               className="px-1.5 py-0.5 rounded text-[10px] font-extrabold tracking-tight border bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-600 hover:text-white transition cursor-pointer disabled:opacity-50"
             >

@@ -59,7 +59,7 @@ const STATUS_META = {
     badge: "bg-blue-100 text-blue-800 border-blue-300",
   },
   EM_ANALISE: {
-    label: "Em análise UNIAG",
+    label: "UNIAG analisando...",
     dot: "bg-indigo-500",
     badge: "bg-indigo-100 text-indigo-800 border-indigo-300",
   },
@@ -74,9 +74,9 @@ const STATUS_META = {
     badge: "bg-emerald-100 text-emerald-800 border-emerald-300",
   },
   CONFERIDO_UNIAG: {
-    label: "Conferido pela UNIAG",
-    dot: "bg-teal-500",
-    badge: "bg-teal-100 text-teal-900 border-teal-300",
+    label: "UNIAG analisando...",
+    dot: "bg-indigo-500",
+    badge: "bg-indigo-100 text-indigo-800 border-indigo-300",
   },
 };
 
@@ -140,6 +140,8 @@ export default function PdafPage() {
   const [observacoesEscola, setObservacoesEscola] = useState("");
   const [enviandoUniag, setEnviandoUniag] = useState(false);
   const [baixandoPlanilha, setBaixandoPlanilha] = useState(false);
+  const [confirmarRetomadaEdicao, setConfirmarRetomadaEdicao] = useState(false);
+  const [reabrindoTrimestre, setReabrindoTrimestre] = useState(false);
 
   const carregarPdaf = useCallback(
     async (ano = exercicio) => {
@@ -387,23 +389,28 @@ export default function PdafPage() {
     }
   }
 
-  async function handleReabrirTrimestre() {
+  async function handleConfirmarReabrirTrimestre() {
     if (!trimestreSelecionado) return;
-    if (
-      !window.confirm(
-        `Deseja reabrir a edição do ${trimestreSelecionado}º Trimestre?`
-      )
-    )
-      return;
+    setReabrindoTrimestre(true);
     try {
       await api.post(
         `/api/financeiro/pdaf/trimestres/${trimestreSelecionado}/reabrir`,
         { exercicio }
       );
-      toast.success("Trimestre reaberto para ajustes.");
+      setConfirmarRetomadaEdicao(false);
+      toast.success("Edição retomada para ajustes.");
       await carregarPdaf(exercicio);
     } catch (err) {
-      toast.error(err?.response?.data?.message || "Erro ao reabrir trimestre.");
+      setConfirmarRetomadaEdicao(false);
+      await carregarPdaf(exercicio);
+      setErroExclusaoRp({
+        titulo: "Retomada de Edição Bloqueada",
+        mensagem:
+          err?.response?.data?.message ||
+          "A UNIAG já iniciou a análise deste trimestre ou há um trimestre posterior em conferência.",
+      });
+    } finally {
+      setReabrindoTrimestre(false);
     }
   }
 
@@ -2100,13 +2107,60 @@ export default function PdafPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3">
-                  {dadosTri.status === "ENVIADO_UNIAG" && (
+                  {dadosTri.status === "ENVIADO_UNIAG" &&
+                    dadosTri.pode_retomar_edicao !== false && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmarRetomadaEdicao(true)}
+                        title="A UNIAG ainda não iniciou oficialmente a conferência deste trimestre"
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-slate-700 bg-slate-100 border border-slate-300 hover:bg-slate-200 transition cursor-pointer"
+                      >
+                        <LockOpenIcon className="w-4 h-4 text-slate-600" />
+                        Retomar Edição
+                      </button>
+                    )}
+
+                  {dadosTri.status === "ENVIADO_UNIAG" &&
+                    dadosTri.pode_retomar_edicao === false && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setErroExclusaoRp({
+                            titulo: "Proteção do Saldo Reprogramado",
+                            mensagem:
+                              dadosTri.motivo_bloqueio_retomada ||
+                              "Não é possível retomar a edição deste trimestre porque um trimestre posterior já foi enviado à UNIAG.",
+                          })
+                        }
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold text-amber-900 bg-amber-50 border border-amber-300 cursor-pointer"
+                      >
+                        <LockClosedIcon className="w-4 h-4 text-amber-700" />
+                        Bloqueado (Trimestre Seguinte Enviado)
+                      </button>
+                    )}
+
+                  {(dadosTri.status === "EM_ANALISE" ||
+                    dadosTri.status === "CONFERIDO_UNIAG") && (
                     <button
                       type="button"
-                      onClick={handleReabrirTrimestre}
-                      className="px-4 py-2.5 rounded-xl text-sm font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 cursor-pointer"
+                      disabled
+                      title="A servidora responsável da UNIAG já iniciou oficialmente a análise. A edição só será reaberta caso retorne em diligência."
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold uppercase tracking-wide text-indigo-900 bg-indigo-100 border border-indigo-300 opacity-95 cursor-not-allowed select-none"
                     >
-                      Retomar Edição
+                      <LockClosedIcon className="w-4 h-4 text-indigo-700" />
+                      UNIAG ANALISANDO...
+                    </button>
+                  )}
+
+                  {dadosTri.status === "VALIDADO_SEI" && (
+                    <button
+                      type="button"
+                      disabled
+                      title="Prestação de contas validada pela Chefia da UNIAG para o SEI-GDF."
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold uppercase tracking-wide text-emerald-900 bg-emerald-100 border border-emerald-300 opacity-95 cursor-not-allowed select-none"
+                    >
+                      <CheckCircleIcon className="w-4 h-4 text-emerald-700" />
+                      VALIDADO PELA UNIAG (SEI)
                     </button>
                   )}
 
@@ -2120,6 +2174,8 @@ export default function PdafPage() {
                       <PaperAirplaneIcon className="w-4 h-4" />
                       {enviandoUniag
                         ? "Enviando à UNIAG..."
+                        : dadosTri.status === "EM_DILIGENCIA"
+                        ? `Reenviar ${trimestreSelecionado}º Trimestre Corrigido à UNIAG`
                         : `Enviar ${trimestreSelecionado}º Trimestre para Pré-Análise UNIAG`}
                     </button>
                   )}
@@ -2251,6 +2307,67 @@ export default function PdafPage() {
                   className="px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-rose-600 hover:bg-rose-700 shadow-sm cursor-pointer"
                 >
                   Confirmar Remoção
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mini-Modal Prêmium — Confirmação de Retomada de Edição (Regra 1: antes do recebimento oficial da UNIAG) */}
+      {confirmarRetomadaEdicao && (
+        <div className="fixed inset-0 z-[72] flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+            <div className="px-5 py-4 bg-gradient-to-r from-blue-950 via-blue-900 to-indigo-900 text-white flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+                  <LockOpenIcon className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <span className="block text-[10px] font-extrabold uppercase tracking-wider text-blue-200">
+                    Custódia Pré-Análise • {trimestreSelecionado}º Trimestre/{exercicio}
+                  </span>
+                  <h3 className="text-base font-extrabold leading-tight">
+                    Retomar Edição do Trimestre?
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmarRetomadaEdicao(false)}
+                className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+              >
+                <XMarkIcon className="w-4 h-4 text-white" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                Como a servidora responsável da <strong>UNIAG</strong> ainda não iniciou oficialmente a conferência, você pode reabrir o{" "}
+                <strong>
+                  {trimestreSelecionado}º Trimestre/{exercicio}
+                </strong>{" "}
+                para realizar ajustes.
+              </p>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                Enquanto estiver em edição, o trimestre sai da fila de análise da Regional. Ao concluir os ajustes, clique novamente em{" "}
+                <strong>Enviar para Pré-Análise UNIAG</strong>.
+              </p>
+              <div className="flex items-center justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={reabrindoTrimestre}
+                  onClick={() => setConfirmarRetomadaEdicao(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 cursor-pointer"
+                >
+                  Manter Enviado
+                </button>
+                <button
+                  type="button"
+                  disabled={reabrindoTrimestre}
+                  onClick={handleConfirmarReabrirTrimestre}
+                  className="px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-blue-900 hover:bg-blue-950 disabled:opacity-50 shadow-sm cursor-pointer"
+                >
+                  {reabrindoTrimestre ? "Reabrindo..." : "Sim, Retomar Edição"}
                 </button>
               </div>
             </div>

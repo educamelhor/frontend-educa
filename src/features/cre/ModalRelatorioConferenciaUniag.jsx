@@ -19,6 +19,7 @@ import {
   DocumentMagnifyingGlassIcon,
   ClipboardDocumentCheckIcon,
   ArrowUturnLeftIcon,
+  LockClosedIcon,
 } from "@heroicons/react/24/outline";
 import { formatBRL, formatDataBR } from "../financeiro/financeiroUtils";
 import PillsDossiePdaf from "../financeiro/PillsDossiePdaf";
@@ -31,6 +32,8 @@ export default function ModalRelatorioConferenciaUniag({
   trimestre = 1,
   exercicio,
   onAplicarMinutaNoParecer,
+  onReceberParaAnalise,
+  recebendoAnalise = false,
 }) {
   if (!aberto) return null;
 
@@ -96,6 +99,43 @@ export default function ModalRelatorioConferenciaUniag({
           {carregando || !triData || !rel ? (
             <div className="py-14 text-center text-sm font-semibold text-slate-500">
               Executando varredura completa do trimestre (Portarias DODF, Carimbos de NF, Valores e Dossiê)...
+            </div>
+          ) : triData.status === "ENVIADO_UNIAG" ? (
+            <div className="rounded-2xl border-2 border-indigo-300 bg-indigo-50/70 p-6 text-center space-y-4">
+              <div className="mx-auto w-12 h-12 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-md">
+                <LockClosedIcon className="w-6 h-6" />
+              </div>
+              <div className="space-y-1.5 max-w-xl mx-auto">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-indigo-700">
+                  Custódia Oficial de Prestação de Contas
+                </div>
+                <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
+                  Receber Oficialmente o {trimestre}º Trimestre/{exercicio} para Análise
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  A escola/contabilidade enviou este trimestre, mas nenhuma servidora da UNIAG assumiu oficialmente a conferência ainda (o botão <strong>Retomar Edição</strong> segue disponível para o contador). Ao confirmar o recebimento abaixo, o trimestre passa imediatamente para <strong>“UNIAG ANALISANDO...”</strong>, bloqueando edições externas durante toda a sua auditoria.
+                </p>
+              </div>
+              <div className="pt-1 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={onFechar}
+                  className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Agora Não
+                </button>
+                <button
+                  type="button"
+                  disabled={recebendoAnalise}
+                  onClick={() => onReceberParaAnalise && onReceberParaAnalise()}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 text-white text-xs sm:text-sm font-extrabold shadow-md transition cursor-pointer"
+                >
+                  <LockClosedIcon className="w-4 h-4" />
+                  {recebendoAnalise
+                    ? "Registrando Recebimento..."
+                    : "Receber Oficialmente e Abrir Relatório"}
+                </button>
+              </div>
             </div>
           ) : (
             <>

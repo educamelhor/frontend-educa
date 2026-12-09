@@ -24,6 +24,7 @@ import {
   EyeIcon,
   UserGroupIcon,
   LockOpenIcon,
+  LockClosedIcon,
   DocumentMagnifyingGlassIcon,
   DocumentTextIcon,
 } from "@heroicons/react/24/outline";
@@ -727,9 +728,15 @@ export default function CreUniagPage() {
 
                       <button
                         type="button"
+                        disabled={statusAtualTri === "ENVIADO_UNIAG"}
                         onClick={() => setAbaAtiva("portarias")}
-                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold border-2 transition cursor-pointer ${
-                          abaAtiva === "portarias"
+                        title={
+                          statusAtualTri === "ENVIADO_UNIAG"
+                            ? "Clique em Receber Oficialmente abaixo para travar edições externas e iniciar a conferência"
+                            : undefined
+                        }
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold border-2 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                          abaAtiva === "portarias" && statusAtualTri !== "ENVIADO_UNIAG"
                             ? "border-violet-700 bg-violet-700 text-white shadow-xs"
                             : "border-violet-400 bg-violet-50 text-violet-800 hover:bg-violet-100"
                         }`}
@@ -739,9 +746,15 @@ export default function CreUniagPage() {
 
                       <button
                         type="button"
+                        disabled={statusAtualTri === "ENVIADO_UNIAG"}
                         onClick={() => setAbaAtiva("despesas")}
-                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold border-2 transition cursor-pointer ${
-                          abaAtiva === "despesas"
+                        title={
+                          statusAtualTri === "ENVIADO_UNIAG"
+                            ? "Clique em Receber Oficialmente abaixo para travar edições externas e iniciar a conferência"
+                            : undefined
+                        }
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold border-2 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                          abaAtiva === "despesas" && statusAtualTri !== "ENVIADO_UNIAG"
                             ? "border-violet-700 bg-violet-700 text-white shadow-xs"
                             : "border-violet-400 bg-violet-50 text-violet-800 hover:bg-violet-100"
                         }`}
@@ -751,9 +764,15 @@ export default function CreUniagPage() {
 
                       <button
                         type="button"
+                        disabled={statusAtualTri === "ENVIADO_UNIAG"}
                         onClick={() => setAbaAtiva("parecer")}
-                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold border-2 transition cursor-pointer ${
-                          abaAtiva === "parecer"
+                        title={
+                          statusAtualTri === "ENVIADO_UNIAG"
+                            ? "Clique em Receber Oficialmente abaixo para travar edições externas e iniciar a conferência"
+                            : undefined
+                        }
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold border-2 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                          abaAtiva === "parecer" && statusAtualTri !== "ENVIADO_UNIAG"
                             ? "border-emerald-700 bg-emerald-600 text-white shadow-xs"
                             : "border-emerald-500 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
                         }`}
@@ -844,8 +863,43 @@ export default function CreUniagPage() {
                     </div>
                   </div>
 
+                  {/* ── GATE DE CUSTÓDIA OFICIAL (REGRA 1 -> REGRA 2) ── */}
+                  {statusAtualTri === "ENVIADO_UNIAG" && (
+                    <div className="rounded-2xl border-2 border-indigo-300 bg-gradient-to-br from-indigo-50 via-white to-violet-50 p-6 text-center space-y-4 shadow-xs">
+                      <div className="mx-auto w-12 h-12 rounded-2xl bg-indigo-700 text-white flex items-center justify-center shadow-md">
+                        <LockClosedIcon className="w-6 h-6" />
+                      </div>
+                      <div className="max-w-2xl mx-auto space-y-1.5">
+                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-700">
+                          Remessa Pronta na Fila • Aguardando Recebimento Oficial da UNIAG
+                        </div>
+                        <h3 className="text-lg font-extrabold text-slate-900">
+                          Receber Oficialmente o {trimestreSelecionado}º Trimestre/{exercicio} para Conferência
+                        </h3>
+                        <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                          Enquanto não recebido oficialmente, o escritório contábil/escola ainda pode acionar{" "}
+                          <strong>“Retomar Edição”</strong> para ajustes pontuais. Ao clicar abaixo, o sistema registra o início oficial da sua conferência, muda o botão da escola para{" "}
+                          <strong>“🔒 UNIAG ANALISANDO...”</strong> (bloqueando alterações externas) e libera as abas de Portarias, Despesas, Dossiê e Parecer Pré-SEI.
+                        </p>
+                      </div>
+                      <div>
+                        <button
+                          type="button"
+                          disabled={salvandoParecer}
+                          onClick={() => handleRegistrarDecisaoUniag("EM_ANALISE")}
+                          className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 text-white text-xs sm:text-sm font-extrabold shadow-md transition cursor-pointer"
+                        >
+                          <LockClosedIcon className="w-4 h-4" />
+                          {salvandoParecer
+                            ? "Registrando Recebimento..."
+                            : `Receber Oficialmente ${trimestreSelecionado}º Trimestre p/ Análise`}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* ── ABA 1: PORTARIAS & RENDIMENTOS (ESPELHO SOMENTE-LEITURA) ── */}
-                  {abaAtiva === "portarias" && (
+                  {statusAtualTri !== "ENVIADO_UNIAG" && abaAtiva === "portarias" && (
                     <div className="space-y-6">
                       {/* Ordinário */}
                       <div className="space-y-2">
@@ -1105,7 +1159,7 @@ export default function CreUniagPage() {
                   )}
 
                   {/* ── ABA 2: RELAÇÃO DE DESPESAS REALIZADAS ── */}
-                  {abaAtiva === "despesas" && (
+                  {statusAtualTri !== "ENVIADO_UNIAG" && abaAtiva === "despesas" && (
                     <div className="overflow-x-auto">
                       <table className="w-full text-left border-collapse min-w-[1120px] text-xs sm:text-sm">
                         <thead>
@@ -1190,7 +1244,7 @@ export default function CreUniagPage() {
                   )}
 
                   {/* ── ABA 3: PARECER PRÉ-SEI DA UNIAG & PLANILHA OFICIAL (.XLSX) ── */}
-                  {abaAtiva === "parecer" && (
+                  {statusAtualTri !== "ENVIADO_UNIAG" && abaAtiva === "parecer" && (
                     <div className="max-w-4xl mx-auto space-y-5">
                       {/* Observações enviadas pela Escola */}
                       {dadosTriEscola.prestacao && (
@@ -1535,6 +1589,8 @@ export default function CreUniagPage() {
         trimestre={trimestreSelecionado || 1}
         exercicio={exercicio}
         onAplicarMinutaNoParecer={handleAplicarMinutaConferencia}
+        onReceberParaAnalise={() => handleRegistrarDecisaoUniag("EM_ANALISE")}
+        recebendoAnalise={salvandoParecer}
       />
 
       {/* Modal Prêmium — Confirmação Institucional de Validação p/ SEI-GDF */}

@@ -34,6 +34,8 @@ import {
   isLancamentoPorTurnoUnicoLei,
   formatarCPF,
   getUsuarioLogadoRastreabilidade,
+  formatarRotuloServidorSelect,
+  formatarResumoJornadaCurto,
 } from "./useAdministrativoData";
 
 export const SUBTIPOS_POR_TIPO = {
@@ -1008,11 +1010,10 @@ export default function ModalOcorrenciaAdmin({
                         : "border-emerald-400 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 bg-emerald-50/90"
                     }`}
                   >
-                    <option value="">— Selecione o profissional —</option>
+                    <option value="">— Selecione o profissional / matrícula —</option>
                     {servidores.map((s) => (
                       <option key={s.id} value={s.id}>
-                        {s.nome} • {s.cargo} (
-                        {s.acesso_sistema ? "Com Acesso" : "Sem Acesso / Interno"})
+                        {formatarRotuloServidorSelect(s)}
                       </option>
                     ))}
                   </select>
@@ -1031,12 +1032,20 @@ export default function ModalOcorrenciaAdmin({
                           .toUpperCase()}
                       </div>
                       <div>
-                        <div className="text-xs font-bold text-slate-800">
-                          {servidorAtual.nome}
+                        <div className="text-xs font-bold text-slate-800 flex flex-wrap items-center gap-1.5">
+                          <span>{servidorAtual.nome}</span>
+                          {servidorAtual.duplo_vinculo_cpf && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-100 text-indigo-800 border border-indigo-300">
+                              {servidorAtual.indice_vinculo_cpf}º Vínculo • Total {servidorAtual.carga_horaria_total_cpf}
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          {servidorAtual.cargo} • CPF:{" "}
-                          {formatarCPF(servidorAtual.cpf)} •{" "}
+                          {servidorAtual.cargo} • Mat:{" "}
+                          <strong className="font-mono text-slate-700">
+                            {servidorAtual.matricula || "—"}
+                          </strong>{" "}
+                          • CPF: {formatarCPF(servidorAtual.cpf)} •{" "}
                           <strong>{servidorAtual.carga_horaria || "40h"}</strong>{" "}
                           (
                           {turnosServidorAtual?.unicoTurno
@@ -1902,11 +1911,16 @@ export default function ModalOcorrenciaAdmin({
                                 className="h-4 w-4 rounded border-slate-300 text-purple-700 focus:ring-purple-500 cursor-pointer flex-shrink-0"
                               />
                               <div className="min-w-0">
-                                <div className="text-xs font-bold text-slate-800 truncate">
-                                  {srv.nome}
+                                <div className="text-xs font-bold text-slate-800 truncate flex items-center gap-1.5">
+                                  <span className="truncate">{srv.nome}</span>
+                                  {srv.duplo_vinculo_cpf && (
+                                    <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-indigo-100 text-indigo-800 border border-indigo-200 flex-shrink-0">
+                                      {srv.indice_vinculo_cpf}º Vínculo
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="text-[11px] text-slate-500 truncate">
-                                  {srv.cargo} • Turno: {srv.turno || "Integral"}
+                                  Mat: {srv.matricula || "—"} • {formatarResumoJornadaCurto(srv)} • {srv.cargo}
                                 </div>
                               </div>
                             </div>

@@ -54,6 +54,10 @@ import {
   resolverTurnosFolhaSEEDF,
   formatarCPF,
   limparCPF,
+  normalizarMatriculaReal,
+  obterMatriculaRealExibicao,
+  formatarResumoJornadaCurto,
+  compararServidoresOrdenacao,
 } from "./useAdministrativoData";
 import brasaoDfImg from "./brasao-df.png";
 
@@ -416,14 +420,114 @@ export default function ServidoresTab({
           (s.empresa || "").toLowerCase().includes(q)
         );
       })
-      .sort((a, b) =>
-        String(a.nome || "")
-          .trim()
-          .localeCompare(String(b.nome || "").trim(), "pt-BR", {
-            sensitivity: "base",
-          })
-      );
+      .sort(compararServidoresOrdenacao);
   }, [servidores, filtroStatus, filtroCategoria, filtroVinculo, filtroAcesso, busca]);
+
+  // Detecta em tempo real se o CPF digitado no modal já pertence a outro(s) vínculo(s) na escola (Duplo Vínculo / 60h)
+  const vinculosExistentesMesmoCpf = useMemo(() => {
+    const cpfForm = limparCPF(form.cpf);
+    if (!cpfForm || cpfForm.length < 11) return [];
+    return servidores.filter(
+      (s) => s.id !== form.id && limparCPF(s.cpf) === cpfForm
+    );
+  }, [servidores, form.cpf, form.id]);
+
+  // Monta sugestão inteligente de 2ª Matrícula (ex: se 1º vínculo é 40h Mat/Vesp -> sugere 20h Noturno p/ totalizar 60h)
+  const montarFormularioSegundaMatricula = (srvBase) => {
+    const { cargo_catalogo_id, subcargo } = inferirDadosCatalogoServidor(srvBase);
+    const turnosBase = resolverTurnosFolhaSEEDF(srvBase);
+    const chBaseNum = parseInt(String(srvBase.carga_horaria || "40"), 10) || 40;
+
+    let chSugerida = "20h";
+    let turnoSugerido = "Noturno";
+    let turnoUnicoSugerido = true;
+
+    if (chBaseNum >= 40) {
+      chSugerida = "20h";
+      turnoUnicoSugerido = true;
+      if (turnosBase.esq === "Matutino" && turnosBase.dir === "Noturno") {
+        turnoSugerido = "Vespertino";
+      } else if (turnosBase.esq === "Vespertino" && turnosBase.dir === "Noturno") {
+        turnoSugerido = "Matutino";
+      } else {
+        turnoSugerido = "Noturno";
+      }
+    } else {
+      // Se o 1º vínculo é 20h Noturno, sugere 40h Diurno (ou 20h Matutino se 1º for Matutino/Vespertino)
+      if (turnosBase.esq === "Noturno") {
+        chSugerida = "40h";
+        turnoSugerido = "Integral";
+        turnoUnicoSugerido = false;
+      } else if (turnosBase.esq === "Matutino") {
+        chSugerida = "20h";
+        turnoSugerido = "Vespertino";
+        turnoUnicoSugerido = true;
+      } else {
+        chSugerida = "20h";
+        turnoSugerido = "Noturno";
+        turnoUnicoSugerido = true;
+      }
+    }
+
+    const etapaBase = String(srvBase.etapa_titulacao || "PQ4");
+    const etapaSugerida =
+      chSugerida === "20h"
+        ? etapaBase.replace(/^PQ/, "PV")
+        : etapaBase.replace(/^PV/, "PQ");
+
+    const vinculoSugerido =
+      srvBase.categoria === "professor"
+        ? srvBase.vinculo === "temporario"
+          ? "temporario"
+          : "efetivo"
+        : srvBase.vinculo || "efetivo";
+
+    const catalogoSugerido =
+      srvBase.categoria === "professor"
+        ? vinculoSugerido === "temporario"
+          ? "peb_temporario"
+          : "peb_efetivo"
+        : cargo_catalogo_id || "";
+
+    return {
+      id: null,
+      nome: srvBase.nome || "",
+      cpf: formatarCPF(srvBase.cpf) === "—" ? "" : formatarCPF(srvBase.cpf),
+      matricula: "",
+      cargo: srvBase.cargo || "Professor(a) Regente",
+      cargo_catalogo_id: catalogoSugerido,
+      subcargo: subcargo || "",
+      funcao_gratificada: "",
+      padrao_carreira: srvBase.padrao_carreira || "25",
+      etapa_titulacao: etapaSugerida || (chSugerida === "20h" ? "PV4" : "PQ4"),
+      categoria: srvBase.categoria || "professor",
+      vinculo: vinculoSugerido,
+      empresa: srvBase.empresa || "SEEDF",
+      carga_horaria: chSugerida,
+      turno: turnoSugerido,
+      turno_unico: turnoUnicoSugerido,
+      setor: srvBase.setor || "",
+      exibir_lotacao_folha: Boolean(srvBase.exibir_lotacao_folha),
+      horario_trabalho: getHorarioPadraoPorTurno(turnoSugerido),
+      cpip_turno: turnoUnicoSugerido ? turnoSugerido : "Vespertino",
+      cpip_dias: [],
+      cpip_turnos_por_dia: {},
+      telefone: srvBase.telefone || "",
+      email: srvBase.email || "",
+      acesso_sistema: Boolean(srvBase.acesso_sistema),
+      funcao_sistema: srvBase.funcao_sistema || srvBase.categoria || "professor",
+      duplo_vinculo: true,
+      ativo: true,
+      observacoes: "",
+    };
+  };
+
+  // Abrir modal já pré-preenchido para cadastrar 2ª Matrícula / Duplo Vínculo (ex: 40h Diurno + 20h Noturno = 60h)
+  const abrirNovaMatriculaDuploVinculo = (srvBase) => {
+    setServidorEditando(null);
+    setForm(montarFormularioSegundaMatricula(srvBase));
+    setModalFormAberto(true);
+  };
 
   // Abrir modal de Novo Servidor
   const abrirNovoServidor = () => {
@@ -547,9 +651,37 @@ export default function ServidoresTab({
       return;
     }
 
+    const isCriandoDuploVinculo =
+      !servidorEditando && vinculosExistentesMesmoCpf.length > 0;
+    const matNormalizada = normalizarMatriculaReal(form.matricula);
+
+    if (isCriandoDuploVinculo && !matNormalizada) {
+      toast.error(
+        "Para cadastrar uma 2ª matrícula no mesmo CPF (duplo vínculo / 60h), informe obrigatoriamente o nº real da Matrícula ou Contrato SIGEP."
+      );
+      return;
+    }
+
+    if (matNormalizada && limparCPF(form.cpf)) {
+      const duplicada = servidores.find(
+        (s) =>
+          s.id !== form.id &&
+          limparCPF(s.cpf) === limparCPF(form.cpf) &&
+          normalizarMatriculaReal(s.matricula) === matNormalizada
+      );
+      if (duplicada) {
+        toast.error(
+          `A matrícula "${form.matricula.trim()}" já está cadastrada para este CPF (${formatarResumoJornadaCurto(
+            duplicada
+          )}). Informe o número da 2ª matrícula/contrato.`
+        );
+        return;
+      }
+    }
+
     setSalvandoForm(true);
     try {
-      await onSalvarServidor({
+      const resp = await onSalvarServidor({
         ...form,
         nome: form.nome.trim(),
         cpf: limparCPF(form.cpf),
@@ -557,10 +689,19 @@ export default function ServidoresTab({
         matricula: form.matricula.trim() || `ADM-${Date.now().toString().slice(-4)}`,
         empresa: form.empresa.trim() || (form.vinculo === "terceirizado" ? "Empresa Terceirizada" : "SEEDF"),
         setor: form.setor.trim() || form.cargo.trim(),
+        duplo_vinculo: Boolean(form.duplo_vinculo) || isCriandoDuploVinculo,
       });
+
+      if (resp && resp.ok === false) {
+        toast.error(resp.message || "Não foi possível salvar este vínculo.");
+        return;
+      }
+
       toast.success(
         servidorEditando
           ? "Dados funcionais do servidor atualizados!"
+          : isCriandoDuploVinculo || resp?.mode === "created_duplo_vinculo"
+          ? "2ª Matrícula (Duplo Vínculo) cadastrada com sucesso! Folha de ponto independente liberada."
           : "Servidor / colaborador cadastrado com sucesso!"
       );
       setModalFormAberto(false);
@@ -919,19 +1060,35 @@ export default function ServidoresTab({
                             {iniciais}
                           </div>
                           <div>
-                            <button
-                              type="button"
-                              onClick={() => setDossieServidorId(srv.id)}
-                              className="font-bold text-slate-800 hover:text-blue-700 text-left transition flex items-center gap-1.5"
-                            >
-                              <span>{srv.nome}</span>
-                            </button>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setDossieServidorId(srv.id)}
+                                className="font-bold text-slate-800 hover:text-blue-700 text-left transition flex items-center gap-1.5"
+                              >
+                                <span>{srv.nome}</span>
+                              </button>
+                              {srv.duplo_vinculo_cpf && (
+                                <span
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-100 text-indigo-800 border border-indigo-300"
+                                  title={`Duplo Vínculo no mesmo CPF (${srv.total_vinculos_cpf} matrículas • Jornada somada: ${srv.carga_horaria_total_cpf})`}
+                                >
+                                  {srv.indice_vinculo_cpf}º Vínculo • {srv.carga_horaria_total_cpf}
+                                </span>
+                              )}
+                            </div>
                             <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 mt-0.5">
                               <span>CPF: {formatarCPF(srv.cpf)}</span>
                               {srv.matricula && (
                                 <>
                                   <span>•</span>
-                                  <span className="font-mono text-[11px] text-slate-600">
+                                  <span
+                                    className={`font-mono text-[11px] ${
+                                      srv.duplo_vinculo_cpf
+                                        ? "font-extrabold text-indigo-800 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-200"
+                                        : "text-slate-600"
+                                    }`}
+                                  >
                                     Mat: {srv.matricula}
                                   </span>
                                 </>
@@ -1119,10 +1276,22 @@ export default function ServidoresTab({
                             <span className="hidden xl:inline">Dossiê</span>
                           </button>
 
+                          {srv.cpf && srv.vinculo !== "terceirizado" && (
+                            <button
+                              type="button"
+                              onClick={() => abrirNovaMatriculaDuploVinculo(srv)}
+                              title="Cadastrar 2ª Matrícula / Duplo Vínculo no mesmo CPF (ex: 40h Diurno + 20h Noturno = 60h)"
+                              className="px-2 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200/80 text-[11px] font-extrabold transition flex items-center gap-1"
+                            >
+                              <PlusIcon className="h-3.5 w-3.5 stroke-[2.5]" />
+                              <span className="hidden 2xl:inline">2ª Matrícula</span>
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => abrirEditarServidor(srv)}
-                            title="Editar Dados Funcionais / Jornada"
+                            title="Editar Dados Funcionais / Jornada desta Matrícula"
                             className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white transition"
                           >
                             <PencilSquareIcon className="h-4 w-4" />
@@ -1196,10 +1365,14 @@ export default function ServidoresTab({
                 <h3 className="text-lg font-bold">
                   {servidorEditando
                     ? "Editar Dados Funcionais do Servidor"
+                    : vinculosExistentesMesmoCpf.length > 0
+                    ? "Cadastrar 2ª Matrícula / Duplo Vínculo (Mesmo CPF)"
                     : "Cadastrar Servidor / Colaborador / Terceirizado"}
                 </h3>
                 <p className="text-xs text-blue-200">
-                  Cadastre profissionais com ou sem acesso ao sistema para controle de ponto, abonos e ocorrências
+                  {!servidorEditando && vinculosExistentesMesmoCpf.length > 0
+                    ? "Emite Folha de Ponto, CPIP e controle de abonos 100% independentes para a nova matrícula (ex: 40h + 20h = 60h)"
+                    : "Cadastre profissionais com ou sem acesso ao sistema para controle de ponto, abonos e ocorrências"}
                 </p>
               </div>
               <button
@@ -1262,6 +1435,75 @@ export default function ServidoresTab({
                   />
                 </div>
               </div>
+
+              {/* Banner Inteligente de Duplo Vínculo quando o CPF já possui outra(s) matrícula(s) na escola */}
+              {vinculosExistentesMesmoCpf.length > 0 && (
+                <div className="p-3.5 rounded-xl bg-indigo-50/95 border-2 border-indigo-300 space-y-2.5 shadow-sm">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-indigo-700 text-white text-[10px] font-extrabold uppercase tracking-wider">
+                        Duplo Vínculo SEEDF (60h)
+                      </span>
+                      <span className="text-xs font-extrabold text-indigo-950">
+                        {servidorEditando
+                          ? `Este CPF possui ${vinculosExistentesMesmoCpf.length + 1} matrículas independentes nesta escola`
+                          : `CPF já cadastrado — configurando ${vinculosExistentesMesmoCpf.length + 1}ª matrícula independente`}
+                      </span>
+                    </div>
+
+                    {!servidorEditando && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const base = vinculosExistentesMesmoCpf[0];
+                          const sugerido = montarFormularioSegundaMatricula(base);
+                          setForm((prev) => ({
+                            ...sugerido,
+                            matricula: prev.matricula || "",
+                          }));
+                          toast.success(
+                            "Dados pessoais puxados e jornada complementar sugerida! Informe a 2ª Matrícula SIGEP."
+                          );
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-extrabold transition flex-shrink-0"
+                      >
+                        ✨ Preencher Dados & Jornada Complementar
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {vinculosExistentesMesmoCpf.map((v, i) => (
+                      <span
+                        key={v.id}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-indigo-200 text-[11px] font-bold text-slate-800"
+                      >
+                        <span className="text-indigo-700 font-extrabold">
+                          Vínculo existente {i + 1}:
+                        </span>
+                        <span>
+                          Mat.{" "}
+                          <strong>
+                            {obterMatriculaRealExibicao(v) || v.matricula || "—"}
+                          </strong>
+                        </span>
+                        <span>•</span>
+                        <span>{getVinculoLabel(v.vinculo)}</span>
+                        <span>•</span>
+                        <span className="text-emerald-800 font-extrabold">
+                          {formatarResumoJornadaCurto(v)}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+
+                  {!servidorEditando && (
+                    <p className="text-[11px] text-indigo-900 leading-snug">
+                      Informe abaixo o número da <strong>nova Matrícula / Contrato SIGEP</strong>, o vínculo (Efetivo ou Temporário) e a carga horária/turno deste vínculo (ex.: <strong>20h • Só Noturno</strong>). O login do professor permanece único pelo CPF e cada matrícula terá sua própria Folha de Frequência oficial.
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* Seletor 1: Categoria no Quadro, Vínculo Funcional e Matrícula */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1334,15 +1576,28 @@ export default function ServidoresTab({
                   </select>
                 </div>
 
-                <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-300/90">
+                <div
+                  className={`p-2.5 rounded-xl border ${
+                    !servidorEditando && vinculosExistentesMesmoCpf.length > 0
+                      ? "bg-indigo-50/90 border-indigo-400 ring-2 ring-indigo-200"
+                      : "bg-emerald-50/70 border-emerald-300/90"
+                  }`}
+                >
                   <label className="block text-xs font-bold uppercase text-emerald-950 mb-1">
-                    Matrícula / Contrato SIGEP
+                    {!servidorEditando && vinculosExistentesMesmoCpf.length > 0
+                      ? "2ª Matrícula / Contrato SIGEP *"
+                      : "Matrícula / Contrato SIGEP"}
                   </label>
                   <input
                     type="text"
+                    required={!servidorEditando && vinculosExistentesMesmoCpf.length > 0}
                     value={form.matricula}
                     onChange={(e) => setForm({ ...form, matricula: e.target.value })}
-                    placeholder="Ex: 0027596-4 ou TERC-04"
+                    placeholder={
+                      !servidorEditando && vinculosExistentesMesmoCpf.length > 0
+                        ? "Ex: 70606579 (Obrigatório p/ 2º vínculo)"
+                        : "Ex: 0027596-4 ou TERC-04"
+                    }
                     className="w-full rounded-xl border border-emerald-400 bg-emerald-50/90 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
                   />
                 </div>
@@ -2040,7 +2295,10 @@ export default function ServidoresTab({
                     Acesso ao Sistema EDUCA.MELHOR
                   </div>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Desmarque para servidores terceirizados ou operacionais que não fazem login no sistema, mas precisam constar na folha de ponto e controle de ocorrências.
+                    {!servidorEditando &&
+                    vinculosExistentesMesmoCpf.some((v) => v.acesso_sistema)
+                      ? "Login Único Unificado por CPF: este profissional já possui acesso ativo ao portal pedagógico. Esta 2ª matrícula gera exclusivamente a nova Folha de Ponto administrativa sem duplicar o usuário de login."
+                      : "Desmarque para servidores terceirizados ou operacionais que não fazem login no sistema, mas precisam constar na folha de ponto e controle de ocorrências."}
                   </p>
                 </div>
                 <label className="inline-flex items-center cursor-pointer mt-1">
@@ -2149,7 +2407,22 @@ export default function ServidoresTab({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                {dossieServidor.cpf && dossieServidor.vinculo !== "terceirizado" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const alvo = dossieServidor;
+                      setDossieServidorId(null);
+                      abrirNovaMatriculaDuploVinculo(alvo);
+                    }}
+                    className="px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/30 text-white text-xs font-bold transition flex items-center gap-1.5"
+                    title="Cadastrar outra matrícula/contrato para este mesmo CPF (ex: 40h + 20h = 60h)"
+                  >
+                    <PlusIcon className="h-4 w-4" />
+                    Nova Matrícula (60h)
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -2169,6 +2442,40 @@ export default function ServidoresTab({
                 </button>
               </div>
             </div>
+
+            {/* Alternador Rápido entre Matrículas quando o servidor possui Duplo Vínculo (60h) */}
+            {dossieServidor.duplo_vinculo_cpf && (() => {
+              const irmas = servidores.filter(
+                (s) => limparCPF(s.cpf) === limparCPF(dossieServidor.cpf)
+              );
+              if (irmas.length <= 1) return null;
+              return (
+                <div className="px-6 py-2.5 bg-indigo-50 border-b border-indigo-200 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-indigo-950">
+                    🔀 Múltiplos Vínculos deste CPF ({dossieServidor.carga_horaria_total_cpf} totais) — selecione a matrícula do prontuário:
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {irmas.map((ir) => {
+                      const ativa = ir.id === dossieServidor.id;
+                      return (
+                        <button
+                          key={ir.id}
+                          type="button"
+                          onClick={() => setDossieServidorId(ir.id)}
+                          className={`px-3 py-1 rounded-lg text-xs font-extrabold border transition ${
+                            ativa
+                              ? "bg-indigo-700 text-white border-indigo-800 shadow-sm"
+                              : "bg-white text-indigo-900 border-indigo-200 hover:bg-indigo-100"
+                          }`}
+                        >
+                          Mat. {ir.matricula || "—"} • {formatarResumoJornadaCurto(ir)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="p-6 space-y-6 max-h-[80vh] overflow-y-auto">
               {/* Termômetro de Abonos e Indicadores do Servidor */}
@@ -2476,9 +2783,13 @@ export default function ServidoresTab({
                         </span>
                       </div>
                       <div className="text-xs text-slate-500 mt-0.5">
-                        {srv.cargo || catMeta.label} • Vínculo:{" "}
+                        {srv.cargo || catMeta.label} • Matrícula:{" "}
+                        <strong className="text-slate-800 font-mono">
+                          {srv.matricula || "—"}
+                        </strong>{" "}
+                        • Vínculo:{" "}
                         <strong className="text-slate-700">
-                          {getVinculoLabel(srv.vinculo)}
+                          {getVinculoLabel(srv.vinculo)} ({srv.carga_horaria || "40h"})
                         </strong>{" "}
                         {srv.cpf ? `• CPF: ${formatarCPF(srv.cpf)}` : ""}
                       </div>

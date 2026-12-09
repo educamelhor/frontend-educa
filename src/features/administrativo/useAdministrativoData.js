@@ -684,6 +684,96 @@ export function formatarCPF(v) {
   return d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4");
 }
 
+// Identifica códigos provisórios gerados automaticamente pelo sistema (não são matrículas SIGEP reais)
+export function isMatriculaPlaceholder(m) {
+  const s = String(m || "").trim().toUpperCase();
+  if (!s) return true;
+  return /^(PROF|CAD|EQ|ADM|TERC)-\d+$/i.test(s);
+}
+
+// Normaliza matrícula/contrato SIGEP real para comparação anti-duplicidade (ex: "0216623-2" -> "2166232")
+export function normalizarMatriculaReal(m) {
+  const s = String(m || "").trim().toUpperCase();
+  if (!s || isMatriculaPlaceholder(s)) return "";
+  const limpo = s.replace(/[^A-Z0-9]/g, "");
+  if (!limpo) return "";
+  if (/^\d+$/.test(limpo)) {
+    return limpo.replace(/^0+/, "") || "0";
+  }
+  return limpo;
+}
+
+export function obterMatriculaRealExibicao(srv) {
+  const raw = String(srv?.matricula || "").trim();
+  if (!raw || isMatriculaPlaceholder(raw)) return "";
+  return raw;
+}
+
+export function formatarResumoJornadaCurto(srv = {}) {
+  const ch = srv?.carga_horaria || "40h";
+  const turnos = resolverTurnosFolhaSEEDF(srv);
+  const abrev = (t) => {
+    if (t === "Matutino") return "Mat";
+    if (t === "Vespertino") return "Vesp";
+    if (t === "Noturno") return "Not";
+    if (t === "Plantão 12x36") return "12x36";
+    return t || "";
+  };
+  if (turnos.unicoTurno || !turnos.dir) {
+    return `${ch} • ${turnos.esq || "Matutino"}`;
+  }
+  return `${ch} • ${abrev(turnos.esq)}/${abrev(turnos.dir)}`;
+}
+
+export function compararServidoresOrdenacao(a, b) {
+  const cmpNome = String(a?.nome || "")
+    .trim()
+    .localeCompare(String(b?.nome || "").trim(), "pt-BR", {
+      sensitivity: "base",
+    });
+  if (cmpNome !== 0) return cmpNome;
+
+  // Desempate determinístico para Duplo Vínculo (mesmo professor / mesmo CPF com 2 matrículas):
+  // 1) Ativo primeiro; 2) Efetivo antes de Temporário; 3) Maior C.H. (40h Diurno antes de 20h Noturno); 4) Matrícula
+  const ativoDiff = Number(Boolean(b?.ativo)) - Number(Boolean(a?.ativo));
+  if (ativoDiff !== 0) return ativoDiff;
+
+  const pesoVinc = (v) => (String(v || "").toLowerCase() === "efetivo" ? 0 : 1);
+  const vincDiff = pesoVinc(a?.vinculo) - pesoVinc(b?.vinculo);
+  if (vincDiff !== 0) return vincDiff;
+
+  const chA = parseInt(String(a?.carga_horaria || "40"), 10) || 0;
+  const chB = parseInt(String(b?.carga_horaria || "40"), 10) || 0;
+  if (chB !== chA) return chB - chA;
+
+  return String(a?.matricula || "").localeCompare(String(b?.matricula || ""), "pt-BR");
+}
+
+export function formatarRotuloServidorSelect(srv = {}) {
+  const matReal = obterMatriculaRealExibicao(srv);
+  const vincRaw = String(srv?.vinculo || "efetivo").toLowerCase();
+  const vincCurto = vincRaw.includes("tempor")
+    ? "Temporário"
+    : vincRaw === "terceirizado"
+    ? "Terceirizado"
+    : vincRaw === "comissionado"
+    ? "Comissionado"
+    : vincRaw === "voluntario"
+    ? "Voluntário"
+    : vincRaw === "estagiario"
+    ? "Estagiário"
+    : "Efetivo";
+  const jornada = formatarResumoJornadaCurto(srv);
+  const prefixoDuplo = srv?.duplo_vinculo_cpf
+    ? ` [${srv.indice_vinculo_cpf || 1}º Vínculo]`
+    : "";
+
+  if (matReal) {
+    return `${srv.nome}${prefixoDuplo} — Mat. ${matReal} • ${vincCurto} • ${jornada}`;
+  }
+  return `${srv.nome}${prefixoDuplo} — ${srv.cargo || "Servidor(a)"} • ${vincCurto} • ${jornada}`;
+}
+
 export function normalizarTurno(t = "") {
   const s = String(t || "").toLowerCase().trim();
   if (!s) return "";
@@ -1269,11 +1359,12 @@ export function useAdministrativoData() {
           : [];
 
       const mapaPorChave = new Map();
+      const mapaPrimarioPorCpf = new Map();
 
-      // 1) Processa Professores cadastrados
+      // 1) Processa Professores cadastrados (indexados por prof:id para nunca colapsar múltiplos vínculos)
       profsRaw.forEach((p) => {
         const cpfLimpo = limparCPF(p.cpf);
-        const chave = cpfLimpo ? `cpf:${cpfLimpo}` : `prof:${p.id}`;
+        const chave = `prof:${p.id}`;
         const vinculos = Array.isArray(p.vinculos) ? p.vinculos : [];
         const turnosSet = new Set(
           vinculos.map((v) => normalizarTurno(v.turno)).filter(Boolean)
@@ -1319,7 +1410,7 @@ export function useAdministrativoData() {
           else turnoLabel = "Integral";
         }
 
-        mapaPorChave.set(chave, {
+        const itemProf = {
           id: `sys-prof-${p.id}`,
           system_id: p.id,
           nome: p.nome || "Professor(a)",
@@ -1348,7 +1439,12 @@ export function useAdministrativoData() {
           origem: "professores",
           foto: p.foto || null,
           observacoes: "",
-        });
+        };
+
+        mapaPorChave.set(chave, itemProf);
+        if (cpfLimpo && !mapaPrimarioPorCpf.has(cpfLimpo)) {
+          mapaPrimarioPorCpf.set(cpfLimpo, itemProf);
+        }
       });
 
       // 2) Processa Membros da Direção / Secretaria / Coordenação / Equipe Cadastrada
@@ -1360,19 +1456,20 @@ export function useAdministrativoData() {
         const cpfLimpo = limparCPF(m.cpf);
         const chave = cpfLimpo ? `cpf:${cpfLimpo}` : `cad:${m.id}`;
 
-        if (mapaPorChave.has(chave)) {
+        if ((cpfLimpo && mapaPrimarioPorCpf.has(cpfLimpo)) || mapaPorChave.has(chave)) {
           // Já existe (ex: professor que também tem função na direção/coordenação)
-          const atual = mapaPorChave.get(chave);
+          const atual =
+            (cpfLimpo && mapaPrimarioPorCpf.get(cpfLimpo)) || mapaPorChave.get(chave);
           const cargoExtra = mapFuncaoLabel(funcaoNorm);
-          if (!atual.cargo.includes(cargoExtra) && funcaoNorm !== "professor") {
+          if (atual && !atual.cargo.includes(cargoExtra) && funcaoNorm !== "professor") {
             atual.cargo = `${cargoExtra} / ${atual.cargo}`;
             atual.categoria = mapFuncaoToCategoria(funcaoNorm);
           }
-          if (m.email && !atual.email) atual.email = m.email;
+          if (atual && m.email && !atual.email) atual.email = m.email;
           return;
         }
 
-        mapaPorChave.set(chave, {
+        const itemCad = {
           id: `sys-cad-${m.id}`,
           system_id: m.id,
           nome: m.nome || "Servidor(a)",
@@ -1394,16 +1491,21 @@ export function useAdministrativoData() {
           ativo: Number(m.ativo ?? 1) === 1,
           origem: "direcao",
           observacoes: "",
-        });
+        };
+
+        mapaPorChave.set(chave, itemCad);
+        if (cpfLimpo && !mapaPrimarioPorCpf.has(cpfLimpo)) {
+          mapaPrimarioPorCpf.set(cpfLimpo, itemCad);
+        }
       });
 
       // 3) Processa Equipe Disciplinar / Militar se houver
       eqRaw.forEach((eq) => {
         const cpfLimpo = limparCPF(eq.cpf);
         const chave = cpfLimpo ? `cpf:${cpfLimpo}` : `eq:${eq.id}`;
-        if (mapaPorChave.has(chave)) return;
+        if ((cpfLimpo && mapaPrimarioPorCpf.has(cpfLimpo)) || mapaPorChave.has(chave)) return;
 
-        mapaPorChave.set(chave, {
+        const itemEq = {
           id: `sys-eq-${eq.id}`,
           system_id: eq.id,
           nome: eq.nome || "Membro Equipe",
@@ -1424,7 +1526,12 @@ export function useAdministrativoData() {
           ativo: Number(eq.ativo ?? 1) === 1,
           origem: "disciplinar",
           observacoes: "",
-        });
+        };
+
+        mapaPorChave.set(chave, itemEq);
+        if (cpfLimpo && !mapaPrimarioPorCpf.has(cpfLimpo)) {
+          mapaPrimarioPorCpf.set(cpfLimpo, itemEq);
+        }
       });
 
       setSystemUsers(Array.from(mapaPorChave.values()));
@@ -1439,11 +1546,18 @@ export function useAdministrativoData() {
     carregarDadosSistema();
   }, [carregarDadosSistema]);
 
-  // Lista final unificada (Usuários do Sistema + Overrides administrativos + Servidores Customizados/Terceirizados)
+  // Lista final unificada (Usuários do Sistema + Overrides administrativos + Servidores Customizados/Terceirizados + 2ª Matrícula / Duplo Vínculo 60h)
   const servidores = useMemo(() => {
+    const cpfJaUsouOverrideLegado = new Set();
     const listaSistema = systemUsers
       .map((u) => {
-        const ov = overrides[u.id] || (u.cpf ? overrides[`cpf:${u.cpf}`] : null) || {};
+        const cpfU = limparCPF(u.cpf);
+        let ov = overrides[u.id] || null;
+        if (!ov && cpfU && overrides[`cpf:${cpfU}`] && !cpfJaUsouOverrideLegado.has(cpfU)) {
+          ov = overrides[`cpf:${cpfU}`];
+          cpfJaUsouOverrideLegado.add(cpfU);
+        }
+        ov = ov || {};
         if (ov._deleted) return null;
         return {
           ...u,
@@ -1453,30 +1567,129 @@ export function useAdministrativoData() {
       })
       .filter(Boolean);
 
-    const cpfsSistema = new Set(
-      listaSistema.map((s) => limparCPF(s.cpf)).filter(Boolean)
-    );
+    const cpfsSistema = new Set();
+    const paresCpfMatricula = new Set();
+    listaSistema.forEach((s) => {
+      const cpfS = limparCPF(s.cpf);
+      const matS = normalizarMatriculaReal(s.matricula);
+      if (cpfS) {
+        cpfsSistema.add(cpfS);
+        if (matS) {
+          paresCpfMatricula.add(`${cpfS}::${matS}`);
+        }
+      }
+    });
 
+    const cpfsDuploSemMatricula = new Set();
     const listaCustom = customStaff.filter((c) => {
-      if (!c || LEGACY_MOCK_STAFF_IDS.has(String(c.id))) return false;
+      if (!c || c._deleted || LEGACY_MOCK_STAFF_IDS.has(String(c.id))) return false;
       const cpfC = limparCPF(c.cpf);
-      if (cpfC && cpfsSistema.has(cpfC)) return false;
+      const matC = normalizarMatriculaReal(c.matricula);
+
+      // Se possui CPF + Matrícula SIGEP real: permite múltiplas matrículas distintas no mesmo CPF (ex: 40h Diurno + 20h Noturno = 60h),
+      // bloqueando apenas duplicatas exatas da mesma matrícula!
+      if (cpfC && matC) {
+        const chavePar = `${cpfC}::${matC}`;
+        if (paresCpfMatricula.has(chavePar)) return false;
+        paresCpfMatricula.add(chavePar);
+        return true;
+      }
+
+      // Se não possui matrícula SIGEP real (código provisório ADM-xxxx) e o CPF já consta na base do sistema:
+      // oculta cadastros legados sem matrícula para não duplicar o mesmo vínculo único, exceto se marcado explicitamente como duplo_vinculo.
+      if (cpfC && cpfsSistema.has(cpfC)) {
+        if (c.duplo_vinculo && !cpfsDuploSemMatricula.has(cpfC)) {
+          cpfsDuploSemMatricula.add(cpfC);
+          return true;
+        }
+        return false;
+      }
+
       return true;
     });
 
-    return [...listaSistema, ...listaCustom].sort((a, b) =>
-      String(a.nome || "")
-        .trim()
-        .localeCompare(String(b.nome || "").trim(), "pt-BR", {
-          sensitivity: "base",
-        })
+    const ordenados = [...listaSistema, ...listaCustom].sort(
+      compararServidoresOrdenacao
     );
+
+    // Enriquecimento de metadados de Duplo Vínculo (mesmo CPF com 2+ matrículas independentes)
+    const gruposPorCpf = new Map();
+    ordenados.forEach((s) => {
+      const cpfS = limparCPF(s.cpf);
+      if (!cpfS) return;
+      if (!gruposPorCpf.has(cpfS)) gruposPorCpf.set(cpfS, []);
+      gruposPorCpf.get(cpfS).push(s);
+    });
+
+    return ordenados.map((s) => {
+      const cpfS = limparCPF(s.cpf);
+      const grupo = cpfS ? gruposPorCpf.get(cpfS) || [s] : [s];
+      if (grupo.length <= 1) {
+        return {
+          ...s,
+          duplo_vinculo_cpf: false,
+          total_vinculos_cpf: 1,
+          total_vinculos_ativos_cpf: s.ativo ? 1 : 0,
+          indice_vinculo_cpf: 1,
+          carga_horaria_total_cpf: s.carga_horaria || "40h",
+        };
+      }
+      const ativosGrupo = grupo.filter((g) => Boolean(g.ativo));
+      const baseCalculoCh = ativosGrupo.length > 0 ? ativosGrupo : grupo;
+      const somaHoras = baseCalculoCh.reduce(
+        (acc, g) => acc + (parseInt(String(g.carga_horaria || "0"), 10) || 0),
+        0
+      );
+      const idx = grupo.findIndex((g) => g.id === s.id);
+      return {
+        ...s,
+        duplo_vinculo_cpf: true,
+        total_vinculos_cpf: grupo.length,
+        total_vinculos_ativos_cpf: ativosGrupo.length,
+        indice_vinculo_cpf: idx >= 0 ? idx + 1 : 1,
+        carga_horaria_total_cpf: somaHoras > 0 ? `${somaHoras}h` : s.carga_horaria || "40h",
+      };
+    });
   }, [systemUsers, overrides, customStaff]);
 
   // ── Ações CRUD de Servidores (Persistidas no MySQL via /api/administrativo/servidores) ──
   const salvarServidor = useCallback(
     async (dados) => {
       const id = dados.id;
+      const cpfLimpo = limparCPF(dados.cpf);
+      const matReal = normalizarMatriculaReal(dados.matricula);
+
+      // 1) Bloqueia duplicidade exata de CPF + Matrícula SIGEP
+      if (cpfLimpo && matReal) {
+        const conflito = servidores.find(
+          (s) =>
+            s.id !== id &&
+            limparCPF(s.cpf) === cpfLimpo &&
+            normalizarMatriculaReal(s.matricula) === matReal
+        );
+        if (conflito) {
+          return {
+            ok: false,
+            error: "DUPLICIDADE_MATRICULA",
+            message: `A matrícula "${dados.matricula}" já está cadastrada para ${conflito.nome} neste CPF. Para duplo vínculo (ex: 60h), informe o número da 2ª matrícula ou contrato.`,
+          };
+        }
+      }
+
+      // 2) Ao criar novo vínculo para um CPF que já existe na escola, exige Matrícula SIGEP real para diferenciar as folhas
+      const vinculosMesmoCpf = cpfLimpo
+        ? servidores.filter((s) => s.id !== id && limparCPF(s.cpf) === cpfLimpo)
+        : [];
+      const isSegundoVinculoMesmoCpf = !id && vinculosMesmoCpf.length > 0;
+
+      if (isSegundoVinculoMesmoCpf && !matReal) {
+        return {
+          ok: false,
+          error: "MATRICULA_OBRIGATORIA_DUPLO_VINCULO",
+          message: `Este CPF já possui vínculo na escola (${vinculosMesmoCpf[0].nome}). Informe o número da 2ª Matrícula / Contrato SIGEP para emitir a folha independente.`,
+        };
+      }
+
       const isSystem = String(id || "").startsWith("sys-");
 
       if (isSystem) {
@@ -1506,11 +1719,16 @@ export function useAdministrativoData() {
       }
 
       if (id) {
+        const existenteCustom = customStaff.find((item) => item.id === id) || {};
         const atualizado = {
-          ...(customStaff.find((item) => item.id === id) || {}),
+          ...existenteCustom,
           ...dados,
           id,
-          cpf: limparCPF(dados.cpf),
+          cpf: cpfLimpo,
+          duplo_vinculo:
+            Boolean(dados.duplo_vinculo) ||
+            Boolean(existenteCustom.duplo_vinculo) ||
+            vinculosMesmoCpf.length > 0,
           atualizado_em: new Date().toISOString(),
         };
         setCustomStaff((prev) =>
@@ -1531,28 +1749,43 @@ export function useAdministrativoData() {
         return { ok: true, mode: "update" };
       }
 
-      // Novo servidor cadastrado no módulo Administrativo
+      // Novo servidor / nova matrícula cadastrada no módulo Administrativo
+      const jaPossuiLoginNoCpf = vinculosMesmoCpf.some((v) =>
+        Boolean(v.acesso_sistema)
+      );
       const novoId = `adm-serv-${Date.now()}`;
       const novoServidor = {
         ...dados,
         id: novoId,
-        cpf: limparCPF(dados.cpf),
+        cpf: cpfLimpo,
+        acesso_sistema: isSegundoVinculoMesmoCpf
+          ? Boolean(dados.acesso_sistema || jaPossuiLoginNoCpf)
+          : Boolean(dados.acesso_sistema),
+        duplo_vinculo: Boolean(dados.duplo_vinculo) || isSegundoVinculoMesmoCpf,
         ativo: dados.ativo !== undefined ? Boolean(dados.ativo) : true,
         origem: "administrativo",
         criado_em: new Date().toISOString(),
       };
 
-      // Se o gestor marcou "Conceder acesso ao sistema", também pré-cadastra em /api/direcao/cadastro
-      if (dados.acesso_sistema && dados.cpf && escolaId && escolaId !== "default") {
+      // Se for o 1º vínculo desse CPF na escola e o gestor marcou "Conceder acesso ao sistema", pré-cadastra em /api/direcao/cadastro.
+      // IMPORTANTE: Em 2ª matrícula (duplo vínculo no mesmo CPF), NUNCA chama /api/direcao/cadastro nem sobrescreve overrides['cpf:...'],
+      // mantendo 1 único login por CPF no sistema pedagógico e salvando a 2ª matrícula de forma 100% independente!
+      if (
+        !isSegundoVinculoMesmoCpf &&
+        dados.acesso_sistema &&
+        cpfLimpo &&
+        escolaId &&
+        escolaId !== "default"
+      ) {
         try {
           await api.post("/api/direcao/cadastro", {
             nome: dados.nome.trim(),
-            cpf: limparCPF(dados.cpf),
+            cpf: cpfLimpo,
             funcao: dados.funcao_sistema || dados.categoria || "administrativo",
             escola_id: Number(escolaId),
           });
-          // Salva também os metadados completos da ficha funcional por CPF
-          const chaveCpf = `cpf:${limparCPF(dados.cpf)}`;
+          // Salva os metadados completos da ficha funcional por CPF apenas para o 1º vínculo recém-criado
+          const chaveCpf = `cpf:${cpfLimpo}`;
           setOverrides((prev) => ({
             ...prev,
             [chaveCpf]: { ...novoServidor, id: chaveCpf },
@@ -1565,7 +1798,7 @@ export function useAdministrativoData() {
           await carregarDadosSistema();
           return { ok: true, mode: "created_system" };
         } catch {
-          // Se já existir ou falhar, garante no quadro administrativo
+          // Se já existir ou falhar, garante salvamento independente no quadro administrativo abaixo
         }
       }
 
@@ -1583,9 +1816,13 @@ export function useAdministrativoData() {
         }
       }
 
-      return { ok: true, mode: "created_local", servidor: novoServidor };
+      return {
+        ok: true,
+        mode: isSegundoVinculoMesmoCpf ? "created_duplo_vinculo" : "created_local",
+        servidor: novoServidor,
+      };
     },
-    [escolaId, carregarDadosSistema, overrides, customStaff]
+    [escolaId, carregarDadosSistema, overrides, customStaff, servidores]
   );
 
   const alternarStatusServidor = useCallback(
@@ -1840,6 +2077,9 @@ export function useAdministrativoData() {
         servidor_nome: srv?.nome || dados.servidor_nome || "Servidor(a)",
         servidor_cargo: srv?.cargo || dados.servidor_cargo || "",
         servidor_categoria: srv?.categoria || dados.servidor_categoria || "administrativo",
+        servidor_matricula: srv?.matricula || dados.servidor_matricula || "",
+        servidor_vinculo: srv?.vinculo || dados.servidor_vinculo || "",
+        servidor_carga_horaria: srv?.carga_horaria || dados.servidor_carga_horaria || "",
         atualizado_em: new Date().toISOString(),
       };
 

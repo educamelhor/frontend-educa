@@ -28,6 +28,8 @@ import {
 import {
   TIPOS_OCORRENCIA_ADMIN,
   LIMITE_ABONOS_ANUAL,
+  formatarResumoJornadaCurto,
+  obterMatriculaRealExibicao,
 } from "./useAdministrativoData";
 
 function fmtDataBR(iso) {
@@ -1117,12 +1119,37 @@ export default function OcorrenciasTab({
                         className="hover:bg-blue-50/30 transition"
                       >
                         <td className="py-3.5 px-4">
-                          <div className="font-bold text-slate-800 text-xs">
-                            {occ.servidor_nome}
-                          </div>
-                          <div className="text-[11px] text-slate-500 mt-0.5">
-                            {occ.servidor_cargo}
-                          </div>
+                          {(() => {
+                            const srvOcc = servidores.find(
+                              (s) => s.id === occ.servidor_id
+                            );
+                            const matExib =
+                              obterMatriculaRealExibicao(srvOcc) ||
+                              (!/^(PROF|CAD|EQ|ADM|TERC)-\d+$/i.test(
+                                String(occ.servidor_matricula || "")
+                              )
+                                ? occ.servidor_matricula
+                                : "");
+                            return (
+                              <>
+                                <div className="font-bold text-slate-800 text-xs flex flex-wrap items-center gap-1.5">
+                                  <span>{occ.servidor_nome}</span>
+                                  {srvOcc?.duplo_vinculo_cpf && (
+                                    <span className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                                      {srvOcc.indice_vinculo_cpf}º Vínculo
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-slate-500 mt-0.5">
+                                  {occ.servidor_cargo}
+                                  {matExib ? ` • Mat. ${matExib}` : ""}
+                                  {srvOcc
+                                    ? ` • ${formatarResumoJornadaCurto(srvOcc)}`
+                                    : ""}
+                                </div>
+                              </>
+                            );
+                          })()}
                           <div className="text-[10px] text-slate-400 mt-0.5">
                             Autorizado por: {occ.autorizado_por || "Direção"}
                           </div>
@@ -1502,9 +1529,15 @@ export default function OcorrenciasTab({
                             />
                             <span className="font-bold text-slate-800 truncate">
                               {srv.nome}
+                              {srv.duplo_vinculo_cpf
+                                ? ` [${srv.indice_vinculo_cpf}º Vínculo]`
+                                : ""}
                             </span>
-                            <span className="text-[10px] text-slate-400 truncate ml-auto">
-                              {srv.cargo}
+                            <span className="text-[10px] text-slate-500 truncate ml-auto">
+                              {obterMatriculaRealExibicao(srv)
+                                ? `Mat. ${obterMatriculaRealExibicao(srv)} • `
+                                : ""}
+                              {formatarResumoJornadaCurto(srv)}
                             </span>
                           </label>
                         );

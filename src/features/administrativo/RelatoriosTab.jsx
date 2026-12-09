@@ -40,6 +40,9 @@ import {
   formatarResumoCPIP,
   resolverTurnosFolhaSEEDF,
   formatarCPF,
+  limparCPF,
+  formatarRotuloServidorSelect,
+  formatarResumoJornadaCurto,
 } from "./useAdministrativoData";
 import FolhaPontoOficialSEEDF from "./FolhaPontoOficialSEEDF";
 import api from "../../services/api";
@@ -678,8 +681,7 @@ export default function RelatoriosTab({
                   >
                     {servidoresAtivos.map((s) => (
                       <option key={s.id} value={s.id}>
-                        {s.nome} — {s.cargo} (
-                        {String(s.vinculo || "Efetivo").toUpperCase()})
+                        {formatarRotuloServidorSelect(s)}
                       </option>
                     ))}
                   </select>
@@ -732,6 +734,45 @@ export default function RelatoriosTab({
                 </select>
               </div>
             </div>
+
+            {/* Alternador Rápido de Matrículas (Duplo Vínculo / 60h no mesmo CPF) */}
+            {servidorEspelho.duplo_vinculo_cpf && (() => {
+              const vinculosMesmoCpf = servidoresAtivos.filter(
+                (s) => limparCPF(s.cpf) === limparCPF(servidorEspelho.cpf)
+              );
+              if (vinculosMesmoCpf.length <= 1) return null;
+              return (
+                <div className="p-2.5 rounded-xl bg-indigo-50/90 border border-indigo-200 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-indigo-950">
+                    🔀 Duplo Vínculo ({servidorEspelho.carga_horaria_total_cpf} no mesmo CPF) — alternar Folha de Frequência:
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {vinculosMesmoCpf.map((v) => {
+                      const ativo = v.id === servidorEspelho.id;
+                      const isTempV = String(v.vinculo || "")
+                        .toLowerCase()
+                        .includes("tempor");
+                      return (
+                        <button
+                          key={v.id}
+                          type="button"
+                          onClick={() => setServidorEspelhoId(v.id)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-extrabold border transition ${
+                            ativo
+                              ? "bg-indigo-700 text-white border-indigo-800 shadow-sm"
+                              : "bg-white text-indigo-900 border-indigo-300 hover:bg-indigo-100"
+                          }`}
+                        >
+                          Mat. {v.matricula || "—"} •{" "}
+                          {isTempV ? "Temporário" : "Efetivo"} •{" "}
+                          {formatarResumoJornadaCurto(v)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Faixa de Status Rápido + Botões de Personalização da Folha */}
             <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
@@ -1857,11 +1898,17 @@ export default function RelatoriosTab({
                           {String(idx + 1).padStart(2, "0")}
                         </span>
                         <div className="min-w-0">
-                          <div className="text-xs font-extrabold text-slate-800 truncate">
-                            {srv.nome}
+                          <div className="text-xs font-extrabold text-slate-800 truncate flex items-center gap-1.5">
+                            <span className="truncate">{srv.nome}</span>
+                            {srv.duplo_vinculo_cpf && (
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-indigo-100 text-indigo-800 border border-indigo-200 flex-shrink-0">
+                                {srv.indice_vinculo_cpf}º Vínculo
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-slate-500 truncate">
-                            {srv.cargo} • C.H. {srv.carga_horaria || "40h"}
+                            Mat: <strong>{srv.matricula || "—"}</strong> •{" "}
+                            {formatarResumoJornadaCurto(srv)} • {srv.cargo}
                           </div>
                         </div>
                       </div>

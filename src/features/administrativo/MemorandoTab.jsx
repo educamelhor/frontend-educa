@@ -35,6 +35,7 @@ import MemorandoDevolucaoOficialSEEDF, {
 import {
   normalizarTurno,
   resolverTurnosFolhaSEEDF,
+  formatarResumoJornadaCurto,
 } from "./useAdministrativoData";
 import api from "../../services/api";
 
@@ -951,14 +952,20 @@ export default function MemorandoTab({
                     className="w-full p-2.5 rounded-xl hover:bg-emerald-50/70 border border-transparent hover:border-emerald-200 flex items-center justify-between gap-2 text-left transition group"
                   >
                     <div className="min-w-0">
-                      <div className="text-xs font-bold text-slate-800 group-hover:text-emerald-950 truncate">
-                        {srv.nome}
+                      <div className="text-xs font-bold text-slate-800 group-hover:text-emerald-950 truncate flex items-center gap-1.5">
+                        <span className="truncate">{srv.nome}</span>
+                        {srv.duplo_vinculo_cpf && (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-indigo-100 text-indigo-800 border border-indigo-200 flex-shrink-0">
+                            {srv.indice_vinculo_cpf}º Vínculo
+                          </span>
+                        )}
                       </div>
                       <div className="text-[10px] text-slate-500 truncate">
-                        {extrairDisciplinaServidor(srv) || srv.cargo || "Docente"}{" "}
                         {extrairMatriculaLimpa(srv)
-                          ? `• Mat. ${extrairMatriculaLimpa(srv)}`
+                          ? `Mat. ${extrairMatriculaLimpa(srv)} • `
                           : ""}
+                        {formatarResumoJornadaCurto(srv)} •{" "}
+                        {extrairDisciplinaServidor(srv) || srv.cargo || "Docente"}
                       </div>
                     </div>
                     <span
@@ -1131,8 +1138,13 @@ export default function MemorandoTab({
                         const mat = extrairMatriculaLimpa(srv);
                         return (
                           <option key={srv.id} value={srv.id}>
-                            {srv.nome} {mat ? `— Mat: ${mat}` : ""} (
-                            {isTemp ? "Contrato Temporário" : "Efetivo"})
+                            {srv.nome}
+                            {srv.duplo_vinculo_cpf
+                              ? ` [${srv.indice_vinculo_cpf}º Vínculo]`
+                              : ""}
+                            {mat ? ` — Mat: ${mat}` : ""} •{" "}
+                            {isTemp ? "Temporário" : "Efetivo"} •{" "}
+                            {formatarResumoJornadaCurto(srv)}
                           </option>
                         );
                       })}

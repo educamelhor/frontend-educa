@@ -367,6 +367,15 @@ export default function PdafPage() {
 
   async function handleEnviarUniag() {
     if (!trimestreSelecionado) return;
+    if (dadosTri?.pode_enviar_ordem === false) {
+      setErroExclusaoRp({
+        titulo: "Ordem Cronológica Obrigatória",
+        mensagem:
+          dadosTri.motivo_bloqueio_ordem_envio ||
+          "Envie os trimestres anteriores em ordem cronológica antes de submeter este trimestre à UNIAG.",
+      });
+      return;
+    }
     setEnviandoUniag(true);
     try {
       const { data } = await api.post(
@@ -380,10 +389,15 @@ export default function PdafPage() {
       toast.success(data?.message || "Trimestre enviado à UNIAG!");
       await carregarPdaf(exercicio);
     } catch (err) {
-      toast.error(
-        err?.response?.data?.message ||
-          "Não foi possível enviar o trimestre para a UNIAG."
-      );
+      if (err?.response?.status === 409) {
+        await carregarPdaf(exercicio);
+      }
+      setErroExclusaoRp({
+        titulo: "Envio Bloqueado pela Governança Contábil",
+        mensagem:
+          err?.response?.data?.message ||
+          "Não foi possível enviar o trimestre para a UNIAG.",
+      });
     } finally {
       setEnviandoUniag(false);
     }
@@ -473,8 +487,20 @@ export default function PdafPage() {
   const portarias2024 = reprogramado2024.portarias || [];
 
   const bloqueado = Boolean(dadosTri?.bloqueado_edicao);
-  const statusAtualMeta =
-    STATUS_META[dadosTri?.status || "EM_ELABORACAO"] || STATUS_META.EM_ELABORACAO;
+  const bloqueadoPorCascata = Boolean(dadosTri?.bloqueado_por_cascata);
+  const statusPodeEnviar =
+    dadosTri?.status === "EM_ELABORACAO" ||
+    dadosTri?.status === "EM_DILIGENCIA";
+  const podeFormalizarEnvio =
+    statusPodeEnviar && dadosTri?.pode_enviar_ordem !== false;
+  const statusAtualMeta = bloqueadoPorCascata
+    ? {
+        label: `Bloqueado (${dadosTri?.trimestre_bloqueador_curto || "Cascata"})`,
+        badge: "bg-amber-100 text-amber-900 border-amber-300",
+        dot: "bg-amber-500",
+      }
+    : STATUS_META[dadosTri?.status || "EM_ELABORACAO"] ||
+      STATUS_META.EM_ELABORACAO;
 
   const chipsEtapas = ehMarcoZeroTri1
     ? [
@@ -644,7 +670,13 @@ export default function PdafPage() {
         {[1, 2, 3, 4].map((tri) => {
           const infoTri = dados?.trimestres?.[tri];
           const st = infoTri?.status || "EM_ELABORACAO";
-          const stMeta = STATUS_META[st] || STATUS_META.EM_ELABORACAO;
+          const bloqCascataCard = Boolean(infoTri?.bloqueado_por_cascata);
+          const stMeta = bloqCascataCard
+            ? {
+                label: `Bloqueado (${infoTri?.trimestre_bloqueador_curto || "Cascata"})`,
+                dot: "bg-amber-500",
+              }
+            : STATUS_META[st] || STATUS_META.EM_ELABORACAO;
           const ativo = trimestreSelecionado === tri;
 
           return (
@@ -661,14 +693,26 @@ export default function PdafPage() {
               <span>{tri}º Trimestre</span>
               <span
                 className={`mt-1 inline-flex items-center gap-1.5 text-[11px] font-semibold ${
-                  ativo ? "text-green-100" : "text-slate-500"
+                  ativo
+                    ? "text-green-100"
+                    : bloqCascataCard
+                    ? "text-amber-800"
+                    : "text-slate-500"
                 }`}
               >
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    ativo ? "bg-white" : stMeta.dot
-                  }`}
-                />
+                {bloqCascataCard ? (
+                  <LockClosedIcon
+                    className={`w-3 h-3 shrink-0 ${
+                      ativo ? "text-white" : "text-amber-600"
+                    }`}
+                  />
+                ) : (
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      ativo ? "bg-white" : stMeta.dot
+                    }`}
+                  />
+                )}
                 {stMeta.label}
               </span>
             </button>
@@ -681,6 +725,22 @@ export default function PdafPage() {
          ══════════════════════════════════════════════════════════════════════ */}
       {trimestreSelecionado && dadosTri && (
         <div className="space-y-7">
+          {/* Alerta de Bloqueio de Edição por Cascata Contábil (Trimestre Posterior Enviado/Analisado na UNIAG) */}
+          {bloqueadoPorCascata && (
+            <div className="bg-amber-50/95 border border-amber-300 rounded-xl p-4 max-w-5xl mx-auto flex items-start gap-3 shadow-xs">
+              <LockClosedIcon className="w-5 h-5 text-amber-800 shrink-0 mt-0.5" />
+              <div className="text-xs sm:text-sm text-amber-950">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-amber-900">
+                  Edição Bloqueada por Cascata Contábil — Proteção do Saldo Reprogramado
+                </div>
+                <p className="mt-1 leading-relaxed">
+                  {dadosTri.motivo_bloqueio_cascata ||
+                    "Um trimestre posterior já foi enviado ou está em conferência na UNIAG. Para preservar o Saldo Reprogramado subsequente, os lançamentos deste trimestre estão bloqueados para alteração."}
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Alerta caso a UNIAG tenha devolvido em Diligência */}
           {dadosTri.status === "EM_DILIGENCIA" &&
             dadosTri.prestacao?.parecer_uniag && (
@@ -1878,7 +1938,9 @@ export default function PdafPage() {
                       setModalRecursoProprio({ aberto: true, item: null })
                     }
                     title={
-                      bloqueado
+                      bloqueadoPorCascata
+                        ? `Edição bloqueada por cascata (${dadosTri?.trimestre_bloqueador_cascata || "trimestre posterior"} já enviado à UNIAG)`
+                        : bloqueado
                         ? "Reabra o trimestre para registrar ou editar Recursos Próprios"
                         : "Registrar ressarcimento ou recomposição de valor com Recursos Próprios"
                     }
@@ -2049,6 +2111,17 @@ export default function PdafPage() {
                 </div>
               )}
 
+              {/* Alerta de Ordem Cronológica quando trimestre anterior ainda não foi enviado */}
+              {statusPodeEnviar && dadosTri.pode_enviar_ordem === false && (
+                <div className="rounded-xl bg-amber-50 border border-amber-300 p-3.5 flex items-start gap-2.5 text-xs sm:text-sm text-amber-950">
+                  <LockClosedIcon className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>Ordem Cronológica de Envio:</strong>{" "}
+                    {dadosTri.motivo_bloqueio_ordem_envio}
+                  </span>
+                </div>
+              )}
+
               {/* Dados para envio à Regional */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -2057,7 +2130,7 @@ export default function PdafPage() {
                   </label>
                   <input
                     type="text"
-                    disabled={bloqueado}
+                    disabled={!podeFormalizarEnvio}
                     value={processoSeiPrestacao}
                     onChange={(e) => setProcessoSeiPrestacao(e.target.value)}
                     placeholder={`Ex.: 00080-00099999/${exercicio}-11`}
@@ -2071,7 +2144,7 @@ export default function PdafPage() {
                   </label>
                   <input
                     type="text"
-                    disabled={bloqueado}
+                    disabled={!podeFormalizarEnvio}
                     value={observacoesEscola}
                     onChange={(e) => setObservacoesEscola(e.target.value)}
                     placeholder="Notas complementares da direção/caixa escolar"
@@ -2164,7 +2237,27 @@ export default function PdafPage() {
                     </button>
                   )}
 
-                  {!bloqueado && (
+                  {statusPodeEnviar && dadosTri.pode_enviar_ordem === false && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setErroExclusaoRp({
+                          titulo: "Ordem Cronológica Obrigatória",
+                          mensagem:
+                            dadosTri.motivo_bloqueio_ordem_envio ||
+                            "Envie os trimestres anteriores em ordem cronológica antes de submeter este trimestre à UNIAG.",
+                        })
+                      }
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold text-amber-900 bg-amber-50 border border-amber-300 hover:bg-amber-100 transition cursor-pointer"
+                    >
+                      <LockClosedIcon className="w-4 h-4 text-amber-700" />
+                      Aguardando Envio do{" "}
+                      {dadosTri.trimestre_anterior_pendente_curto ||
+                        "Trimestre Anterior"}
+                    </button>
+                  )}
+
+                  {podeFormalizarEnvio && (
                     <button
                       type="button"
                       disabled={!dadosTri.pronto_envio_uniag || enviandoUniag}

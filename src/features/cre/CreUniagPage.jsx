@@ -79,6 +79,24 @@ const STATUS_ENCAMINHADOS_UNIAG = new Set([
   "VALIDADO_SEI",
 ]);
 
+function escolaVisivelParaGestorNoTrimestre(esc, tri, ehChefiaFlag, meuUsuarioId) {
+  const resumoTri = esc?.trimestres?.[tri];
+  if (!resumoTri) return false;
+  if (typeof resumoTri.visivel_gestor_atual === "boolean") {
+    return resumoTri.visivel_gestor_atual;
+  }
+  const st = String(resumoTri.status || "EM_ELABORACAO").toUpperCase().trim();
+  if (!STATUS_ENCAMINHADOS_UNIAG.has(st)) return false;
+  if (!ehChefiaFlag) return true;
+
+  const respId = Number(esc?.responsavel_id || 0);
+  const meuIdNum = Number(meuUsuarioId || 0);
+  if (respId > 0 && respId !== meuIdNum) {
+    return st === "CONFERIDO_UNIAG" || st === "VALIDADO_SEI";
+  }
+  return true;
+}
+
 const PAGAMENTO_META = {
   PAGO: { label: "Módulo ativo", cls: "bg-emerald-50 text-emerald-800 border-emerald-300" },
   CORTESIA: { label: "Módulo habilitado", cls: "bg-sky-50 text-sky-800 border-sky-300" },
@@ -168,7 +186,9 @@ export default function CreUniagPage() {
           }
 
           // Se veio com ?escola=ID na URL, garante que só seleciona trimestre/escola
-          // que efetivamente já tenha encaminhado prestação à UNIAG neste exercício
+          // que já esteja liberada para o nível hierárquico atual (Servidor x Chefia)
+          const ehChefiaResp = data.escopo ? data.escopo.modo === "CHEFE" : ehChefia;
+          const meuIdResp = Number(data.escopo?.usuario_id || 0);
           const paramEsc = Number(searchParams.get("escola") || 0);
           const paramTri = Number(searchParams.get("trimestre") || 0);
           if (paramEsc > 0) {
@@ -179,28 +199,24 @@ export default function CreUniagPage() {
               const triPrioritario =
                 [1, 2, 3, 4].find(
                   (t) =>
-                    escAlvo.trimestres?.[t]?.status === "ENVIADO_UNIAG" ||
-                    escAlvo.trimestres?.[t]?.status === "EM_ANALISE" ||
-                    escAlvo.trimestres?.[t]?.status === "CONFERIDO_UNIAG"
+                    escolaVisivelParaGestorNoTrimestre(escAlvo, t, ehChefiaResp, meuIdResp) &&
+                    (escAlvo.trimestres?.[t]?.status === "CONFERIDO_UNIAG" ||
+                      escAlvo.trimestres?.[t]?.status === "ENVIADO_UNIAG" ||
+                      escAlvo.trimestres?.[t]?.status === "EM_ANALISE")
                 ) ||
                 [1, 2, 3, 4].find((t) =>
-                  STATUS_ENCAMINHADOS_UNIAG.has(
-                    String(escAlvo.trimestres?.[t]?.status || "").toUpperCase()
-                  )
+                  escolaVisivelParaGestorNoTrimestre(escAlvo, t, ehChefiaResp, meuIdResp)
                 );
               if (triPrioritario) {
                 setTrimestreSelecionado(triPrioritario);
               } else {
                 setEscolaSelecionadaId(null);
               }
-            } else {
-              const stParam = String(
-                escAlvo.trimestres?.[paramTri]?.status || "EM_ELABORACAO"
-              ).toUpperCase();
-              if (!STATUS_ENCAMINHADOS_UNIAG.has(stParam)) {
-                setEscolaSelecionadaId(null);
-                setDadosEscola(null);
-              }
+            } else if (
+              !escolaVisivelParaGestorNoTrimestre(escAlvo, paramTri, ehChefiaResp, meuIdResp)
+            ) {
+              setEscolaSelecionadaId(null);
+              setDadosEscola(null);
             }
           }
         }
@@ -250,10 +266,16 @@ export default function CreUniagPage() {
     if (escolaSelecionadaId && trimestreSelecionado) {
       if (!carregandoResumo) {
         const escResumo = escolas.find((e) => e.id === escolaSelecionadaId);
-        const stResumo = String(
-          escResumo?.trimestres?.[trimestreSelecionado]?.status || "EM_ELABORACAO"
-        ).toUpperCase();
-        if (!escResumo || !STATUS_ENCAMINHADOS_UNIAG.has(stResumo)) {
+        const meuIdAtual = Number(escopo?.usuario_id || 0);
+        if (
+          !escResumo ||
+          !escolaVisivelParaGestorNoTrimestre(
+            escResumo,
+            trimestreSelecionado,
+            ehChefia,
+            meuIdAtual
+          )
+        ) {
           setEscolaSelecionadaId(null);
           setDadosEscola(null);
           setModalConferenciaAberto(false);
@@ -270,6 +292,8 @@ export default function CreUniagPage() {
     exercicio,
     carregandoResumo,
     escolas,
+    ehChefia,
+    escopo,
     carregarEspelhoEscola,
   ]);
 
@@ -457,9 +481,12 @@ export default function CreUniagPage() {
   const statusAtualTri = String(dadosTriEscola?.status || "EM_ELABORACAO").toUpperCase();
   const trimestreEncaminhadoOficialmente =
     STATUS_ENCAMINHADOS_UNIAG.has(statusAtualTri) &&
-    dadosTriEscola?.encaminhado_uniag !== false;
+    dadosTriEscola?.encaminhado_uniag !== false &&
+    dadosTriEscola?.visivel_uniag !== false;
   const podeConferir = ["ENVIADO_UNIAG", "EM_ANALISE"].includes(statusAtualTri);
-  const podeDiligenciar = ["ENVIADO_UNIAG", "EM_ANALISE", "CONFERIDO_UNIAG"].includes(statusAtualTri);
+  const podeDiligenciar = podeValidarSei
+    ? ["ENVIADO_UNIAG", "EM_ANALISE", "CONFERIDO_UNIAG"].includes(statusAtualTri)
+    : ["ENVIADO_UNIAG", "EM_ANALISE"].includes(statusAtualTri);
   const podeValidarAgora =
     podeValidarSei && ["ENVIADO_UNIAG", "EM_ANALISE", "CONFERIDO_UNIAG"].includes(statusAtualTri);
   const podeReabrir = podeValidarSei && ["VALIDADO_SEI", "CONFERIDO_UNIAG"].includes(statusAtualTri);
@@ -469,14 +496,11 @@ export default function CreUniagPage() {
     ehChefia && somenteMinhaCarteira
       ? escolas.filter((e) => Number(e.responsavel_id) === meuId)
       : escolas;
-  // Regra de Fluxo: a UNIAG só lista no trimestre as escolas que já encaminharam oficialmente a prestação
+  // Regra Hierárquica: Servidor vê sua carteira enviada; Chefe vê escolas conferidas pelo servidor
+  // (ou escolas sem servidor / na carteira pessoal da própria Chefe)
   const escolasExibidas = trimestreSelecionado
     ? escolasEscopoBase.filter((e) =>
-        STATUS_ENCAMINHADOS_UNIAG.has(
-          String(
-            e.trimestres?.[trimestreSelecionado]?.status || "EM_ELABORACAO"
-          ).toUpperCase()
-        )
+        escolaVisivelParaGestorNoTrimestre(e, trimestreSelecionado, ehChefia, meuId)
       )
     : [];
   const totalMinhaCarteiraChefe = escolas.filter((e) => Number(e.responsavel_id) === meuId).length;
@@ -579,10 +603,16 @@ export default function CreUniagPage() {
       <div className="flex flex-wrap justify-center gap-4 mb-9">
         {[1, 2, 3, 4].map((tri) => {
           const rTri = trimestresRede?.[tri];
-          const aguardando =
-            Number(rTri?.aguardando_analise || 0) +
-            (ehChefia ? Number(rTri?.conferidos_aguardando_chefe || 0) : 0);
           const conferidos = Number(rTri?.conferidos_aguardando_chefe || 0);
+          const emAnaliseEquipe = ehChefia
+            ? Number(rTri?.em_analise_equipe || 0)
+            : 0;
+          const pendentesParaGestor =
+            rTri?.pendentes_acao_gestor !== undefined
+              ? Number(rTri.pendentes_acao_gestor)
+              : ehChefia
+              ? conferidos
+              : Number(rTri?.aguardando_analise || 0);
           const emDilig = Number(rTri?.em_diligencia || 0);
           const validadas = Number(rTri?.validados_sei || 0);
           const totalEnviadasTri =
@@ -608,8 +638,10 @@ export default function CreUniagPage() {
                 className={`mt-1 text-[11px] font-semibold ${
                   ativo
                     ? "text-green-100"
-                    : aguardando > 0
+                    : pendentesParaGestor > 0
                     ? "text-blue-700 font-bold"
+                    : emAnaliseEquipe > 0
+                    ? "text-indigo-700 font-semibold"
                     : emDilig > 0
                     ? "text-amber-700 font-bold"
                     : validadas > 0
@@ -619,10 +651,14 @@ export default function CreUniagPage() {
               >
                 {carregandoResumo
                   ? "Carregando..."
-                  : aguardando > 0
-                  ? `● ${aguardando} p/ analisar • ${validadas} SEI`
+                  : pendentesParaGestor > 0
+                  ? ehChefia
+                    ? `● ${pendentesParaGestor} aguardando Chefe • ${validadas} SEI`
+                    : `● ${pendentesParaGestor} p/ analisar • ${validadas} SEI`
                   : totalEnviadasTri === 0
                   ? "Nenhuma enviada"
+                  : ehChefia && emAnaliseEquipe > 0 && validadas === 0
+                  ? `${emAnaliseEquipe} em conferência c/ servidor(a)`
                   : emDilig > 0
                   ? `● ${emDilig} em diligência • ${validadas} SEI`
                   : `${validadas} validada(s) p/ SEI`}
@@ -637,37 +673,49 @@ export default function CreUniagPage() {
          ══════════════════════════════════════════════════════════════════════ */}
       {trimestreSelecionado && (
         <div className="space-y-7">
-          {/* Aviso institucional quando nenhuma escola enviou prestação de contas no trimestre selecionado */}
+          {/* Aviso institucional quando nenhuma escola enviou ou encaminhou à Chefia no trimestre selecionado */}
           {!carregandoResumo &&
             infoRedeTri &&
-            Number(infoRedeTri.aguardando_analise || 0) +
+            (Number(infoRedeTri.aguardando_analise || 0) +
               Number(infoRedeTri.conferidos_aguardando_chefe || 0) +
               Number(infoRedeTri.em_diligencia || 0) +
               Number(infoRedeTri.validados_sei || 0) ===
-              0 && (
+            0 ? (
               <div className="max-w-4xl mx-auto rounded-xl bg-slate-50 border border-slate-200 px-4 py-2.5 text-xs sm:text-sm font-medium text-slate-700 text-center">
                 Nenhuma escola enviou prestação para análise.
               </div>
-            )}
+            ) : ehChefia && escolasExibidas.length === 0 ? (
+              <div className="max-w-4xl mx-auto rounded-xl bg-indigo-50/70 border border-indigo-200 px-4 py-2.5 text-xs sm:text-sm font-medium text-indigo-950 text-center">
+                Nenhuma prestação encaminhada à Chefia neste trimestre
+                {Number(infoRedeTri.em_analise_equipe || 0) > 0
+                  ? ` (${infoRedeTri.em_analise_equipe} em conferência pelo servidor responsável).`
+                  : " (aguardando retorno de diligência pela escola/servidor)."}
+              </div>
+            ) : null)}
 
           {/* Placar Enxuto de Status das Escolas no Trimestre Selecionado */}
           {infoRedeTri && (
             <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5 max-w-5xl mx-auto">
               <div className="rounded-xl bg-white border border-blue-200 px-4 py-2.5 text-center shadow-xs">
                 <div className="text-[11px] font-extrabold uppercase text-blue-700">
-                  Aguardando UNIAG
+                  {ehChefia ? "Com Servidor(a)" : "Aguardando UNIAG"}
                 </div>
                 <div className="text-xl font-extrabold text-blue-900">
-                  {infoRedeTri.aguardando_analise}
+                  {ehChefia
+                    ? infoRedeTri.em_analise_equipe ?? infoRedeTri.aguardando_analise
+                    : infoRedeTri.aguardando_analise}
                 </div>
               </div>
 
               <div className="rounded-xl bg-white border border-teal-200 px-4 py-2.5 text-center shadow-xs">
                 <div className="text-[11px] font-extrabold uppercase text-teal-700">
-                  Conferidas • Chefe
+                  {ehChefia ? "Aguardando Chefe" : "Enviadas à Chefe"}
                 </div>
                 <div className="text-xl font-extrabold text-teal-900">
-                  {infoRedeTri.conferidos_aguardando_chefe || 0}
+                  {ehChefia
+                    ? infoRedeTri.pendentes_acao_gestor ??
+                      (infoRedeTri.conferidos_aguardando_chefe || 0)
+                    : infoRedeTri.conferidos_aguardando_chefe || 0}
                 </div>
               </div>
 
@@ -1606,7 +1654,7 @@ export default function CreUniagPage() {
                                 ? "Aguardando a escola enviar o trimestre à UNIAG."
                                 : statusAtualTri === "VALIDADO_SEI"
                                 ? "Trimestre validado pela Chefe da UNIAG."
-                                : "Aguardando a Chefe da UNIAG."}
+                                : "Encaminhado à Chefe da UNIAG • aguardando validação final."}
                             </span>
                           )}
                         </div>

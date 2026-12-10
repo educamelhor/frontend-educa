@@ -72,11 +72,11 @@ const STATUS_META = {
 };
 
 const PAGAMENTO_META = {
-  PAGO: { label: "PDAF pago", cls: "bg-emerald-50 text-emerald-800 border-emerald-300" },
-  CORTESIA: { label: "Cortesia", cls: "bg-sky-50 text-sky-800 border-sky-300" },
-  VENCIDO: { label: "Assinatura vencida", cls: "bg-amber-50 text-amber-900 border-amber-300" },
-  AGUARDANDO: { label: "Aguardando pagamento", cls: "bg-slate-100 text-slate-700 border-slate-300" },
-  SEM_CONTRATO: { label: "Sem contador", cls: "bg-slate-100 text-slate-500 border-slate-300" },
+  PAGO: { label: "Módulo ativo", cls: "bg-emerald-50 text-emerald-800 border-emerald-300" },
+  CORTESIA: { label: "Módulo habilitado", cls: "bg-sky-50 text-sky-800 border-sky-300" },
+  VENCIDO: { label: "Histórico habilitado", cls: "bg-amber-50 text-amber-900 border-amber-300" },
+  AGUARDANDO: { label: "Em habilitação", cls: "bg-slate-100 text-slate-700 border-slate-300" },
+  SEM_CONTRATO: { label: "Sem contabilidade vinculada", cls: "bg-slate-100 text-slate-500 border-slate-300" },
 };
 
 export default function CreUniagPage() {
@@ -562,12 +562,18 @@ export default function CreUniagPage() {
          ══════════════════════════════════════════════════════════════════════ */}
       {trimestreSelecionado && (
         <div className="space-y-7">
-          {/* Faixa do(a) servidor(a): escolas da carteira ocultas por falta de contratação do PDAF */}
-          {!ehChefia && Number(escopo?.ocultas_nao_pagas || 0) > 0 && (
-            <div className="max-w-4xl mx-auto rounded-xl bg-slate-50 border border-slate-200 px-4 py-2.5 text-xs text-slate-700 text-center">
-              {escopo.ocultas_nao_pagas} escola(s) da sua carteira ainda não contrataram o PDAF no portal e aparecerão aqui automaticamente após o pagamento.
-            </div>
-          )}
+          {/* Aviso institucional quando nenhuma escola enviou prestação de contas no trimestre selecionado */}
+          {!carregandoResumo &&
+            infoRedeTri &&
+            Number(infoRedeTri.aguardando_analise || 0) +
+              Number(infoRedeTri.conferidos_aguardando_chefe || 0) +
+              Number(infoRedeTri.em_diligencia || 0) +
+              Number(infoRedeTri.validados_sei || 0) ===
+              0 && (
+              <div className="max-w-4xl mx-auto rounded-xl bg-slate-50 border border-slate-200 px-4 py-2.5 text-xs sm:text-sm font-medium text-slate-700 text-center">
+                Nenhuma escola enviou prestação para análise.
+              </div>
+            )}
 
           {/* Placar Enxuto de Status das Escolas no Trimestre Selecionado */}
           {infoRedeTri && (
@@ -644,13 +650,15 @@ export default function CreUniagPage() {
 
           {/* Chips Modulares das Escolas da Regional (Idêntico aos Chips de Turmas do Conselho) */}
           {escolasExibidas.length === 0 ? (
-            <p className="text-center text-slate-500 py-6">
-              {ehChefia
-                ? "Nenhuma unidade escolar vinculada a esta Coordenação Regional."
-                : Number(escopo?.total_carteira || 0) === 0
-                ? "Sua carteira ainda está vazia. A Chefe da UNIAG precisa vincular as escolas que você acompanha."
-                : "Nenhuma escola da sua carteira contratou o PDAF no portal até o momento."}
-            </p>
+            ehChefia ? (
+              <p className="text-center text-slate-500 py-6">
+                Nenhuma unidade escolar vinculada a esta Coordenação Regional.
+              </p>
+            ) : Number(escopo?.total_carteira || 0) === 0 ? (
+              <p className="text-center text-slate-500 py-6">
+                Sua carteira ainda está vazia. A Chefe da UNIAG precisa vincular as escolas que você acompanha.
+              </p>
+            ) : null
           ) : (
             <div className="flex flex-wrap justify-center gap-3.5">
               {escolasExibidas.map((esc) => {

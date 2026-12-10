@@ -28,11 +28,11 @@ const SITUACAO_META = {
 };
 
 const PAGAMENTO_LABEL = {
-  PAGO: "PDAF pago",
-  CORTESIA: "Cortesia",
-  VENCIDO: "Assinatura vencida",
-  AGUARDANDO: "Aguardando pagamento",
-  SEM_CONTRATO: "Sem contador",
+  PAGO: "Módulo ativo",
+  CORTESIA: "Módulo habilitado",
+  VENCIDO: "Histórico habilitado",
+  AGUARDANDO: "Em habilitação",
+  SEM_CONTRATO: "Sem contabilidade vinculada",
 };
 
 function formatarCpf(raw) {
@@ -391,7 +391,7 @@ export default function CreUniagEquipePage() {
                         marcada ? "bg-white/25 text-white" : "bg-slate-100 text-slate-500"
                       }`}
                     >
-                      NÃO PAGA
+                      PENDENTE
                     </span>
                   )}
                 </button>
@@ -404,8 +404,7 @@ export default function CreUniagEquipePage() {
 
           <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs text-slate-600">
-              {selecao.size} escola(s) selecionada(s). Escolas "não pagas" só aparecem para o(a) servidor(a) após o
-              contador contratar o PDAF.
+              {selecao.size} escola(s) selecionada(s). As unidades aparecem na fila de análise do(a) servidor(a) assim que habilitadas com prestação vinculada.
             </span>
             <div className="flex gap-2">
               <button

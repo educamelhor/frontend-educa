@@ -128,9 +128,17 @@ export default function Alunos() {
     async function carregarAnos() {
       try {
         const res = await api.get("/api/matriculas/anos");
-        setAnosLetivos(Array.isArray(res.data) ? res.data : []);
+        const padrao = anoLetivoPadrao();
+        const set = new Set([padrao, padrao + 1]);
+        if (Array.isArray(res.data)) {
+          res.data.forEach((a) => {
+            const n = Number(a);
+            if (Number.isInteger(n) && n >= 2020 && n <= 2100) set.add(n);
+          });
+        }
+        setAnosLetivos(Array.from(set).sort((a, b) => b - a));
       } catch {
-        setAnosLetivos([anoLetivoPadrao()]);
+        setAnosLetivos([anoLetivoPadrao() + 1, anoLetivoPadrao()]);
       }
     }
     async function carregarGovernancaImportacao() {
@@ -653,6 +661,7 @@ export default function Alunos() {
       <ImportCSV
         open={isImportOpen}
         onClose={() => setImportOpen(false)}
+        anoLetivo={anoLetivo}
         onFinish={async (res) => {
           await fetchAlunos();
           if (res && typeof res === "object") {
@@ -684,6 +693,7 @@ export default function Alunos() {
       <ImportPDF
         open={isImportPdfOpen}
         onClose={() => setImportPdfOpen(false)}
+        anoLetivo={anoLetivo}
         onFinish={async (res) => {
           await fetchAlunos();
           if (res && typeof res === "object") {

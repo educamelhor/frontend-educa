@@ -18,7 +18,10 @@ export default function ListaTurmas() {
   const [turmas, setTurmas] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [anosLetivos, setAnosLetivos] = useState([]);
+  const [anosLetivos, setAnosLetivos] = useState(() => {
+    const padrao = anoLetivoPadrao();
+    return [padrao + 1, padrao];
+  });
   const [anoLetivo, setAnoLetivo] = useState(anoLetivoPadrao());
   const [isFormOpen, setFormOpen] = useState(false);
   const [toDeleteTurma, setToDeleteTurma] = useState(null);
@@ -73,15 +76,25 @@ export default function ListaTurmas() {
         const { data } = await api.get("/api/turmas");
         setTurmas(data);
 
-        // Deriva os anos da própria lista ou API
+        // Deriva os anos da própria lista + API + ano vigente + próximo ano letivo (ex.: 2027)
+        const padrao = anoLetivoPadrao();
+        const baseYears = new Set([padrao, padrao + 1]);
+        (Array.isArray(data) ? data : []).forEach((t) => {
+          const n = Number(t?.ano);
+          if (Number.isInteger(n) && n >= 2020 && n <= 2100) baseYears.add(n);
+        });
         try {
           const res = await api.get("/api/matriculas/anos");
-          setAnosLetivos(Array.isArray(res.data) ? res.data : [anoLetivoPadrao()]);
+          if (Array.isArray(res.data)) {
+            res.data.forEach((a) => {
+              const n = Number(a);
+              if (Number.isInteger(n) && n >= 2020 && n <= 2100) baseYears.add(n);
+            });
+          }
         } catch {
-          const uniqueYears = Array.from(new Set(data.map(t => Number(t.ano)))).filter(Boolean).sort((a, b) => b - a);
-          if (!uniqueYears.includes(anoLetivoPadrao())) uniqueYears.push(anoLetivoPadrao());
-          setAnosLetivos(uniqueYears.sort((a, b) => b - a));
+          // mantém baseYears derivado localmente
         }
+        setAnosLetivos(Array.from(baseYears).sort((a, b) => b - a));
       } catch (e) {
         console.error("Erro ao carregar turmas", e);
       } finally {
@@ -136,9 +149,16 @@ export default function ListaTurmas() {
         await api.post("/api/turmas", dados);
       }
 
-      // Recarrega lista
+      // Recarrega lista e garante que o ano salvo esteja no seletor
       const { data } = await api.get("/api/turmas");
       setTurmas(data);
+      const anoSalvoNum = Number(dados.ano);
+      if (Number.isInteger(anoSalvoNum) && anoSalvoNum >= 2020) {
+        setAnosLetivos((prev) =>
+          prev.includes(anoSalvoNum) ? prev : [...prev, anoSalvoNum].sort((a, b) => b - a)
+        );
+        setAnoLetivo(anoSalvoNum);
+      }
       setFormOpen(false);
       setSuccessMessage("✅ Turma salva com sucesso!");
       setTimeout(() => setSuccessMessage(""), 3000);
@@ -192,7 +212,7 @@ export default function ListaTurmas() {
       <div className="flex justify-between items-start mb-3">
         {/* Botões à esquerda */}
         <div className="flex items-center gap-3">
-          {anoLetivo === anoLetivoPadrao() && (
+          {Number(anoLetivo) >= anoLetivoPadrao() && (
             <button
               onClick={() => {
                 setEditingTurma(null);
@@ -325,6 +345,8 @@ export default function ListaTurmas() {
         }}
         onSubmit={handleSaveTurma}
         turma={editingTurma}
+        anoSelecionado={anoLetivo}
+        anosDisponiveis={anosLetivos}
       />
 
       {/* Modal de exclusão Premium */}

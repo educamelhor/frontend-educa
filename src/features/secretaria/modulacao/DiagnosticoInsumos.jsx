@@ -38,7 +38,7 @@ function exportToCSV(filename, rows) {
   URL.revokeObjectURL(url);
 }
 
-export default function DiagnosticoInsumos({ turnoInicial = "", semestreInicial = 1 }) {
+export default function DiagnosticoInsumos({ turnoInicial = "", semestreInicial = 1, anoInicial }) {
   const navigate = useNavigate();
 
   // ─────────────────────────────────────────────────────────────
@@ -79,7 +79,7 @@ export default function DiagnosticoInsumos({ turnoInicial = "", semestreInicial 
 
   useEffect(() => {
     if (turno) carregarDiagnostico(turno, semestre);
-  }, [turno, semestre]);
+  }, [turno, semestre, anoInicial]);
 
   // ─────────────────────────────────────────────────────────────
   // Buscar Diagnóstico
@@ -89,7 +89,7 @@ export default function DiagnosticoInsumos({ turnoInicial = "", semestreInicial 
       setLoadingDiag(true);
       setErroDiag("");
       const { data } = await api.get("/api/modulacao/diagnostico", {
-        params: { turno: turnoSelecionado, semestre: sem },
+        params: { turno: turnoSelecionado, semestre: sem, ...(anoInicial ? { ano: anoInicial } : {}) },
       });
       setResumo(Array.isArray(data?.resumo_por_disciplina) ? data.resumo_por_disciplina : []);
       setDetalhe(Array.isArray(data?.detalhe_por_turma) ? data.detalhe_por_turma : []);

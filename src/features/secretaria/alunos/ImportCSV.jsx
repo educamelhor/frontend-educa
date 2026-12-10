@@ -20,7 +20,7 @@ import React, { useRef, useState } from "react";
 import api from "../../../services/api";
 import { Button } from "../../../components/ui/Button";
 
-export default function ImportCSV({ open, onClose, onFinish }) {
+export default function ImportCSV({ open, onClose, onFinish, anoLetivo }) {
   const fileRef = useRef(null);
   const ultimoResultadoRef = useRef(null);
   const [progress, setProgress] = useState(0);
@@ -107,8 +107,13 @@ export default function ImportCSV({ open, onClose, onFinish }) {
 
   async function carregarTurmasEscola() {
     try {
-      const res = await api.get("/api/turmas");
-      return Array.isArray(res.data) ? res.data : [];
+      const res = await api.get("/api/turmas", {
+        params: anoLetivo ? { ano: anoLetivo } : undefined,
+      });
+      const lista = Array.isArray(res.data) ? res.data : [];
+      return anoLetivo
+        ? lista.filter((t) => Number(t.ano) === Number(anoLetivo))
+        : lista;
     } catch (err) {
       console.error("Erro ao buscar turmas:", err);
       return [];

@@ -14,8 +14,16 @@ function anoLetivoPadrao() {
   return mes <= 1 ? hoje.getFullYear() - 1 : hoje.getFullYear();
 }
 
-export default function TurmaForm({ open, onClose, onSubmit, turma }) {
-  const anoAtual = String(anoLetivoPadrao());
+export default function TurmaForm({
+  open,
+  onClose,
+  onSubmit,
+  turma,
+  anoSelecionado,
+  anosDisponiveis = [],
+}) {
+  const anoPadrao = anoLetivoPadrao();
+  const anoInicial = String(anoSelecionado || anoPadrao);
   const [etapasList, setEtapasList] = useState([]);
 
   useEffect(() => {
@@ -31,7 +39,7 @@ export default function TurmaForm({ open, onClose, onSubmit, turma }) {
     escola_id: "",
     nome: "",
     etapa: "",
-    ano: anoAtual,
+    ano: anoInicial,
     turno: "",
     serie: "",
     regime: "anual",
@@ -110,7 +118,7 @@ export default function TurmaForm({ open, onClose, onSubmit, turma }) {
         escola_id: turma.escola_id ?? escolaIdLogin ?? "",
         nome: turma.nome ?? turma.turma ?? "",
         etapa: etapaTurma,
-        ano: turma.ano ?? anoAtual,
+        ano: String(turma.ano ?? anoInicial),
         turno: turma.turno?.toUpperCase() ?? "",
         serie: optEncontrada || (serieOriginal ? serieOriginal.toUpperCase() : ""),
         regime: turma.regime ? String(turma.regime).trim().toLowerCase() : "anual",
@@ -120,14 +128,14 @@ export default function TurmaForm({ open, onClose, onSubmit, turma }) {
         escola_id: escolaIdLogin,
         nome: "",
         etapa: "",
-        ano: anoAtual,
+        ano: anoInicial,
         turno: "",
         serie: "",
         regime: "anual",
       });
       setErrors({});
     }
-  }, [open, turma, anoAtual]);
+  }, [open, turma, anoInicial]);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -319,15 +327,40 @@ export default function TurmaForm({ open, onClose, onSubmit, turma }) {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
-                Ano Letivo
+                Ano Letivo <span className="text-red-500">*</span>
               </label>
-              <input
-                name="ano"
-                value={form.ano}
-                readOnly
-                disabled
-                className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-slate-600 font-bold text-sm cursor-not-allowed"
-              />
+              {(() => {
+                const setAnos = new Set([anoPadrao, anoPadrao + 1]);
+                (anosDisponiveis || []).forEach((a) => {
+                  const n = Number(a);
+                  if (Number.isInteger(n) && (turma || n >= anoPadrao)) setAnos.add(n);
+                });
+                if (form.ano && Number.isInteger(Number(form.ano))) {
+                  setAnos.add(Number(form.ano));
+                }
+                const opcoesAno = Array.from(setAnos).sort((a, b) => b - a);
+                return (
+                  <select
+                    name="ano"
+                    value={String(form.ano)}
+                    onChange={handleChange}
+                    className={`w-full px-3 py-2.5 rounded-xl border text-sm font-bold transition bg-white outline-none ${
+                      errors.ano
+                        ? "border-red-400 focus:border-red-500"
+                        : "border-slate-300 text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                    }`}
+                  >
+                    {opcoesAno.map((a) => (
+                      <option key={a} value={String(a)}>
+                        {a}
+                      </option>
+                    ))}
+                  </select>
+                );
+              })()}
+              {errors.ano && (
+                <p className="text-red-600 text-xs mt-1 font-medium">{errors.ano}</p>
+              )}
             </div>
 
             <div>

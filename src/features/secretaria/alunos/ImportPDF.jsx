@@ -19,7 +19,7 @@ import React, { useRef, useState } from "react";
 import api from "../../../services/api";
 import { Button } from "../../../components/ui/Button";
 
-export default function ImportPDF({ open, onClose, onFinish }) {
+export default function ImportPDF({ open, onClose, onFinish, anoLetivo }) {
   const fileRef = useRef(null);
   const [progress, setProgress] = useState(0);
   const [submitting, setSubmitting] = useState(false);
@@ -117,8 +117,10 @@ export default function ImportPDF({ open, onClose, onFinish }) {
   // ─────────────────────────────────────────────
   async function verificarTurmaExiste(turmaNome) {
     try {
-      const res = await api.get("/api/turmas");
-      const turmas = res.data || [];
+      const res = await api.get("/api/turmas", {
+        params: anoLetivo ? { ano: anoLetivo } : undefined,
+      });
+      const turmas = (res.data || []).filter((t) => !anoLetivo || Number(t.ano) === Number(anoLetivo));
       // Compara normalizando caracteres (Âº → º) e ignorando case
       const nomeNorm = turmaNome.replace(/Âº/g, "º").replace(/Âª/g, "ª").trim().toUpperCase();
       const match = turmas.find(

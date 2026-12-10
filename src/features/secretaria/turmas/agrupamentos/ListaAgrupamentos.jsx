@@ -39,7 +39,10 @@ export default function ListaAgrupamentos() {
 
   // Filtros
   const [anoLetivo, setAnoLetivo] = useState(anoLetivoPadrao());
-  const [anosLetivos, setAnosLetivos] = useState([anoLetivoPadrao()]);
+  const [anosLetivos, setAnosLetivos] = useState(() => {
+    const padrao = anoLetivoPadrao();
+    return [padrao + 1, padrao];
+  });
   const [semestreFiltro, setSemestreFiltro] = useState("TODOS");
   const [turnoFiltro, setTurnoFiltro] = useState("TODOS");
   const [tipoFiltro, setTipoFiltro] = useState("TODOS");
@@ -56,14 +59,20 @@ export default function ListaAgrupamentos() {
 
   const [agrupamentoSelecionado, setAgrupamentoSelecionado] = useState(null);
 
-  // Carrega anos disponíveis
+  // Carrega anos disponíveis (sempre incluindo vigente + próximo ano letivo)
   useEffect(() => {
+    const padrao = anoLetivoPadrao();
     api
       .get("/api/matriculas/anos")
       .then((res) => {
-        if (Array.isArray(res.data) && res.data.length > 0) {
-          setAnosLetivos(res.data);
+        const set = new Set([padrao, padrao + 1]);
+        if (Array.isArray(res.data)) {
+          res.data.forEach((a) => {
+            const n = Number(a);
+            if (Number.isInteger(n) && n >= 2020 && n <= 2100) set.add(n);
+          });
         }
+        setAnosLetivos(Array.from(set).sort((a, b) => b - a));
       })
       .catch(() => {});
   }, []);

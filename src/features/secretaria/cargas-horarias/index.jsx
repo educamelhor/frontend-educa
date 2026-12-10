@@ -100,11 +100,16 @@ export default function CargasHorariasPage() {
   const [openModalComponentesAgr, setOpenModalComponentesAgr] = useState(false);
 
   const anosDisponiveis = useMemo(() => {
-    const set = new Set();
-    turmas.forEach((t) => { if (t.ano) set.add(Number(t.ano)); });
-    set.add(getAnoLetivoAtual());
+    const padrao = getAnoLetivoAtual();
+    const set = new Set([padrao, padrao + 1]);
+    turmas.forEach((t) => {
+      if (t.ano) set.add(Number(t.ano));
+    });
+    agrupamentos.forEach((g) => {
+      if (g.ano_letivo) set.add(Number(g.ano_letivo));
+    });
     return Array.from(set).sort((a, b) => b - a);
-  }, [turmas]);
+  }, [turmas, agrupamentos]);
 
   // Regime da turma selecionada
   const ehSemestral = turmaSelecionada?.regime === "semestral";
@@ -345,31 +350,32 @@ export default function CargasHorariasPage() {
         </div>
       </div>
 
+      {/* Seletor Global de Ano Letivo (Turmas Regulares + Agrupamentos) */}
+      <div className="flex justify-center items-center gap-3">
+        <span className="text-xs font-bold text-slate-600 uppercase tracking-wider">
+          Ano Letivo:
+        </span>
+        <div className="flex flex-wrap gap-2">
+          {anosDisponiveis.map((ano) => (
+            <button
+              key={ano}
+              type="button"
+              onClick={() => handleChangeAno(ano)}
+              className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
+                anoLetivo === ano
+                  ? "bg-blue-600 text-white shadow-sm"
+                  : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
+              }`}
+            >
+              {ano}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* ── ABA 1: TURMAS REGULARES ────────────────────────────────────────── */}
       {abaAtiva === "regulares" && (
         <div className="space-y-6">
-          {/* Seletor de Ano Letivo */}
-          <div className="flex justify-center items-center gap-3">
-            <span className="text-xs font-bold text-slate-600 uppercase tracking-wider">
-              Ano Letivo:
-            </span>
-            <div className="flex gap-2">
-              {anosDisponiveis.map((ano) => (
-                <button
-                  key={ano}
-                  onClick={() => handleChangeAno(ano)}
-                  className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                    anoLetivo === ano
-                      ? "bg-blue-600 text-white shadow-sm"
-                      : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
-                  }`}
-                >
-                  {ano}
-                </button>
-              ))}
-            </div>
-          </div>
-
           {/* Botões de Turnos Oficiais */}
           <div className="flex flex-wrap justify-center gap-3">
             {turnos.map((turno) => (

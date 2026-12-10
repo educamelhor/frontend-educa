@@ -139,7 +139,9 @@ function filtraPorTurno(lista, turnoAlvo) {
 // Componente
 // ============================================================================
 export default function Modulacao() {
-  // Turno e dados
+  // Ano Letivo, Turno e Semestre
+  const [anoSelecionado, setAnoSelecionado] = useState(anoAtual);
+  const [anosDisponiveis, setAnosDisponiveis] = useState([anoAtual + 1, anoAtual]);
   const [turnoSelecionado, setTurnoSelecionado] = useState("");
   const [semestreSelecionado, setSemestreSelecionado] = useState(() => {
     const m = new Date().getMonth() + 1;
@@ -298,15 +300,32 @@ export default function Modulacao() {
   }
 
 
+  // Carrega anos letivos disponíveis (sempre incluindo vigente + próximo ano letivo)
+  useEffect(() => {
+    api
+      .get("/api/matriculas/anos")
+      .then((res) => {
+        const set = new Set([anoAtual, anoAtual + 1]);
+        if (Array.isArray(res.data)) {
+          res.data.forEach((a) => {
+            const n = Number(a);
+            if (Number.isInteger(n) && n >= 2020 && n <= 2100) set.add(n);
+          });
+        }
+        setAnosDisponiveis(Array.from(set).sort((a, b) => b - a));
+      })
+      .catch(() => {});
+  }, []);
+
   // --------------------------------------------------------------------------
-  // Carregar TURMAS do turno (robusto + filtragem por turno)
+  // Carregar TURMAS do turno (robusto + filtragem por turno e ano selecionado)
   // --------------------------------------------------------------------------
-  async function carregarTurmasDoTurno(turno) {
+  async function carregarTurmasDoTurno(turno, anoAlvo = anoSelecionado) {
     setTurmasAviso("");
     let turmas = [];
 
     try {
-      const { data } = await api.get(`/api/turmas`, { params: { turno } });
+      const { data } = await api.get(`/api/turmas`, { params: { turno, ano: anoAlvo } });
       turmas = normalizeTurmas(data);
     } catch {}
 
@@ -320,13 +339,12 @@ export default function Modulacao() {
     // Se mesmo assim vierem turmas de vários turnos, filtra
     turmas = filtrarTurmasPorTurno(turmas, turno);
 
-    // ✅ FIX MÉDIO 6: Turmas sem campo 'ano' eram pass-through (🚫 legado contaminava a visão atual).
-    // Agora exige 'ano' explícito e igual ao ano letivo corrente.
-    turmas = turmas.filter((t) => t.ano && Number(t.ano) === anoAtual);
+    // Exige 'ano' explícito e igual ao ano letivo selecionado (2026, 2027, etc.)
+    turmas = turmas.filter((t) => t.ano && Number(t.ano) === Number(anoAlvo));
 
     setTurmasTurno(turmas);
     if (turmas.length === 0) {
-      setTurmasAviso("Nenhuma turma encontrada para o turno selecionado.");
+      setTurmasAviso(`Nenhuma turma encontrada para o turno ${turno} no ano letivo ${anoAlvo}.`);
     } else {
       setTurmasAviso("");
     }
@@ -353,14 +371,14 @@ export default function Modulacao() {
       }
 
       try {
-        await carregarTurmasDoTurno(turnoSelecionado);
+        await carregarTurmasDoTurno(turnoSelecionado, anoSelecionado);
         // carrega/atualiza o map de total de aulas por professor para este turno e semestre
         const mapAulasTotais = await carregarAulasTotaisDoTurno(turnoSelecionado, semestreSelecionado);
         // Carrega aulas alocadas em Turmas de Agrupamento (Eletivas / IFA) para comunicabilidade
         let agrItens = [];
         try {
           const { data: agrData } = await api.get("/api/agrupamentos/modulacao/resumo", {
-            params: { turno: turnoSelecionado, semestre: semestreSelecionado },
+            params: { turno: turnoSelecionado, semestre: semestreSelecionado, ano: anoSelecionado },
           });
           setResumoAgrupamentos(agrData || { por_professor: {}, por_prof_disc: {}, por_prof_turno: {}, itens: [] });
           agrItens = Array.isArray(agrData?.itens) ? agrData.itens : [];
@@ -371,7 +389,7 @@ export default function Modulacao() {
         // MODULAÇÃO INTELIGENTE: carrega carga real por turma × disciplina para o semestre selecionado
         try {
           const { data: cargaTurmaData } = await api.get("/api/modulacao/carga-turma", {
-            params: { turno: turnoSelecionado, semestre: semestreSelecionado },
+            params: { turno: turnoSelecionado, semestre: semestreSelecionado, ano: anoSelecionado },
           });
           // Normaliza chaves para Number (o backend retorna string em JSON)
           const normalizado = {};
@@ -388,7 +406,7 @@ export default function Modulacao() {
 
         // busca as alocações do turno e semestre
         const { data } = await api.get("/api/modulacao", {
-          params: { turno: turnoSelecionado, semestre: semestreSelecionado },
+          params: { turno: turnoSelecionado, semestre: semestreSelecionado, ano: anoSelecionado },
         });
         const alocs = normalizeAlocacoes(data);
 
@@ -449,7 +467,7 @@ export default function Modulacao() {
       }
     }
     carregarTurnoESemestre();
-  }, [turnoSelecionado, semestreSelecionado]);
+  }, [turnoSelecionado, semestreSelecionado, anoSelecionado]);
 
   // Recarrega a lista do picker ao alterar o turno ou semestre, se ele estiver aberto
   useEffect(() => {
@@ -586,12 +604,12 @@ export default function Modulacao() {
       // total de aulas por professor (por turno)
       const mapAulas = await carregarAulasTotaisDoTurno(turno);
 
-      // alocações do turno
-      const { data } = await api.get("/api/modulacao", { params: { turno } });
+      // alocações do turno no ano letivo selecionado
+      const { data } = await api.get("/api/modulacao", { params: { turno, ano: anoSelecionado } });
       const alocs = normalizeAlocacoes(data);
 
       // 🔁 mapa id→nome das turmas (fallback se turma_nome não vier na API de horários)
-      const mapaTurmas = await carregarMapaTurmasRelatorio(turno);
+      const mapaTurmas = await carregarMapaTurmasRelatorio(turno, anoSelecionado);
 
       // agrega por professor + disciplina
       const byKey = new Map();
@@ -646,7 +664,7 @@ export default function Modulacao() {
     if (abrirRelatorios && turnoRelatorio) {
       carregarRelatorioPorTurno(turnoRelatorio);
     }
-  }, [abrirRelatorios, turnoRelatorio]);
+  }, [abrirRelatorios, turnoRelatorio, anoSelecionado]);
 
   // Recalcula automaticamente o relatório quando o mapa de cargas for atualizado
   useEffect(() => {
@@ -778,7 +796,7 @@ export default function Modulacao() {
       // Re-busca alocações atualizadas do backend e mantém a linha removida excluída
       try {
         const { data } = await api.get("/api/modulacao", {
-          params: { turno: turnoSelecionado, semestre: semestreSelecionado },
+          params: { turno: turnoSelecionado, semestre: semestreSelecionado, ano: anoSelecionado },
         });
         const alocs = normalizeAlocacoes(data);
         const alocsFiltrados = alocs.filter(
@@ -836,11 +854,12 @@ export default function Modulacao() {
       let existentesArr = [];
       try {
         const { data } = await api.get(`/api/modulacao`, {
-          params: { turno: turnoSelecionado, semestre: semestreSelecionado },
+          params: { turno: turnoSelecionado, semestre: semestreSelecionado, ano: anoSelecionado },
         });
         const existentes = Array.isArray(data?.alocacoes) ? data.alocacoes : [];
         for (const a of existentes) {
-          const k = `${a.professor_id}|${a.turma_id ?? "null"}|${a.disciplina_id}|${semestreSelecionado}`;
+          if (a.turma_id == null) continue;
+          const k = `${a.professor_id}|${a.turma_id}|${a.disciplina_id}|${semestreSelecionado}`;
           existentesSet.add(k);
           existentesArr.push(k);
         }
@@ -971,7 +990,7 @@ export default function Modulacao() {
       try {
         // recarrega alocações do turno e semestre
         const { data } = await api.get("/api/modulacao", {
-          params: { turno: turnoSelecionado, semestre: semestreSelecionado },
+          params: { turno: turnoSelecionado, semestre: semestreSelecionado, ano: anoSelecionado },
         });
         const alocs = normalizeAlocacoes(data);
 
@@ -980,7 +999,7 @@ export default function Modulacao() {
         let agrItens2 = [];
         try {
           const { data: agrData } = await api.get("/api/agrupamentos/modulacao/resumo", {
-            params: { turno: turnoSelecionado, semestre: semestreSelecionado },
+            params: { turno: turnoSelecionado, semestre: semestreSelecionado, ano: anoSelecionado },
           });
           setResumoAgrupamentos(agrData || { por_professor: {}, por_prof_disc: {}, por_prof_turno: {}, itens: [] });
           agrItens2 = Array.isArray(agrData?.itens) ? agrData.itens : [];
@@ -1109,11 +1128,11 @@ export default function Modulacao() {
   // --------------------------------------------------------------------------
   // Mapa de turmas para o turno do RELATÓRIO (id → nome)
   // --------------------------------------------------------------------------
-  async function carregarMapaTurmasRelatorio(turno) {
+  async function carregarMapaTurmasRelatorio(turno, anoAlvo = anoSelecionado) {
     // Reaproveita a mesma estratégia do carregamento de turmas da grade
     let turmas = [];
     try {
-      const { data } = await api.get(`/api/turmas`, { params: { turno } });
+      const { data } = await api.get(`/api/turmas`, { params: { turno, ano: anoAlvo } });
       turmas = normalizeTurmas(data);
     } catch {}
     if (turmas.length === 0) {
@@ -1122,7 +1141,9 @@ export default function Modulacao() {
         turmas = normalizeTurmas(data);
       } catch {}
     }
-    turmas = filtrarTurmasPorTurno(turmas, turno);
+    turmas = filtrarTurmasPorTurno(turmas, turno).filter(
+      (t) => !t.ano || Number(t.ano) === Number(anoAlvo)
+    );
 
     const map = {};
     for (const t of turmas) {
@@ -1204,7 +1225,7 @@ export default function Modulacao() {
 
     // 2) Alocações do turno e semestre (professor-disciplina-turma)
     const { data } = await api.get("/api/modulacao", {
-      params: { turno, semestre: semestreSelecionado },
+      params: { turno, semestre: semestreSelecionado, ano: anoSelecionado },
     });
     const alocs = normalizeAlocacoes(data); // [{ professor_id, professor_nome, disciplina_id, disciplina_nome, turma_id, turma_nome, turno }]
 
@@ -1213,7 +1234,7 @@ export default function Modulacao() {
     let detalhe = [];
     try {
       const { data: diag } = await api.get("/api/modulacao/diagnostico", {
-        params: { turno, semestre: semestreSelecionado },
+        params: { turno, semestre: semestreSelecionado, ano: anoSelecionado },
       });
       detalhe = Array.isArray(diag?.detalhe_por_turma) ? diag.detalhe_por_turma : [];
     } catch {
@@ -1277,7 +1298,7 @@ export default function Modulacao() {
     const setDiscAgrupamentoCobertas = new Set();
     try {
       const { data: resAgr } = await api.get("/api/agrupamentos/modulacao/resumo", {
-        params: { turno, semestre: semestreSelecionado },
+        params: { turno, semestre: semestreSelecionado, ano: anoSelecionado },
       });
       const itensAgr = Array.isArray(resAgr?.itens) ? resAgr.itens : [];
       for (const item of itensAgr) {
@@ -1404,6 +1425,29 @@ export default function Modulacao() {
 
       {/* Barra de ações (com progresso ao lado do SALVAR) */}
       <div className="flex flex-wrap items-center gap-3 mb-4">
+        {/* Seletor de Ano Letivo */}
+        <div className="inline-flex items-center gap-2 bg-white text-blue-900 border border-blue-200 px-3.5 py-2 rounded shadow-sm">
+          <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            Ano Letivo:
+          </span>
+          <select
+            value={anoSelecionado}
+            onChange={(e) => {
+              const novoAno = Number(e.target.value);
+              setAnoSelecionado(novoAno);
+              setLinhasOcultadasManual(new Set());
+              setChecarOpen(false);
+            }}
+            className="font-bold text-sm text-blue-900 bg-transparent outline-none cursor-pointer"
+          >
+            {anosDisponiveis.map((a) => (
+              <option key={a} value={a}>
+                {a}
+              </option>
+            ))}
+          </select>
+        </div>
+
         {/* Escolher Turno */}
         <div className="relative">
           <button
@@ -1660,6 +1704,7 @@ export default function Modulacao() {
   open={diagOpen}
   turnoInicial={checarTurnoAlvo}
   semestreInicial={semestreSelecionado}
+  anoInicial={anoSelecionado}
   onClose={() => setDiagOpen(false)}
 />
 
@@ -2005,7 +2050,7 @@ export default function Modulacao() {
                                 type="button"
                                 onClick={() => {
                                   if (!turmasTurno.length && turnoSelecionado) {
-                                    carregarTurmasDoTurno(turnoSelecionado);
+                                    carregarTurmasDoTurno(turnoSelecionado, anoSelecionado);
                                   }
                                   if (rowKeysJaInseridos.has(p.rowKey)) return;
                                   setLinhasOcultadasManual((prev) => {

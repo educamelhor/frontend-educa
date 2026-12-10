@@ -224,8 +224,35 @@ export default function AgrupamentoFormModal({
             </div>
           </div>
 
-          {/* Grid: Semestre e Etapa */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Grid: Ano Letivo, Semestre e Etapa */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+                Ano Letivo
+              </label>
+              <select
+                value={form.ano_letivo}
+                onChange={(e) => setForm({ ...form, ano_letivo: Number(e.target.value) })}
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none text-sm font-bold text-slate-800 transition bg-white"
+              >
+                {Array.from(
+                  new Set([
+                    new Date().getFullYear() + 1,
+                    new Date().getFullYear(),
+                    Number(anoLetivoPadrao) || new Date().getFullYear(),
+                    ...(form.ano_letivo ? [Number(form.ano_letivo)] : []),
+                  ])
+                )
+                  .filter((n) => Number.isInteger(n) && n >= 2020)
+                  .sort((a, b) => b - a)
+                  .map((a) => (
+                    <option key={a} value={a}>
+                      {a}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
                 Semestre de Oferta

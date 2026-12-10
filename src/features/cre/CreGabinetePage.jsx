@@ -19,7 +19,7 @@ import api from "../../services/api";
 import { formatBRL } from "../financeiro/financeiroUtils";
 
 const STATUS_TRI_DOT = {
-  EM_ELABORACAO: { label: "Em elaboração", dot: "bg-slate-400" },
+  EM_ELABORACAO: { label: "Não enviado", dot: "bg-slate-400" },
   ENVIADO_UNIAG: { label: "Aguardando UNIAG", dot: "bg-blue-600" },
   EM_ANALISE: { label: "Em conferência", dot: "bg-indigo-600" },
   EM_DILIGENCIA: { label: "Em diligência", dot: "bg-amber-500" },
@@ -325,20 +325,25 @@ export default function CreGabinetePage() {
                   )}
                 </div>
 
-                {podeAcessarUniag && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      navigate(
-                        `/cre/uniag?escola=${escolaSelecionada.id}&exercicio=${exercicio}`
-                      )
-                    }
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-white bg-violet-700 hover:bg-violet-800 shadow-sm transition cursor-pointer"
-                  >
-                    Auditar na UNIAG
-                    <ArrowRightIcon className="w-4 h-4" />
-                  </button>
-                )}
+                {podeAcessarUniag &&
+                  [1, 2, 3, 4].some(
+                    (t) =>
+                      (escolaSelecionada.pdaf?.trimestres_status?.[t] ||
+                        "EM_ELABORACAO") !== "EM_ELABORACAO"
+                  ) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate(
+                          `/cre/uniag?escola=${escolaSelecionada.id}&exercicio=${exercicio}`
+                        )
+                      }
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-white bg-violet-700 hover:bg-violet-800 shadow-sm transition cursor-pointer"
+                    >
+                      Auditar na UNIAG
+                      <ArrowRightIcon className="w-4 h-4" />
+                    </button>
+                  )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 text-xs sm:text-sm">
@@ -395,17 +400,27 @@ export default function CreGabinetePage() {
                       escolaSelecionada.pdaf?.trimestres_status?.[t] ||
                       "EM_ELABORACAO";
                     const meta = STATUS_TRI_DOT[st] || STATUS_TRI_DOT.EM_ELABORACAO;
+                    const naoEnviado = st === "EM_ELABORACAO";
                     return (
                       <button
                         key={t}
                         type="button"
-                        disabled={!podeAcessarUniag}
+                        disabled={!podeAcessarUniag || naoEnviado}
+                        title={
+                          naoEnviado
+                            ? "Este trimestre ainda não foi encaminhado pela escola/contabilidade para análise da UNIAG"
+                            : undefined
+                        }
                         onClick={() =>
                           navigate(
                             `/cre/uniag?escola=${escolaSelecionada.id}&exercicio=${exercicio}&trimestre=${t}`
                           )
                         }
-                        className="rounded-xl border border-slate-200 bg-slate-50 hover:bg-violet-50 p-3 text-left transition cursor-pointer disabled:cursor-default"
+                        className={`rounded-xl border p-3 text-left transition ${
+                          naoEnviado
+                            ? "border-slate-200 bg-slate-50/70 opacity-65 cursor-not-allowed"
+                            : "border-slate-200 bg-slate-50 hover:bg-violet-50 cursor-pointer"
+                        } disabled:cursor-not-allowed`}
                       >
                         <div className="text-xs font-extrabold text-slate-900">
                           {t}º Trimestre

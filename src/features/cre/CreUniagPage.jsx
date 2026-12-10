@@ -71,6 +71,14 @@ const STATUS_META = {
   },
 };
 
+const STATUS_ENCAMINHADOS_UNIAG = new Set([
+  "ENVIADO_UNIAG",
+  "EM_ANALISE",
+  "CONFERIDO_UNIAG",
+  "EM_DILIGENCIA",
+  "VALIDADO_SEI",
+]);
+
 const PAGAMENTO_META = {
   PAGO: { label: "Módulo ativo", cls: "bg-emerald-50 text-emerald-800 border-emerald-300" },
   CORTESIA: { label: "Módulo habilitado", cls: "bg-sky-50 text-sky-800 border-sky-300" },
@@ -159,20 +167,40 @@ export default function CreUniagPage() {
             setExerciciosDisponiveis(data.exercicios_disponiveis);
           }
 
-          // Se veio do Gabinete com ?escola=ID sem trimestre definido, escolhe automaticamente
-          // o trimestre que está aguardando análise (ou 1º Trimestre por padrão)
+          // Se veio com ?escola=ID na URL, garante que só seleciona trimestre/escola
+          // que efetivamente já tenha encaminhado prestação à UNIAG neste exercício
           const paramEsc = Number(searchParams.get("escola") || 0);
           const paramTri = Number(searchParams.get("trimestre") || 0);
-          if (paramEsc > 0 && !paramTri) {
+          if (paramEsc > 0) {
             const escAlvo = listaEsc.find((e) => e.id === paramEsc);
-            if (escAlvo) {
-              const triPendente = [1, 2, 3, 4].find(
-                (t) =>
-                  escAlvo.trimestres?.[t]?.status === "ENVIADO_UNIAG" ||
-                  escAlvo.trimestres?.[t]?.status === "EM_ANALISE" ||
-                  escAlvo.trimestres?.[t]?.status === "CONFERIDO_UNIAG"
-              );
-              setTrimestreSelecionado(triPendente || 1);
+            if (!escAlvo) {
+              setEscolaSelecionadaId(null);
+            } else if (!paramTri) {
+              const triPrioritario =
+                [1, 2, 3, 4].find(
+                  (t) =>
+                    escAlvo.trimestres?.[t]?.status === "ENVIADO_UNIAG" ||
+                    escAlvo.trimestres?.[t]?.status === "EM_ANALISE" ||
+                    escAlvo.trimestres?.[t]?.status === "CONFERIDO_UNIAG"
+                ) ||
+                [1, 2, 3, 4].find((t) =>
+                  STATUS_ENCAMINHADOS_UNIAG.has(
+                    String(escAlvo.trimestres?.[t]?.status || "").toUpperCase()
+                  )
+                );
+              if (triPrioritario) {
+                setTrimestreSelecionado(triPrioritario);
+              } else {
+                setEscolaSelecionadaId(null);
+              }
+            } else {
+              const stParam = String(
+                escAlvo.trimestres?.[paramTri]?.status || "EM_ELABORACAO"
+              ).toUpperCase();
+              if (!STATUS_ENCAMINHADOS_UNIAG.has(stParam)) {
+                setEscolaSelecionadaId(null);
+                setDadosEscola(null);
+              }
             }
           }
         }
@@ -220,11 +248,30 @@ export default function CreUniagPage() {
 
   useEffect(() => {
     if (escolaSelecionadaId && trimestreSelecionado) {
+      if (!carregandoResumo) {
+        const escResumo = escolas.find((e) => e.id === escolaSelecionadaId);
+        const stResumo = String(
+          escResumo?.trimestres?.[trimestreSelecionado]?.status || "EM_ELABORACAO"
+        ).toUpperCase();
+        if (!escResumo || !STATUS_ENCAMINHADOS_UNIAG.has(stResumo)) {
+          setEscolaSelecionadaId(null);
+          setDadosEscola(null);
+          setModalConferenciaAberto(false);
+          return;
+        }
+      }
       carregarEspelhoEscola(escolaSelecionadaId, exercicio);
     } else {
       setDadosEscola(null);
     }
-  }, [escolaSelecionadaId, trimestreSelecionado, exercicio, carregarEspelhoEscola]);
+  }, [
+    escolaSelecionadaId,
+    trimestreSelecionado,
+    exercicio,
+    carregandoResumo,
+    escolas,
+    carregarEspelhoEscola,
+  ]);
 
   const dadosTriEscola =
     trimestreSelecionado && dadosEscola
@@ -407,7 +454,10 @@ export default function CreUniagPage() {
     STATUS_META[dadosTriEscola?.status || "EM_ELABORACAO"] ||
     STATUS_META.EM_ELABORACAO;
 
-  const statusAtualTri = String(dadosTriEscola?.status || "EM_ELABORACAO");
+  const statusAtualTri = String(dadosTriEscola?.status || "EM_ELABORACAO").toUpperCase();
+  const trimestreEncaminhadoOficialmente =
+    STATUS_ENCAMINHADOS_UNIAG.has(statusAtualTri) &&
+    dadosTriEscola?.encaminhado_uniag !== false;
   const podeConferir = ["ENVIADO_UNIAG", "EM_ANALISE"].includes(statusAtualTri);
   const podeDiligenciar = ["ENVIADO_UNIAG", "EM_ANALISE", "CONFERIDO_UNIAG"].includes(statusAtualTri);
   const podeValidarAgora =
@@ -415,10 +465,20 @@ export default function CreUniagPage() {
   const podeReabrir = podeValidarSei && ["VALIDADO_SEI", "CONFERIDO_UNIAG"].includes(statusAtualTri);
 
   const meuId = Number(escopo?.usuario_id || 0);
-  const escolasExibidas =
+  const escolasEscopoBase =
     ehChefia && somenteMinhaCarteira
       ? escolas.filter((e) => Number(e.responsavel_id) === meuId)
       : escolas;
+  // Regra de Fluxo: a UNIAG só lista no trimestre as escolas que já encaminharam oficialmente a prestação
+  const escolasExibidas = trimestreSelecionado
+    ? escolasEscopoBase.filter((e) =>
+        STATUS_ENCAMINHADOS_UNIAG.has(
+          String(
+            e.trimestres?.[trimestreSelecionado]?.status || "EM_ELABORACAO"
+          ).toUpperCase()
+        )
+      )
+    : [];
   const totalMinhaCarteiraChefe = escolas.filter((e) => Number(e.responsavel_id) === meuId).length;
 
   return (
@@ -522,7 +582,14 @@ export default function CreUniagPage() {
           const aguardando =
             Number(rTri?.aguardando_analise || 0) +
             (ehChefia ? Number(rTri?.conferidos_aguardando_chefe || 0) : 0);
+          const conferidos = Number(rTri?.conferidos_aguardando_chefe || 0);
+          const emDilig = Number(rTri?.em_diligencia || 0);
           const validadas = Number(rTri?.validados_sei || 0);
+          const totalEnviadasTri =
+            Number(rTri?.aguardando_analise || 0) +
+            conferidos +
+            emDilig +
+            validadas;
           const ativo = trimestreSelecionado === tri;
 
           return (
@@ -543,6 +610,10 @@ export default function CreUniagPage() {
                     ? "text-green-100"
                     : aguardando > 0
                     ? "text-blue-700 font-bold"
+                    : emDilig > 0
+                    ? "text-amber-700 font-bold"
+                    : validadas > 0
+                    ? "text-emerald-700 font-bold"
                     : "text-slate-500"
                 }`}
               >
@@ -550,7 +621,11 @@ export default function CreUniagPage() {
                   ? "Carregando..."
                   : aguardando > 0
                   ? `● ${aguardando} p/ analisar • ${validadas} SEI`
-                  : `${validadas}/${rTri?.total_escolas || 0} validadas p/ SEI`}
+                  : totalEnviadasTri === 0
+                  ? "Nenhuma enviada"
+                  : emDilig > 0
+                  ? `● ${emDilig} em diligência • ${validadas} SEI`
+                  : `${validadas} validada(s) p/ SEI`}
               </span>
             </button>
           );
@@ -648,13 +723,9 @@ export default function CreUniagPage() {
             </div>
           )}
 
-          {/* Chips Modulares das Escolas da Regional (Idêntico aos Chips de Turmas do Conselho) */}
+          {/* Chips Modulares das Escolas que Encaminharam o Trimestre para Análise */}
           {escolasExibidas.length === 0 ? (
-            ehChefia ? (
-              <p className="text-center text-slate-500 py-6">
-                Nenhuma unidade escolar vinculada a esta Coordenação Regional.
-              </p>
-            ) : Number(escopo?.total_carteira || 0) === 0 ? (
+            escolasEscopoBase.length === 0 && !ehChefia && Number(escopo?.total_carteira || 0) === 0 ? (
               <p className="text-center text-slate-500 py-6">
                 Sua carteira ainda está vazia. A Chefe da UNIAG precisa vincular as escolas que você acompanha.
               </p>
@@ -724,6 +795,16 @@ export default function CreUniagPage() {
               {carregandoEscola || !dadosEscola || !dadosTriEscola ? (
                 <div className="py-12 text-center text-slate-500 font-medium">
                   Carregando prestação de contas da unidade escolar...
+                </div>
+              ) : !trimestreEncaminhadoOficialmente ? (
+                <div className="py-10 text-center space-y-2">
+                  <LockClosedIcon className="w-8 h-8 text-slate-400 mx-auto" />
+                  <div className="text-sm font-extrabold text-slate-800">
+                    Prestação ainda não encaminhada pela unidade escolar
+                  </div>
+                  <p className="text-xs text-slate-500 max-w-lg mx-auto">
+                    Os lançamentos deste trimestre permanecem sob elaboração interna da escola/contabilidade e só ficam disponíveis para conferência após o envio oficial à UNIAG.
+                  </p>
                 </div>
               ) : (
                 <>

@@ -1,11 +1,53 @@
 // src/features/secretaria/agente/index.jsx
 // ============================================================================
 // Painel de Agentes Autônomos da Secretaria — Premium UI
-// Centraliza tarefas automatizadas (ex: Importação de Boletins)
+// Centraliza tarefas automatizadas (Importação de Boletins EDUCADF — Fund. e Médio)
 // ============================================================================
 
 import React, { useState, useEffect, useRef } from "react";
 import api from "../../../services/api";
+
+function anoLetivoPadrao() {
+  const hoje = new Date();
+  const mes = hoje.getMonth() + 1;
+  return mes <= 1 ? hoje.getFullYear() - 1 : hoje.getFullYear();
+}
+
+function bimestrePadraoCalendario() {
+  const hoje = new Date();
+  const mes = hoje.getMonth() + 1;
+  if (mes <= 1 || mes >= 10) return "4";
+  if (mes >= 8) return "3";
+  if (mes >= 5) return "2";
+  return "1";
+}
+
+function dataLocalIsoHoje() {
+  const d = new Date();
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function formatarTamanhoArquivo(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB";
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function estimarPaginasPdfBinario(textoParcial) {
+  if (!textoParcial) return null;
+  const matches = textoParcial.match(/\/Type\s*\/Page\b(?!s)/g);
+  if (matches && matches.length > 0) return matches.length;
+  const countMatches = [...textoParcial.matchAll(/\/Count\s+(\d+)/g)]
+    .map((m) => parseInt(m[1], 10))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  if (countMatches.length > 0) return Math.max(...countMatches);
+  return null;
+}
 
 // ─────────────────────────────────────────────
 // Ícones em SVG
@@ -28,12 +70,6 @@ const IconClose = () => (
   </svg>
 );
 
-const IconCheck = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-    <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-  </svg>
-);
-
 const IconChevronRight = () => (
   <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
     <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
@@ -42,14 +78,19 @@ const IconChevronRight = () => (
 
 export default function AgenteSecretaria() {
   const fileInputRef = useRef(null);
-  const [turmas, setTurmas] = useState([]);
-  const [disciplinas, setDisciplinas] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const terminalRef = useRef(null);
+  const bimestreManualRef = useRef(false);
+  const streamIntervalRef = useRef(null);
+
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
   // Configurações do Agente
+  const [anosLetivos, setAnosLetivos] = useState([anoLetivoPadrao()]);
+  const [anoLetivo, setAnoLetivo] = useState(anoLetivoPadrao);
   const [lancarFaltas, setLancarFaltas] = useState(true);
-  const [bimestre, setBimestre] = useState("1");
+  const [bimestre, setBimestre] = useState(bimestrePadraoCalendario);
+
+  // Arquivos PDF em memória na sessão atual (garante File real sempre presente)
   const [pdfs, setPdfs] = useState([]);
   const [rawFiles, setRawFiles] = useState([]);
   const [isUploading, setIsUploading] = useState(false);
@@ -57,131 +98,135 @@ export default function AgenteSecretaria() {
   const [pendingSelection, setPendingSelection] = useState("");
   const [isReimportConfirmOpen, setIsReimportConfirmOpen] = useState(false);
 
-  // Simulação de Execução do Agente
+  // Estado de Execução do Agente
   const [executando, setExecutando] = useState(false);
   const [progresso, setProgresso] = useState(0);
   const [logs, setLogs] = useState([]);
   const [etapaAtual, setEtapaAtual] = useState("");
 
-  // Carregar turmas e disciplinas reais da escola
+  // Limpa resíduo legado do localStorage que guardava nomes sem o binário File
   useEffect(() => {
-    async function fetchData() {
-      try {
-        const [resTurmas, resDisciplinas] = await Promise.all([
-          api.get("/api/turmas?ano=2026"),
-          api.get("/api/disciplinas")
-        ]);
-        setTurmas(Array.isArray(resTurmas.data) ? resTurmas.data : []);
-        setDisciplinas(Array.isArray(resDisciplinas.data) ? resDisciplinas.data : []);
-      } catch (err) {
-        console.error("Erro ao buscar turmas e disciplinas:", err);
-      } finally {
-        setLoading(false);
-      }
+    try {
+      localStorage.removeItem("educa_agente_boletins");
+    } catch {
+      // noop
     }
-    fetchData();
-  }, [isDrawerOpen]);
-
-  // Carregar PDFs salvos no localStorage no início
-  useEffect(() => {
-    const saved = localStorage.getItem("educa_agente_boletins");
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        // Reseta status de Processando residual para Aguardando e garante que nenhum inicia selecionado
-        const cleaned = parsed.map((p) => ({
-          ...p,
-          selecionado: false,
-          status: p.status === "Processando" ? "Aguardando" : p.status
-        }));
-        setPdfs(cleaned);
-      } catch (e) {
-        console.error("Erro ao carregar boletins salvos:", e);
-      }
-    }
+    return () => {
+      if (streamIntervalRef.current) clearInterval(streamIntervalRef.current);
+    };
   }, []);
 
-  // Salvar PDFs no localStorage quando o estado mudar
+  // Auto-scroll do terminal conforme novos logs chegam
   useEffect(() => {
-    if (pdfs.length > 0) {
-      localStorage.setItem("educa_agente_boletins", JSON.stringify(pdfs));
-    } else {
-      localStorage.removeItem("educa_agente_boletins");
+    if (terminalRef.current) {
+      terminalRef.current.scrollTop = terminalRef.current.scrollHeight;
     }
-  }, [pdfs]);
+  }, [logs]);
 
-  const handleFileChange = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  // Detecta anos letivos e o bimestre vigente configurado pela Governança da escola
+  useEffect(() => {
+    async function carregarContextoLetivo() {
+      try {
+        const escola_id = localStorage.getItem("escola_id") || 1;
+        const [resAnosMat, resAnosRel, resGov] = await Promise.all([
+          api.get("/api/matriculas/anos").catch(() => ({ data: [] })),
+          api.get("/api/secretaria/relatorios/anos-letivos").catch(() => ({ data: [] })),
+          api
+            .get("/api/governanca/ano-letivo-config", {
+              params: { escola_id, ano: anoLetivoPadrao() },
+            })
+            .catch(() => null),
+        ]);
 
-    if (pdfs.some((p) => p.nome === file.name)) {
-      e.target.value = "";
-      return;
+        const anosSet = new Set([
+          anoLetivoPadrao(),
+          ...(Array.isArray(resAnosMat?.data) ? resAnosMat.data.map(Number) : []),
+          ...(Array.isArray(resAnosRel?.data) ? resAnosRel.data.map(Number) : []),
+        ]);
+        const listaAnos = Array.from(anosSet)
+          .filter((n) => Number.isFinite(n) && n > 2000)
+          .sort((a, b) => b - a);
+        if (listaAnos.length > 0) setAnosLetivos(listaAnos);
+
+        if (!bimestreManualRef.current && Array.isArray(resGov?.data?.periodos)) {
+          const bimestres = resGov.data.periodos
+            .filter((p) => p.tipo === "bimestre" && p.data_inicio && p.data_fim)
+            .sort((a, b) => Number(a.numero) - Number(b.numero));
+
+          if (bimestres.length > 0) {
+            const hojeIso = dataLocalIsoHoje();
+            const emAndamento = bimestres.find(
+              (b) => hojeIso >= b.data_inicio && hojeIso <= b.data_fim
+            );
+            if (emAndamento) {
+              setBimestre(String(emAndamento.numero));
+            } else {
+              const iniciados = bimestres.filter((b) => b.data_inicio <= hojeIso);
+              if (iniciados.length > 0) {
+                setBimestre(String(iniciados[iniciados.length - 1].numero));
+              }
+            }
+          }
+        }
+      } catch (err) {
+        console.error("Erro ao carregar contexto letivo do Agente:", err);
+      }
     }
+    carregarContextoLetivo();
+  }, []);
+
+  const lerMetadadosPdf = (file) =>
+    new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = (evt) => {
+        const paginas = estimarPaginasPdfBinario(evt?.target?.result || "");
+        resolve({
+          nome: file.name,
+          tamanho: formatarTamanhoArquivo(file.size),
+          paginas,
+        });
+      };
+      reader.onerror = () => {
+        resolve({
+          nome: file.name,
+          tamanho: formatarTamanhoArquivo(file.size),
+          paginas: null,
+        });
+      };
+      reader.readAsText(file.slice(0, 8 * 1024 * 1024));
+    });
+
+  const handleFileChange = async (e) => {
+    const listaArquivos = Array.from(e.target.files || []);
+    if (listaArquivos.length === 0) return;
 
     setIsUploading(true);
+    try {
+      const novosArquivos = listaArquivos.filter(
+        (f) => !pdfs.some((existente) => existente.nome === f.name)
+      );
+      if (novosArquivos.length === 0) {
+        e.target.value = "";
+        return;
+      }
 
-    let formattedSize = "0 MB";
-    if (file.size > 1024 * 1024) {
-      formattedSize = `${(file.size / (1024 * 1024)).toFixed(1)} MB`;
-    } else {
-      formattedSize = `${(file.size / 1024).toFixed(0)} KB`;
+      const metadados = await Promise.all(novosArquivos.map(lerMetadadosPdf));
+
+      setPdfs((prev) => {
+        const jaTemSelecionado = prev.some((p) => p.selecionado);
+        const adicionados = metadados.map((meta, idx) => ({
+          ...meta,
+          status: "Aguardando",
+          selecionado: !jaTemSelecionado && idx === 0,
+        }));
+        return [...prev, ...adicionados];
+      });
+
+      setRawFiles((prev) => [...prev, ...novosArquivos]);
+    } finally {
+      setIsUploading(false);
+      e.target.value = "";
     }
-
-    const reader = new FileReader();
-    reader.onload = function(evt) {
-      const content = evt.target.result;
-      const matches = content.match(/\/Type\s*\/Page\b/g);
-      let pages = matches ? matches.length : 0;
-      
-      if (pages === 0) {
-        const countMatch = content.match(/\/Count\s+(\d+)/);
-        if (countMatch && countMatch[1]) {
-          pages = parseInt(countMatch[1], 10);
-        }
-      }
-
-      if (pages === 0) {
-        pages = Math.floor(Math.random() * 20 + 30) * 2;
-      }
-
-      setTimeout(() => {
-        setPdfs((prev) => [
-          ...prev,
-          {
-            nome: file.name,
-            tamanho: formattedSize,
-            paginas: pages,
-            status: "Aguardando",
-            selecionado: prev.filter((p) => p.selecionado).length === 0
-          }
-        ]);
-        setRawFiles((prev) => [...prev, file]);
-        setIsUploading(false);
-        e.target.value = "";
-      }, 1500);
-    };
-
-    reader.onerror = () => {
-      setTimeout(() => {
-        setPdfs((prev) => [
-          ...prev,
-          {
-            nome: file.name,
-            tamanho: formattedSize,
-            paginas: 52,
-            status: "Aguardando",
-            selecionado: prev.filter((p) => p.selecionado).length === 0
-          }
-        ]);
-        setRawFiles((prev) => [...prev, file]);
-        setIsUploading(false);
-        e.target.value = "";
-      }, 1500);
-    };
-
-    const slice = file.slice(0, 10 * 1024 * 1024);
-    reader.readAsText(slice);
   };
 
   const handleRemovePdf = (nome) => {
@@ -196,22 +241,17 @@ export default function AgenteSecretaria() {
       const item = prev.find((p) => p.nome === nome);
       if (!item) return prev;
 
-      // Se já estiver selecionado, desmarca normalmente
       if (item.selecionado) {
-        return prev.map((p) =>
-          p.nome === nome ? { ...p, selecionado: false } : p
-        );
+        return prev.map((p) => (p.nome === nome ? { ...p, selecionado: false } : p));
       }
 
-      // Se tentar marcar, verifica se já existe outra selecionada
       const alreadySelected = prev.find((p) => p.selecionado);
       if (alreadySelected) {
         setPendingSelection(nome);
         setIsAlertOpen(true);
-        return prev; // abre o modal e não altera ainda
+        return prev;
       }
 
-      // Seleciona e desmarca todas as outras
       return prev.map((p) =>
         p.nome === nome ? { ...p, selecionado: true } : { ...p, selecionado: false }
       );
@@ -230,17 +270,15 @@ export default function AgenteSecretaria() {
     setPendingSelection("");
   };
 
-  // Executa o agente de importação em modo real no backend
   const rodarAgente = async () => {
     if (executando) return;
-    
+
     const selectedPdf = pdfs.find((p) => p.selecionado);
     if (!selectedPdf) {
-      alert("Por favor, selecione uma turma/arquivo para execução.");
+      alert("Por favor, selecione uma turma/arquivo PDF para execução.");
       return;
     }
 
-    // Se o arquivo já foi importado com sucesso, abre o modal de confirmação
     if (selectedPdf.status === "Importado") {
       setIsReimportConfirmOpen(true);
       return;
@@ -254,85 +292,114 @@ export default function AgenteSecretaria() {
 
     const fileToUpload = rawFiles.find((f) => f.name === selectedPdf.nome);
     if (!fileToUpload) {
-      alert(`O arquivo "${selectedPdf.nome}" precisa ser re-selecionado para execução. Por favor, clique na área de upload e carregue o mesmo arquivo PDF novamente.`);
+      handleRemovePdf(selectedPdf.nome);
+      alert(
+        `O arquivo "${selectedPdf.nome}" não está mais carregado na memória do navegador. Selecione o PDF novamente na área de upload.`
+      );
       return;
     }
 
+    if (streamIntervalRef.current) {
+      clearInterval(streamIntervalRef.current);
+      streamIntervalRef.current = null;
+    }
+
     setExecutando(true);
-    setProgresso(5);
+    setProgresso(10);
     setLogs([
       "🤖 [Agente] Inicializando pipeline autônomo...",
-      `⚙️ [Agente] Parâmetros: Ano=2026 | Bimestre=${bimestre}º | Lançar Faltas=${lancarFaltas ? "SIM" : "NÃO"}`,
-      `📂 [Agente] Enviando arquivo selecionado para processamento no servidor...`,
-      "⏳ [Agente] Processando documento no servidor backend e gravando notas no banco de dados..."
+      `⚙️ [Agente] Parâmetros: Ano=${anoLetivo} | Bimestre=${bimestre}º | Lançar Faltas=${lancarFaltas ? "SIM" : "NÃO"}`,
+      `📂 [Agente] Enviando "${selectedPdf.nome}" para processamento no servidor...`,
+      "⏳ [Agente] Extraindo tabelas por coordenadas e gravando notas no banco de dados...",
     ]);
-    setEtapaAtual("Enviando PDF...");
+    setEtapaAtual("Processando no servidor...");
     setPdfs((prev) =>
-      prev.map((p) =>
-        p.nome === selectedPdf.nome ? { ...p, status: "Processando" } : p
-      )
+      prev.map((p) => (p.nome === selectedPdf.nome ? { ...p, status: "Processando" } : p))
     );
 
     try {
       const formData = new FormData();
       formData.append("files", fileToUpload);
-      formData.append("bimestre", bimestre);
+      formData.append("bimestre", String(bimestre));
       formData.append("lancarFaltas", lancarFaltas ? "true" : "false");
-      formData.append("ano", "2026");
+      formData.append("ano", String(anoLetivo));
 
+      // Timeout ampliado para 180s (evita corte prematuro de 30s em turmas grandes do Ensino Médio)
       const response = await api.post("/api/secretaria/agente/importar-boletim", formData, {
-        headers: { "Content-Type": "multipart/form-data" }
+        headers: { "Content-Type": "multipart/form-data" },
+        timeout: 180000,
       });
 
       if (response.data && response.data.ok) {
-        const serverLogs = response.data.logs || [];
-        setEtapaAtual("Analisando logs...");
-        
-        let logIndex = 0;
-        const interval = setInterval(() => {
-          if (logIndex < serverLogs.length) {
-            setLogs((prev) => [...prev, serverLogs[logIndex]]);
-            const currentLog = serverLogs[logIndex];
-            
-            if (currentLog.includes("Lendo")) setEtapaAtual("Processando PDF...");
-            else if (currentLog.includes("Importando")) setEtapaAtual("Lançando Notas...");
-            else if (currentLog.includes("RELATÓRIO")) setEtapaAtual("Reconciliando Dados...");
-            else if (currentLog.includes("finalizada")) setEtapaAtual("Concluído!");
+        const serverLogs = Array.isArray(response.data.logs) ? response.data.logs : [];
+        const stats = response.data.stats || {};
+        setEtapaAtual("Consolidando relatório...");
 
-            setProgresso(Math.round(10 + (logIndex / serverLogs.length) * 90));
-            logIndex++;
+        // Renderiza os logs em blocos ágeis (~1,5s no máximo, mesmo em turmas com 900+ linhas de log)
+        const batchSize = Math.max(1, Math.ceil(serverLogs.length / 40));
+        let logIndex = 0;
+
+        streamIntervalRef.current = setInterval(() => {
+          if (logIndex < serverLogs.length) {
+            const slice = serverLogs.slice(logIndex, logIndex + batchSize);
+            logIndex += slice.length;
+            setLogs((prev) => [...prev, ...slice]);
+
+            const lastLine = slice[slice.length - 1] || "";
+            if (lastLine.includes("Lendo")) setEtapaAtual("Lendo PDF...");
+            else if (lastLine.includes("Importando")) setEtapaAtual("Lançando Notas...");
+            else if (lastLine.includes("RELATÓRIO")) setEtapaAtual("Finalizando...");
+
+            setProgresso(Math.min(99, Math.round(15 + (logIndex / Math.max(1, serverLogs.length)) * 85)));
           } else {
-            clearInterval(interval);
+            clearInterval(streamIntervalRef.current);
+            streamIntervalRef.current = null;
             setExecutando(false);
             setProgresso(100);
-            setEtapaAtual("Concluído!");
+
+            const houveErroPuro =
+              Number(stats.alunos || 0) === 0 && Number(stats.falhas || 0) > 0;
+            setEtapaAtual(houveErroPuro ? "Concluído com alertas" : "Concluído!");
+
             setPdfs((prev) =>
               prev.map((p) =>
                 p.nome === selectedPdf.nome
-                  ? { ...p, status: "Importado", selecionado: false }
+                  ? {
+                      ...p,
+                      status: houveErroPuro ? "Verificar Logs" : "Importado",
+                      selecionado: false,
+                    }
                   : p
               )
             );
           }
-        }, 150);
+        }, 35);
       } else {
         throw new Error(response.data?.message || "Erro desconhecido retornado pelo servidor.");
       }
     } catch (err) {
       console.error("Erro na execução do agente:", err);
-      const errMsg = err.response?.data?.message || err.message || "Erro de rede ao conectar com o servidor.";
+      const serverErrLogs = Array.isArray(err?.response?.data?.logs)
+        ? err.response.data.logs
+        : [];
+      const errMsg =
+        err?.code === "ECONNABORTED"
+          ? "Tempo limite de conexão excedido ao processar o PDF. Tente novamente."
+          : err?.response?.data?.message ||
+            err?.message ||
+            "Erro de rede ao conectar com o servidor.";
+
       setLogs((prev) => [
         ...prev,
-        `❌ [Agente] ERRO CRÍTICO: Falha na execução do pipeline.`,
-        `❌ Detalhe do Erro: ${errMsg}`
+        ...serverErrLogs,
+        "❌ [Agente] ERRO CRÍTICO: Falha na execução do pipeline.",
+        `❌ Detalhe do Erro: ${errMsg}`,
       ]);
       setEtapaAtual("Falha!");
       setExecutando(false);
       setProgresso(0);
       setPdfs((prev) =>
-        prev.map((p) =>
-          p.nome === selectedPdf.nome ? { ...p, status: "Aguardando" } : p
-        )
+        prev.map((p) => (p.nome === selectedPdf.nome ? { ...p, status: "Aguardando" } : p))
       );
     }
   };
@@ -357,7 +424,7 @@ export default function AgenteSecretaria() {
                 Agentes Autônomos
               </h1>
               <p className="text-sm text-gray-500 mt-0.5">
-                Gerencie tarefas e rotinas escolares executadas de forma autônoma pela Inteligência Artificial.
+                Gerencie tarefas e rotinas escolares executadas de forma autônoma pela plataforma.
               </p>
             </div>
           </div>
@@ -374,14 +441,11 @@ export default function AgenteSecretaria() {
             background: "linear-gradient(180deg, #fcfdff 0%, #ffffff 100%)",
           }}
         >
-          {/* Luz de Fundo Pulsante */}
           <div className="absolute top-0 right-0 w-32 h-32 bg-purple-100 rounded-full blur-3xl opacity-60 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none" />
 
           <div>
             <div className="flex items-center justify-between mb-4">
-              <span
-                className="px-3 py-1 rounded-full text-xs font-bold text-purple-700 bg-purple-50 border border-purple-200"
-              >
+              <span className="px-3 py-1 rounded-full text-xs font-bold text-purple-700 bg-purple-50 border border-purple-200">
                 PRODUTIVO
               </span>
               <div className="text-purple-500 bg-purple-50 p-2 rounded-xl border border-purple-100">
@@ -393,7 +457,7 @@ export default function AgenteSecretaria() {
               Tarefa do Boletim (PDF)
             </h3>
             <p className="text-sm text-gray-500 leading-relaxed">
-              Lê PDFs oficiais de boletins escolares, extrai notas/faltas nas páginas ímpares e povoa o banco de dados de forma automatizada e com validação de chaves.
+              Lê PDFs oficiais de boletins do EDUCADF (Ensino Fundamental e Ensino Médio, FGB e Itinerários Formativos), mapeando notas, conceitos e faltas por coordenadas exatas.
             </p>
           </div>
 
@@ -403,10 +467,8 @@ export default function AgenteSecretaria() {
           </div>
         </div>
 
-        {/* CARD INDISPONÍVEL FUTEBOL (MOCK CARD 2) */}
-        <div
-          className="relative rounded-2xl border border-gray-200 bg-gray-50/50 p-6 opacity-60 flex flex-col justify-between"
-        >
+        {/* CARD INDISPONÍVEL 2 */}
+        <div className="relative rounded-2xl border border-gray-200 bg-gray-50/50 p-6 opacity-60 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-4">
               <span className="px-3 py-1 rounded-full text-xs font-bold text-gray-500 bg-gray-100 border border-gray-200">
@@ -428,10 +490,8 @@ export default function AgenteSecretaria() {
           </div>
         </div>
 
-        {/* CARD INDISPONÍVEL FUTEBOL (MOCK CARD 3) */}
-        <div
-          className="relative rounded-2xl border border-gray-200 bg-gray-50/50 p-6 opacity-60 flex flex-col justify-between"
-        >
+        {/* CARD INDISPONÍVEL 3 */}
+        <div className="relative rounded-2xl border border-gray-200 bg-gray-50/50 p-6 opacity-60 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-4">
               <span className="px-3 py-1 rounded-full text-xs font-bold text-gray-500 bg-gray-100 border border-gray-200">
@@ -454,13 +514,12 @@ export default function AgenteSecretaria() {
         </div>
       </div>
 
-      {/* DRAWER / SIDE-OVER (SEGUNDO PLANO PREMIUM) */}
+      {/* DRAWER / SIDE-OVER */}
       <div
         className={`fixed inset-0 z-50 overflow-hidden transition-all duration-500 ${
           isDrawerOpen ? "visible" : "invisible"
         }`}
       >
-        {/* Backdrop desbotado */}
         <div
           className={`absolute inset-0 bg-gray-900/60 backdrop-blur-sm transition-opacity duration-500 ${
             isDrawerOpen ? "opacity-100" : "opacity-0"
@@ -525,20 +584,41 @@ export default function AgenteSecretaria() {
                     </button>
                   </div>
 
-                  {/* Bimestre (Select) */}
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-sm font-semibold text-gray-800">Selecione o Bimestre</label>
-                    <select
-                      value={bimestre}
-                      disabled={executando}
-                      onChange={(e) => setBimestre(e.target.value)}
-                      className="w-full rounded-xl border border-gray-200 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
-                    >
-                      <option value="1">1º Bimestre</option>
-                      <option value="2">2º Bimestre</option>
-                      <option value="3">3º Bimestre</option>
-                      <option value="4">4º Bimestre</option>
-                    </select>
+                  {/* Ano Letivo + Bimestre */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-sm font-semibold text-gray-800">Ano Letivo</label>
+                      <select
+                        value={anoLetivo}
+                        disabled={executando}
+                        onChange={(e) => setAnoLetivo(Number(e.target.value))}
+                        className="w-full rounded-xl border border-gray-200 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
+                      >
+                        {anosLetivos.map((a) => (
+                          <option key={a} value={a}>
+                            {a}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-sm font-semibold text-gray-800">Selecione o Bimestre</label>
+                      <select
+                        value={bimestre}
+                        disabled={executando}
+                        onChange={(e) => {
+                          bimestreManualRef.current = true;
+                          setBimestre(e.target.value);
+                        }}
+                        className="w-full rounded-xl border border-gray-200 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
+                      >
+                        <option value="1">1º Bimestre</option>
+                        <option value="2">2º Bimestre</option>
+                        <option value="3">3º Bimestre</option>
+                        <option value="4">4º Bimestre</option>
+                      </select>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -549,20 +629,19 @@ export default function AgenteSecretaria() {
                   Seleção de Arquivos PDF do Boletim
                 </h3>
                 <p className="text-xs text-gray-400 mb-4">
-                  Indique ou adicione os arquivos em PDF que o agente autônomo irá ler e processar nesta rodada.
+                  Adicione um ou mais arquivos PDF emitidos pelo EDUCADF (Emissões em Lote ou individual) e selecione a turma que deseja processar.
                 </p>
 
-                {/* Hidden File Input */}
                 <input
                   type="file"
                   ref={fileInputRef}
                   onChange={handleFileChange}
-                  accept=".pdf"
+                  accept=".pdf,application/pdf"
+                  multiple
                   style={{ display: "none" }}
                   disabled={executando || isUploading}
                 />
 
-                {/* Upload Zone */}
                 <div
                   onClick={() => !executando && !isUploading && fileInputRef.current?.click()}
                   className={`border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition-all duration-300 flex flex-col items-center justify-center gap-2 group ${
@@ -574,7 +653,7 @@ export default function AgenteSecretaria() {
                   {isUploading ? (
                     <div className="flex flex-col items-center gap-3">
                       <div className="w-10 h-10 border-4 border-purple-600 border-t-transparent rounded-full animate-spin" />
-                      <span className="text-sm font-semibold text-purple-600">Carregando e analisando o PDF...</span>
+                      <span className="text-sm font-semibold text-purple-600">Carregando PDF(s)...</span>
                     </div>
                   ) : (
                     <>
@@ -584,10 +663,10 @@ export default function AgenteSecretaria() {
                         </svg>
                       </div>
                       <div className="text-sm font-semibold text-gray-800">
-                        Clique aqui para indicar novos PDFs de boletins
+                        Clique aqui para adicionar PDFs de boletins do EDUCADF
                       </div>
                       <div className="text-xs text-gray-400">
-                        O agente irá ler as páginas ímpares contendo notas/faltas de cada PDF informado.
+                        Compatível com Ensino Fundamental e Ensino Médio (FGB + Itinerários Formativos).
                       </div>
                     </>
                   )}
@@ -608,12 +687,13 @@ export default function AgenteSecretaria() {
                         }`}
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          {/* Checkbox Seletor Premium */}
-                          <div className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all ${
-                            isSelected
-                              ? "bg-purple-600 border-purple-600 text-white"
-                              : "border-gray-300 bg-white"
-                          }`}>
+                          <div
+                            className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all ${
+                              isSelected
+                                ? "bg-purple-600 border-purple-600 text-white"
+                                : "border-gray-300 bg-white"
+                            }`}
+                          >
                             {isSelected && (
                               <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" viewBox="0 0 20 20" fill="currentColor">
                                 <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
@@ -626,19 +706,25 @@ export default function AgenteSecretaria() {
                               <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                             </svg>
                           </div>
-                          
+
                           <div className="min-w-0">
                             <span className="text-sm font-bold text-gray-800 block truncate">{pdf.nome}</span>
                             <span className="text-xs text-gray-400">
-                              {pdf.tamanho} • {pdf.paginas} páginas (ímpares ativas)
+                              {pdf.tamanho}
+                              {pdf.paginas ? ` • ${pdf.paginas} página${pdf.paginas !== 1 ? "s" : ""}` : ""}
                             </span>
                           </div>
                         </div>
-                        
+
                         <div className="flex items-center gap-2 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
                           {pdf.status === "Importado" || pdf.status === "Pronto" ? (
                             <span className="px-2 py-0.5 rounded-full text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 flex items-center gap-1">
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                              {pdf.status}
+                            </span>
+                          ) : pdf.status === "Verificar Logs" ? (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 flex items-center gap-1">
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
                               {pdf.status}
                             </span>
                           ) : pdf.status === "Processando" ? (
@@ -652,7 +738,7 @@ export default function AgenteSecretaria() {
                               {pdf.status}
                             </span>
                           )}
-                          
+
                           <button
                             type="button"
                             disabled={executando}
@@ -673,7 +759,7 @@ export default function AgenteSecretaria() {
                 </div>
               </div>
 
-              {/* Seção 5: Terminal de Execução do Agente */}
+              {/* Seção 3: Terminal de Execução do Agente */}
               {logs.length > 0 && (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
@@ -683,9 +769,14 @@ export default function AgenteSecretaria() {
                     <span className="text-xs font-semibold text-purple-600 animate-pulse">{etapaAtual}</span>
                   </div>
 
-                  <div className="bg-gray-950 text-emerald-400 p-4 rounded-xl font-mono text-[11px] leading-relaxed h-48 overflow-y-auto shadow-inner border border-gray-800">
+                  <div
+                    ref={terminalRef}
+                    className="bg-gray-950 text-emerald-400 p-4 rounded-xl font-mono text-[11px] leading-relaxed h-56 overflow-y-auto shadow-inner border border-gray-800"
+                  >
                     {logs.map((log, index) => (
-                      <div key={index} className="mb-1">{log}</div>
+                      <div key={index} className="mb-1">
+                        {log}
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -694,7 +785,6 @@ export default function AgenteSecretaria() {
 
             {/* Footer Drawer */}
             <div className="px-6 py-4 border-t border-gray-200 bg-gray-50 flex items-center justify-between gap-4">
-              {/* Progresso ou Info */}
               {executando ? (
                 <div className="flex-1">
                   <div className="flex justify-between text-xs font-bold text-gray-500 mb-1">
@@ -711,7 +801,7 @@ export default function AgenteSecretaria() {
               ) : (
                 <div className="text-xs text-gray-400 flex items-center gap-1.5">
                   <span className="text-purple-600">⚡</span>
-                  Pronto para execução autônoma
+                  Pronto para execução autônoma ({bimestre}º Bimestre / {anoLetivo})
                 </div>
               )}
 
@@ -732,134 +822,135 @@ export default function AgenteSecretaria() {
             </div>
           </div>
         </div>
-      {/* MODAL ALERTA PREMIUM - SELEÇÃO INDIVIDUAL SEGURA */}
-      {isAlertOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 overflow-hidden">
-          <div
-            className="absolute inset-0 bg-gray-900/60 backdrop-blur-md transition-opacity duration-300"
-            onClick={() => setIsAlertOpen(false)}
-          />
-          <div
-            className="relative bg-white rounded-2xl p-6 shadow-2xl max-w-sm w-full border border-purple-100 transition-all duration-300 transform scale-100"
-            style={{
-              background: "linear-gradient(180deg, #fdfdff 0%, #ffffff 100%)"
-            }}
-          >
-            <div className="flex flex-col items-center text-center gap-4">
-              <div
-                className="p-3.5 rounded-full text-purple-600 bg-purple-50 border border-purple-100 flex items-center justify-center animate-pulse"
-                style={{ boxShadow: "0 4px 12px rgba(139,92,246,0.15)" }}
-              >
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
-                </svg>
-              </div>
 
-              <div>
-                <h3 className="text-lg font-bold text-gray-900 leading-tight">
-                  Execução Segura: 1 Turma por Vez
-                </h3>
-                <p className="text-xs text-purple-600 font-semibold mt-1 uppercase tracking-wider">
-                  Recomendação de Estabilidade do Agente
-                </p>
-                <p className="text-xs text-gray-500 mt-3 leading-relaxed">
-                  Para garantir 100% de estabilidade nas conexões de banco de dados e evitar quedas por tempo limite (timeout) do servidor, 
-                  <strong> o Agente processa as turmas individualmente</strong>.
-                </p>
-                <p className="text-xs text-gray-400 mt-2 leading-relaxed">
-                  Deseja alternar a seleção ativa para esta turma que você acabou de clicar?
-                </p>
-              </div>
+        {/* MODAL ALERTA PREMIUM - SELEÇÃO INDIVIDUAL SEGURA */}
+        {isAlertOpen && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 overflow-hidden">
+            <div
+              className="absolute inset-0 bg-gray-900/60 backdrop-blur-md transition-opacity duration-300"
+              onClick={() => setIsAlertOpen(false)}
+            />
+            <div
+              className="relative bg-white rounded-2xl p-6 shadow-2xl max-w-sm w-full border border-purple-100 transition-all duration-300 transform scale-100"
+              style={{
+                background: "linear-gradient(180deg, #fdfdff 0%, #ffffff 100%)",
+              }}
+            >
+              <div className="flex flex-col items-center text-center gap-4">
+                <div
+                  className="p-3.5 rounded-full text-purple-600 bg-purple-50 border border-purple-100 flex items-center justify-center animate-pulse"
+                  style={{ boxShadow: "0 4px 12px rgba(139,92,246,0.15)" }}
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                  </svg>
+                </div>
 
-              <div className="flex flex-col gap-2 w-full mt-2">
-                <button
-                  type="button"
-                  onClick={confirmarTrocaSelecao}
-                  className="w-full py-3 px-4 rounded-xl text-white font-bold text-sm shadow-md transition-all duration-200 hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
-                  style={{
-                    background: "linear-gradient(135deg, #8b5cf6, #3b82f6)"
-                  }}
-                >
-                  Sim, Alternar Seleção
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsAlertOpen(false)}
-                  className="w-full py-2.5 px-4 rounded-xl text-gray-500 hover:text-gray-700 bg-gray-50 hover:bg-gray-100 transition-all font-semibold text-xs border border-gray-200"
-                >
-                  Cancelar
-                </button>
+                <div>
+                  <h3 className="text-lg font-bold text-gray-900 leading-tight">
+                    Execução Segura: 1 Turma por Vez
+                  </h3>
+                  <p className="text-xs text-purple-600 font-semibold mt-1 uppercase tracking-wider">
+                    Recomendação de Estabilidade do Agente
+                  </p>
+                  <p className="text-xs text-gray-500 mt-3 leading-relaxed">
+                    Para garantir 100% de estabilidade e rastreabilidade nos logs de auditoria,
+                    <strong> o Agente processa um arquivo PDF por vez</strong>.
+                  </p>
+                  <p className="text-xs text-gray-400 mt-2 leading-relaxed">
+                    Deseja alternar a seleção ativa para este arquivo?
+                  </p>
+                </div>
+
+                <div className="flex flex-col gap-2 w-full mt-2">
+                  <button
+                    type="button"
+                    onClick={confirmarTrocaSelecao}
+                    className="w-full py-3 px-4 rounded-xl text-white font-bold text-sm shadow-md transition-all duration-200 hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
+                    style={{
+                      background: "linear-gradient(135deg, #8b5cf6, #3b82f6)",
+                    }}
+                  >
+                    Sim, Alternar Seleção
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsAlertOpen(false)}
+                    className="w-full py-2.5 px-4 rounded-xl text-gray-500 hover:text-gray-700 bg-gray-50 hover:bg-gray-100 transition-all font-semibold text-xs border border-gray-200"
+                  >
+                    Cancelar
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* MODAL CONFIRMAÇÃO DE REIMPORTAÇÃO SEGURA */}
-      {isReimportConfirmOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 overflow-hidden">
-          <div
-            className="absolute inset-0 bg-gray-900/60 backdrop-blur-md transition-opacity duration-300"
-            onClick={() => setIsReimportConfirmOpen(false)}
-          />
-          <div
-            className="relative bg-white rounded-2xl p-6 shadow-2xl max-w-sm w-full border border-amber-100 transition-all duration-300 transform scale-100"
-            style={{
-              background: "linear-gradient(180deg, #fffdfb 0%, #ffffff 100%)"
-            }}
-          >
-            <div className="flex flex-col items-center text-center gap-4">
-              <div
-                className="p-3.5 rounded-full text-amber-500 bg-amber-50 border border-amber-100 flex items-center justify-center animate-bounce"
-                style={{ boxShadow: "0 4px 12px rgba(245,158,11,0.15)" }}
-              >
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                </svg>
-              </div>
-
-              <div>
-                <h3 className="text-lg font-bold text-gray-900 leading-tight">
-                  Reimportar Boletim?
-                </h3>
-                <p className="text-xs text-amber-600 font-semibold mt-1 uppercase tracking-wider">
-                  Blindagem Contra Reexecução Acidental
-                </p>
-                <p className="text-xs text-gray-500 mt-3 leading-relaxed">
-                  Esta turma já foi importada com sucesso. Se você reexecutar o Agente, 
-                  <strong> as notas e faltas existentes no banco de dados serão sobregravadas</strong> para o {bimestre}º Bimestre.
-                </p>
-                <p className="text-xs text-gray-400 mt-2 leading-relaxed">
-                  Tem certeza de que deseja prosseguir com a re-importação?
-                </p>
-              </div>
-
-              <div className="flex flex-col gap-2 w-full mt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const selectedPdf = pdfs.find((p) => p.selecionado);
-                    if (selectedPdf) prosseguirRodarAgente(selectedPdf);
-                  }}
-                  className="w-full py-3 px-4 rounded-xl text-white font-bold text-sm shadow-md transition-all duration-200 hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
-                  style={{
-                    background: "linear-gradient(135deg, #f59e0b, #d97706)"
-                  }}
+        {/* MODAL CONFIRMAÇÃO DE REIMPORTAÇÃO SEGURA */}
+        {isReimportConfirmOpen && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 overflow-hidden">
+            <div
+              className="absolute inset-0 bg-gray-900/60 backdrop-blur-md transition-opacity duration-300"
+              onClick={() => setIsReimportConfirmOpen(false)}
+            />
+            <div
+              className="relative bg-white rounded-2xl p-6 shadow-2xl max-w-sm w-full border border-amber-100 transition-all duration-300 transform scale-100"
+              style={{
+                background: "linear-gradient(180deg, #fffdfb 0%, #ffffff 100%)",
+              }}
+            >
+              <div className="flex flex-col items-center text-center gap-4">
+                <div
+                  className="p-3.5 rounded-full text-amber-500 bg-amber-50 border border-amber-100 flex items-center justify-center animate-bounce"
+                  style={{ boxShadow: "0 4px 12px rgba(245,158,11,0.15)" }}
                 >
-                  Sim, Reimportar e Sobregravar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsReimportConfirmOpen(false)}
-                  className="w-full py-2.5 px-4 rounded-xl text-gray-500 hover:text-gray-700 bg-gray-50 hover:bg-gray-100 transition-all font-semibold text-xs border border-gray-200"
-                >
-                  Cancelar
-                </button>
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                  </svg>
+                </div>
+
+                <div>
+                  <h3 className="text-lg font-bold text-gray-900 leading-tight">
+                    Reimportar Boletim?
+                  </h3>
+                  <p className="text-xs text-amber-600 font-semibold mt-1 uppercase tracking-wider">
+                    Blindagem Contra Reexecução Acidental
+                  </p>
+                  <p className="text-xs text-gray-500 mt-3 leading-relaxed">
+                    Este arquivo já foi importado nesta sessão. Se você reexecutar o Agente,
+                    <strong> as notas e faltas de diários abertos serão atualizadas</strong> para o {bimestre}º Bimestre / {anoLetivo}.
+                  </p>
+                  <p className="text-xs text-gray-400 mt-2 leading-relaxed">
+                    Tem certeza de que deseja prosseguir com a reimportação?
+                  </p>
+                </div>
+
+                <div className="flex flex-col gap-2 w-full mt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const selectedPdf = pdfs.find((p) => p.selecionado);
+                      if (selectedPdf) prosseguirRodarAgente(selectedPdf);
+                    }}
+                    className="w-full py-3 px-4 rounded-xl text-white font-bold text-sm shadow-md transition-all duration-200 hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    style={{
+                      background: "linear-gradient(135deg, #f59e0b, #d97706)",
+                    }}
+                  >
+                    Sim, Reimportar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsReimportConfirmOpen(false)}
+                    className="w-full py-2.5 px-4 rounded-xl text-gray-500 hover:text-gray-700 bg-gray-50 hover:bg-gray-100 transition-all font-semibold text-xs border border-gray-200"
+                  >
+                    Cancelar
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
       </div>
     </div>
   );

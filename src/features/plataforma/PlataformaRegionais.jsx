@@ -225,6 +225,7 @@ export default function PlataformaRegionais() {
   const [selecionadasIds, setSelecionadasIds] = useState(new Set());
   const [iniciaisIds, setIniciaisIds] = useState(new Set());
   const [salvandoVinculos, setSalvandoVinculos] = useState(false);
+  const [sincronizandoSeedf, setSincronizandoSeedf] = useState(false);
 
   // Form Aba 2: Nova Escola Pública já vinculada à CRE
   const [neNome, setNeNome] = useState("");
@@ -697,6 +698,26 @@ export default function PlataformaRegionais() {
       mostrarMensagem(`❌ ${err?.response?.data?.message || "Erro ao salvar vínculos."}`, "erro");
     } finally {
       setSalvandoVinculos(false);
+    }
+  };
+
+  const handleSincronizarCatalogoSeedf = async () => {
+    if (!modalEscolasReg || sincronizandoSeedf) return;
+    setSincronizandoSeedf(true);
+    try {
+      const { data } = await api.post(
+        `/api/plataforma/regionais/${modalEscolasReg.id}/sincronizar-catalogo-seedf`
+      );
+      mostrarMensagem(`✅ ${data?.message || "Catálogo oficial SEEDF sincronizado com sucesso!"}`);
+      await Promise.all([fetchAll(), carregarEscolasParaModal(modalEscolasReg)]);
+      setFiltroEscolaModal("nesta_cre");
+    } catch (err) {
+      mostrarMensagem(
+        `❌ ${err?.response?.data?.message || "Erro ao sincronizar catálogo oficial SEEDF."}`,
+        "erro"
+      );
+    } finally {
+      setSincronizandoSeedf(false);
     }
   };
 
@@ -1406,6 +1427,25 @@ export default function PlataformaRegionais() {
         >
           <div className="px-6 pt-4">
             <Alerta msg={mensagem} />
+            {/* Sincronização em 1 Clique do Catálogo Oficial SEEDF / DODF desta Regional */}
+            <div className="mt-3 rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-50 via-violet-50 to-white px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs text-slate-700 leading-relaxed">
+                <strong className="text-indigo-950 block">
+                  🏛️ Catálogo Oficial SEEDF / Diário Oficial (DODF)
+                </strong>
+                Importa e vincula em 1 clique todas as escolas públicas oficiais desta Regional (preservando unidades já cadastradas sem duplicar).
+              </div>
+              <button
+                type="button"
+                disabled={sincronizandoSeedf}
+                onClick={handleSincronizarCatalogoSeedf}
+                className="shrink-0 px-3.5 py-2 rounded-lg bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 text-white text-xs font-extrabold shadow-xs transition cursor-pointer"
+              >
+                {sincronizandoSeedf
+                  ? "Sincronizando..."
+                  : "⚡ Importar Escolas Oficiais da CRE"}
+              </button>
+            </div>
             {/* Seletor das 2 Abas */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3 bg-slate-100 p-1.5 rounded-xl">
               <button

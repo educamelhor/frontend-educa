@@ -51,6 +51,7 @@ export default function ModalPortariasDodfUniag({
   onAtualizado,
 }) {
   const fileInputRef = useRef(null);
+  const [exercicioFiltro, setExercicioFiltro] = useState(Number(exercicio) || new Date().getFullYear());
   const [portariasSalvas, setPortariasSalvas] = useState([]);
   const [carregandoLista, setCarregandoLista] = useState(false);
   const [expandidaId, setExpandidaId] = useState(null);
@@ -65,12 +66,12 @@ export default function ModalPortariasDodfUniag({
   const [confirmarExclusao, setConfirmarExclusao] = useState(null);
   const [excluindoId, setExcluindoId] = useState(null);
 
-  const carregarLista = useCallback(async () => {
+  const carregarLista = useCallback(async (anoAlvo = exercicioFiltro) => {
     if (!aberto) return;
     setCarregandoLista(true);
     try {
       const { data } = await api.get("/api/cre/uniag/portarias-dodf", {
-        params: { exercicio },
+        params: { exercicio: anoAlvo },
       });
       if (data?.ok) {
         setPortariasSalvas(Array.isArray(data.portarias) ? data.portarias : []);
@@ -86,16 +87,22 @@ export default function ModalPortariasDodfUniag({
     } finally {
       setCarregandoLista(false);
     }
+  }, [aberto, exercicioFiltro]);
+
+  useEffect(() => {
+    if (aberto) {
+      setExercicioFiltro(Number(exercicio) || new Date().getFullYear());
+      setPrevia(null);
+      setAvisoModal(null);
+      setConfirmarExclusao(null);
+    }
   }, [aberto, exercicio]);
 
   useEffect(() => {
     if (aberto) {
-      setPrevia(null);
-      setAvisoModal(null);
-      setConfirmarExclusao(null);
-      carregarLista();
+      carregarLista(exercicioFiltro);
     }
-  }, [aberto, carregarLista]);
+  }, [aberto, exercicioFiltro, carregarLista]);
 
   if (!aberto) return null;
 
@@ -181,7 +188,9 @@ export default function ModalPortariasDodfUniag({
         sha256_pdf: previa.sha256_pdf,
         portarias: escolhidas,
       });
+      const anoImportado = Number(escolhidas[0]?.exercicio) || exercicioFiltro;
       setPrevia(null);
+      setExercicioFiltro(anoImportado);
       setAvisoModal({
         tipo: "SUCESSO",
         titulo: "Portaria(s) Oficial(is) Registrada(s)",
@@ -189,7 +198,7 @@ export default function ModalPortariasDodfUniag({
           data?.message ||
           "As cotas do DODF foram salvas e já estão ativas no cruzamento automático de todas as escolas da Regional.",
       });
-      await carregarLista();
+      await carregarLista(anoImportado);
       if (onAtualizado) onAtualizado();
     } catch (err) {
       setAvisoModal({
@@ -443,10 +452,35 @@ export default function ModalPortariasDodfUniag({
 
           {/* Lista de Portarias do DODF Já Ativas no Exercício */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                Portarias Oficiais Registradas na Regional ({exercicio})
-              </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                  Portarias Oficiais Registradas na Regional
+                </h3>
+                <select
+                  value={exercicioFiltro}
+                  onChange={(e) => setExercicioFiltro(Number(e.target.value))}
+                  aria-label="Exercício das Portarias Registradas"
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-extrabold text-violet-950 focus:outline-none focus:ring-2 focus:ring-violet-500 cursor-pointer"
+                >
+                  {Array.from(
+                    new Set([
+                      new Date().getFullYear() + 1,
+                      new Date().getFullYear(),
+                      new Date().getFullYear() - 1,
+                      2025,
+                      Number(exercicio) || 2026,
+                      exercicioFiltro,
+                    ])
+                  )
+                    .sort((a, b) => b - a)
+                    .map((anoOpt) => (
+                      <option key={anoOpt} value={anoOpt}>
+                        Exercício {anoOpt}
+                      </option>
+                    ))}
+                </select>
+              </div>
               <span className="text-xs font-bold text-slate-600">
                 {portariasSalvas.length} portaria(s)
               </span>
@@ -458,7 +492,7 @@ export default function ModalPortariasDodfUniag({
               </div>
             ) : portariasSalvas.length === 0 ? (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-xs sm:text-sm text-slate-500">
-                Nenhuma Portaria do DODF foi importada para o exercício de {exercicio} até o momento.
+                Nenhuma Portaria do DODF foi importada para o exercício de {exercicioFiltro} até o momento.
               </div>
             ) : (
               <div className="space-y-3">

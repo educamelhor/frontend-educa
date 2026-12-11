@@ -453,6 +453,10 @@ export default function AgenteNotas() {
       return `📘 ${msg.replace(/^.*ESTRUTURA_DIARIO:\s*/i, '')} Este diário tem um formato diferente no EDUCADF (não é congestionamento). Informe ao suporte Educa.Melhor com este print.`;
     if (m.includes('professor_nao_vinculado'))
       return `👤 ${msg.replace(/^.*PROFESSOR_NAO_VINCULADO:\s*/i, '')}`;
+    if (m.includes('diario_componente_divergente') || m.includes('diario_componente_nao_confirmado'))
+      return `🛡️ ${msg.replace(/^.*DIARIO_COMPONENTE_(?:DIVERGENTE|NAO_CONFIRMADO):\s*/i, '')}`;
+    if (m.includes('componente_nao_encontrado'))
+      return `📚 ${msg.replace(/^.*COMPONENTE_NAO_ENCONTRADO:\s*/i, '')}`;
     if (m.includes('diario_fechado') || m.includes('diário fechado') || m.includes('já está fechado'))
       return '🔒 O Diário deste bimestre já está FECHADO no EDUCADF. Peça a reabertura à direção/secretaria no próprio EDUCADF e tente novamente.';
     if (m.includes('portal instável. tentativa'))

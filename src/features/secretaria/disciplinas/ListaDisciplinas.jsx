@@ -46,26 +46,29 @@ const SEEDF_PADRAO_OPCOES = [
 const sugerirPadraoOficial = (nomeLocal) => {
   const n = (nomeLocal || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Z0-9\s]/gi, ' ')
+    .replace(/\s+/g, ' ')
     .toUpperCase().trim();
 
-  if (/PORTUGU/i.test(n)) return 'LÍNGUA PORTUGUESA';
-  if (/MATEM/i.test(n)) return 'MATEMÁTICA';
-  if (/CIEN/i.test(n)) return 'CIÊNCIAS NATURAIS';
-  if (/HIST/i.test(n)) return 'HISTÓRIA';
+  if (/PORTUGU/i.test(n) && !/\bOFICINA\b/i.test(n)) return 'LÍNGUA PORTUGUESA';
+  if (/MATEM/i.test(n) && !/\b(?:OFICINA|FINANCEIRA|APLICADA)\b/i.test(n)) return 'MATEMÁTICA';
+  if (/CIEN/i.test(n) && !/\b(?:SOCIAIS|COMPUTACAO)\b/i.test(n)) return 'CIÊNCIAS NATURAIS';
+  if (/HIST/i.test(n) && !/\bARTE/i.test(n)) return 'HISTÓRIA';
   if (/GEOG/i.test(n)) return 'GEOGRAFIA';
-  if (/ARTE/i.test(n)) return 'ARTES';
-  if (/FISIC/i.test(n) && (/ED/i.test(n) || /EDUC/i.test(n))) return 'EDUCAÇÃO FÍSICA';
-  if (/INGL/i.test(n)) return 'LEM/INGLÊS';
+  if (/\bARTES?\b/i.test(n) && !/HIST/i.test(n)) return 'ARTES';
+  if (/\bFISIC/i.test(n) && /\b(?:ED|EDUC|EDUCACAO)\b/i.test(n)) return 'EDUCAÇÃO FÍSICA';
+  if (/\bFISIC/i.test(n) && !/\b(?:ED|EDUC|EDUCACAO)\b/i.test(n) && !/QUIM/i.test(n)) return 'FÍSICA';
+  if (/INGL/i.test(n) && !/\bOFICINA\b/i.test(n)) return 'LEM/INGLÊS';
   if (/ESPAN/i.test(n)) return 'LEM/ESPANHOL';
   if (/RELIG/i.test(n)) return 'ENSINO RELIGIOSO';
   if (/BIOL/i.test(n)) return 'BIOLOGIA';
-  if (/QUIM/i.test(n)) return 'QUÍMICA';
+  if (/\bQUIMIC/i.test(n) && !/FISIC/i.test(n) && !/BIOQUIM/i.test(n)) return 'QUÍMICA';
   if (/FILOS/i.test(n)) return 'FILOSOFIA';
-  if (/SOCIO/i.test(n)) return 'SOCIOLOGIA';
-  if (/(?:DIVERSIFICAD|PRATICA)/i.test(n)) {
-    if (/(?:III|3)/i.test(n)) return 'PARTE DIVERSIFICADA III';
-    if (/(?:II|2)/i.test(n)) return 'PARTE DIVERSIFICADA II';
-    if (/(?:I|1)/i.test(n)) return 'PARTE DIVERSIFICADA I';
+  if (/SOCIO/i.test(n) && !/\bCIENCIAS\b/i.test(n)) return 'SOCIOLOGIA';
+  if (/(?:DIVERSIFICAD|PRATICA|\bPD\b|\bPD[123]\b)/i.test(n)) {
+    if (/\b(?:III|3)\b/i.test(n) || /\bPD\s*3\b/i.test(n)) return 'PARTE DIVERSIFICADA III';
+    if (/\b(?:II|2)\b/i.test(n) || /\bPD\s*2\b/i.test(n)) return 'PARTE DIVERSIFICADA II';
+    if (/\b(?:I|1)\b/i.test(n) || /\bPD\s*1\b/i.test(n) || /PRATICA ESTUDANTIL/i.test(n)) return 'PARTE DIVERSIFICADA I';
   }
   return '';
 };

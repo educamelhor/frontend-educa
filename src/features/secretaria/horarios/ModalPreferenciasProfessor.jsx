@@ -68,9 +68,15 @@ const JANELA_PRESETS = {
   equilibrado: () => ({ pesosExtra: { preferir_inicio_turno: 5, preferir_fim_turno: 5, evitar_janela_meio: 7, evitar_primeiro_periodo: 4, evitar_ultimo_periodo: 4 } }),
 };
 
-export default function ModalPreferenciasProfessor({ open, onClose, professor, turno }) {
+export default function ModalPreferenciasProfessor({ open, onClose, professor, turno, anoLetivo }) {
   const token = useMemo(() => localStorage.getItem("token") || "", []);
   const turnoNorm = String(turno || "").toLowerCase();
+  const anoVal = useMemo(() => {
+    const n = Number(anoLetivo);
+    if (Number.isInteger(n) && n >= 2020 && n <= 2100) return n;
+    const h = new Date();
+    return h.getMonth() === 0 ? h.getFullYear() - 1 : h.getFullYear();
+  }, [anoLetivo]);
 
   const [carregando, setCarregando] = useState(false);
   const [salvando, setSalvando] = useState(false);
@@ -145,7 +151,7 @@ export default function ModalPreferenciasProfessor({ open, onClose, professor, t
     (async () => {
       try {
         setCarregando(true); setErro("");
-        const url = `/api/preferencias?professor_id=${professor.id}&turno=${encodeURIComponent(turno)}`;
+        const url = `/api/preferencias?professor_id=${professor.id}&turno=${encodeURIComponent(turno)}&ano_letivo=${anoVal}`;
         const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
         const json = await res.json();
 
@@ -250,7 +256,7 @@ export default function ModalPreferenciasProfessor({ open, onClose, professor, t
       } finally { setCarregando(false); }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, professor?.id, turno]);
+  }, [open, professor?.id, turno, anoVal]);
 
   // Avançado → aplicar JSON manual
   function aplicarRegrasText() {
@@ -454,6 +460,7 @@ export default function ModalPreferenciasProfessor({ open, onClose, professor, t
         body: JSON.stringify({
           professor_id: Number(professor.id),
           turno: turnoNorm,
+          ano_letivo: anoVal,
           // Mantidos
           prefere_aula_dupla: !!form.prefere_aula_dupla,
           prefere_aula_unica: !!form.prefere_aula_unica,

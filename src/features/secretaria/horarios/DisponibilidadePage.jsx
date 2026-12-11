@@ -63,8 +63,8 @@ export default function DisponibilidadePage({ config, turnoInicial, highlightPro
     setCarregando(true);
     try {
       const [resProfs, resDisp] = await Promise.all([
-        api.get("/api/professores", { params: { turno } }),
-        api.get("/api/disponibilidades", { params: { turno } }),
+        api.get("/api/professores", { params: { turno, ano_letivo: vigencia.ano_letivo } }),
+        api.get("/api/disponibilidades", { params: { turno, ano_letivo: vigencia.ano_letivo } }),
       ]);
 
       const lista = Array.isArray(resProfs.data)
@@ -107,14 +107,14 @@ export default function DisponibilidadePage({ config, turnoInicial, highlightPro
     } finally {
       setCarregando(false);
     }
-  }, [turno]); // eslint-disable-line
+  }, [turno, vigencia.ano_letivo]); // eslint-disable-line
 
   useEffect(() => { carregar(); }, [carregar]);
 
   // ── Carga de Preferências Individuais ──────────────────────────
   useEffect(() => {
     if (!profSel) return;
-    api.get("/api/preferencias", { params: { professor_id: profSel, turno } })
+    api.get("/api/preferencias", { params: { professor_id: profSel, turno, ano_letivo: vigencia.ano_letivo } })
       .then(res => {
         setPrefAtual({
           prefere_aula_unica: res.data?.prefere_aula_unica || 0,
@@ -122,7 +122,7 @@ export default function DisponibilidadePage({ config, turnoInicial, highlightPro
         });
       })
       .catch(err => console.error("Erro ao carregar preferências do professor:", err));
-  }, [profSel, turno]);
+  }, [profSel, turno, vigencia.ano_letivo]);
 
   // ── Atualizar Preferência ──────────────────────────────────────
   async function togglePref(key) {
@@ -135,6 +135,7 @@ export default function DisponibilidadePage({ config, turnoInicial, highlightPro
       await api.post("/api/preferencias/upsert", {
         professor_id: profSel,
         turno: turno,
+        ano_letivo: vigencia.ano_letivo,
         ...novaPref,
       });
     } catch (e) {
@@ -217,6 +218,7 @@ export default function DisponibilidadePage({ config, turnoInicial, highlightPro
           await api.post("/api/disponibilidades/upsert", {
             professor_id: profId,
             turno:        turno.toLowerCase(),
+            ano_letivo:   vigencia.ano_letivo,
             dia_semana:   d.num,
             status_padrao: "livre",
             periodos,
@@ -266,6 +268,7 @@ export default function DisponibilidadePage({ config, turnoInicial, highlightPro
           await api.post("/api/disponibilidades/upsert", {
             professor_id:  p.id,
             turno:         turno.toLowerCase(),
+            ano_letivo:    vigencia.ano_letivo,
             dia_semana:    d.num,
             status_padrao: "livre",
             periodos,

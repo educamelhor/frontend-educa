@@ -107,7 +107,7 @@ function DisciplinaModal({ open, disciplinas, selectedId, onSelect, onClose }) {
 }
 
 // ─── Componente principal ──────────────────────────────────────
-export default function VinculoForm({ open, onClose, onSalvar, professor }) {
+export default function VinculoForm({ open, onClose, onSalvar, professor, anoLetivo }) {
   const [form, setForm] = useState({ turno: "", disciplina_id: "", aulas: 2, semestre: 0 });
   const [erros, setErros] = useState({});
   const [enviando, setEnviando] = useState(false);
@@ -130,7 +130,10 @@ export default function VinculoForm({ open, onClose, onSalvar, professor }) {
       try {
         const resDisc = await api.get("/api/disciplinas", { headers: { Authorization: `Bearer ${token}` } });
         setDisciplinas(resDisc.data || []);
-        const resTurnos = await api.get("/api/turnos", { headers: { Authorization: `Bearer ${token}` } });
+        const resTurnos = await api.get("/api/turnos", {
+          params: anoLetivo ? { ano_letivo: anoLetivo } : undefined,
+          headers: { Authorization: `Bearer ${token}` },
+        });
         const lista = Array.isArray(resTurnos.data) ? resTurnos.data : [];
         const normalizados = lista.map(t => typeof t === "string" ? norm(t) : norm(t?.nome ?? t?.turno ?? "")).filter(Boolean);
         setTurnos(Array.from(new Set(normalizados.length ? normalizados : ["MATUTINO", "VESPERTINO", "NOTURNO", "INTEGRAL"])));
@@ -178,7 +181,14 @@ export default function VinculoForm({ open, onClose, onSalvar, professor }) {
           <div className="flex items-center gap-3 relative z-10">
             <div className="bg-white/20 p-2 rounded-xl"><PlusCircleIcon className="w-6 h-6 text-white" /></div>
             <div>
-              <h2 className="text-lg font-bold tracking-tight">Novo Vínculo</h2>
+              <h2 className="text-lg font-bold tracking-tight flex items-center gap-2">
+                <span>Novo Vínculo</span>
+                {anoLetivo && (
+                  <span className="text-xs px-2 py-0.5 rounded-full bg-white/20 text-white font-extrabold">
+                    {anoLetivo}
+                  </span>
+                )}
+              </h2>
               <p className="text-emerald-100 text-xs opacity-90 truncate max-w-[240px]">
                 {professor?.nome || "Professor"}
               </p>

@@ -166,10 +166,16 @@ export default function TurmaForm({
     setSending(true);
     const escolaIdLocal = localStorage.getItem("escola_id") || "";
 
+    const etapaLimpa = form.etapa.trim().toUpperCase();
+    const etapaMatch = etapasList.find(
+      (etp) => String(etp?.nome || "").trim().toUpperCase() === etapaLimpa
+    );
+
     const dados = {
       ...(form.id ? { id: form.id } : {}),
       nome: form.nome.trim().toUpperCase(),
-      etapa: form.etapa.trim().toUpperCase(),
+      etapa: etapaLimpa,
+      etapa_id: etapaMatch?.id ?? null,
       ano: String(form.ano).trim(),
       turno: form.turno.trim().toUpperCase(),
       serie: form.serie.trim().toUpperCase(),

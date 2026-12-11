@@ -20,6 +20,7 @@ export default function ModalSubstituicaoRegencia({
   onClose,
   professorOrigem,
   professores = [],
+  anoLetivo,
   onSuccess,
 }) {
   const [destinoId, setDestinoId] = useState("");
@@ -41,7 +42,9 @@ export default function ModalSubstituicaoRegencia({
       setLoadingModulacoes(true);
 
       api
-        .get(`/api/professores/${professorOrigem.id}/modulacoes`)
+        .get(`/api/professores/${professorOrigem.id}/modulacoes`, {
+          params: anoLetivo ? { ano_letivo: anoLetivo } : undefined,
+        })
         .then((res) => {
           setModulacoes(res.data?.modulacoes || []);
         })
@@ -53,7 +56,7 @@ export default function ModalSubstituicaoRegencia({
           setLoadingModulacoes(false);
         });
     }
-  }, [open, professorOrigem]);
+  }, [open, professorOrigem, anoLetivo]);
 
   if (!open || !professorOrigem) return null;
 
@@ -87,6 +90,7 @@ export default function ModalSubstituicaoRegencia({
         inativar_origem: inativarOrigem,
         remover_alocacoes_origem: removerAlocacoesOrigem,
         motivo: motivo.trim(),
+        ...(anoLetivo ? { ano_letivo: Number(anoLetivo) } : {}),
       };
 
       const res = await api.post("/api/professores/substituir", payload);

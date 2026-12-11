@@ -748,14 +748,14 @@ export default function GerarHorarioPage({
 
     try {
       const hoje = new Date();
-      const anoAtual = hoje.getMonth() === 0 ? hoje.getFullYear() - 1 : hoje.getFullYear();
+      const anoAtual = Number(vigencia.ano_letivo) || (hoje.getMonth() === 0 ? hoje.getFullYear() - 1 : hoje.getFullYear());
 
       const [rTurmas, rDisc, rProf, rRascunho, rPublicado] = await Promise.all([
         api.get("/api/turmas", { params: { turno, ano: anoAtual } }).catch(() => ({ data: [] })),
         api.get("/api/disciplinas").catch(() => ({ data: [] })),
-        api.get("/api/professores", { params: { turno } }).catch(() => ({ data: [] })),
-        api.get("/api/grade/rascunho", { params: { turno: turno.toLowerCase() } }).catch(() => ({ data: null })),
-        api.get("/api/grade/publicado", { params: { turno: turno.toLowerCase() } }).catch(() => ({ data: null })),
+        api.get("/api/professores", { params: { turno, ano_letivo: anoAtual } }).catch(() => ({ data: [] })),
+        api.get("/api/grade/rascunho", { params: { turno: turno.toLowerCase(), ano_letivo: anoAtual } }).catch(() => ({ data: null })),
+        api.get("/api/grade/publicado", { params: { turno: turno.toLowerCase(), ano_letivo: anoAtual } }).catch(() => ({ data: null })),
       ]);
 
       const listaTurmasBruta = Array.isArray(rTurmas.data)
@@ -797,6 +797,7 @@ export default function GerarHorarioPage({
           const { data: plData } = await api.post("/api/grade/solver-payload", {
             turno: turno.toLowerCase(),
             turma_ids: listaTurmas.map(t => t.id),
+            ano_ref: anoAtual,
             semestre: vigencia.semestre_atual,
             respeitar_horario_manual: true,
           });
@@ -825,7 +826,7 @@ export default function GerarHorarioPage({
     } finally {
       setCarregandoInicial(false);
     }
-  }, [turno, aplicarGradeDoBanco]);
+  }, [turno, vigencia.ano_letivo, vigencia.semestre_atual, aplicarGradeDoBanco]);
 
   useEffect(() => {
     inicializarTurno();
@@ -874,6 +875,7 @@ export default function GerarHorarioPage({
         const { data } = await api.post("/api/grade/solver-payload", {
           turno: turno.toLowerCase(),
           turma_ids: ids,
+          ano_ref: vigencia.ano_letivo,
           semestre: vigencia.semestre_atual,
           respeitar_horario_manual: respeitarManualEfetivo,
         });
@@ -923,6 +925,7 @@ export default function GerarHorarioPage({
         const { data } = await api.post("/api/grade/run-mock", {
           turno: turno.toLowerCase(),
           turma_ids: ids,
+          ano_ref: vigencia.ano_letivo,
           semestre: vigencia.semestre_atual,
           respeitar_horario_manual: respeitarManualEfetivo,
         });
@@ -1082,6 +1085,7 @@ export default function GerarHorarioPage({
 
       // Salva no backend para que a escola já fique com a governança atualizada
       const novaConfigCompleta = {
+        ano_letivo: vigencia.ano_letivo,
         turnos: config?.turnos || ["matutino", "vespertino"],
         dias_semana: config?.dias_semana || [1, 2, 3, 4, 5],
         periodos: config?.periodos || { matutino: 6, vespertino: 6 },
@@ -1638,6 +1642,7 @@ export default function GerarHorarioPage({
       const slots = extrairSlotsDaGradeAtual();
       await api.post("/api/grade/rascunho", {
         turno: turno.toLowerCase(),
+        ano_letivo: vigencia.ano_letivo,
         turma_ids: turmas.map(t => t.id),
         slots,
       });
@@ -1674,7 +1679,8 @@ export default function GerarHorarioPage({
       // 2) Promove o rascunho para publicado
       await api.post("/api/grade/publicar", {
         turno: turno.toLowerCase(),
-        descricao: `Grade ${turno} — publicada em ${new Date().toLocaleDateString("pt-BR")}`,
+        ano_letivo: vigencia.ano_letivo,
+        descricao: `Grade ${turno} (${vigencia.ano_letivo}) — publicada em ${new Date().toLocaleDateString("pt-BR")}`,
       });
       setTemAlteracoesNaoSalvas(false);
       setResultado((prev) => (prev ? { ...prev, origem_carregamento: "publicado" } : prev));
@@ -1706,6 +1712,7 @@ export default function GerarHorarioPage({
       const slots = extrairSlotsDaGradeAtual();
       const { data } = await api.post("/api/grade/cenarios", {
         turno: turno.toLowerCase(),
+        ano_letivo: vigencia.ano_letivo,
         semestre: vigencia.semestre_atual,
         codigo_cenario: formCenario.codigo_cenario === "CUSTOM" ? null : formCenario.codigo_cenario,
         nome: formCenario.nome,

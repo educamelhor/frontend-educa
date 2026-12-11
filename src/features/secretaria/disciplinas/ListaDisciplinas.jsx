@@ -255,7 +255,8 @@ export default function ListaDisciplinas() {
     const abrev   = normalize(d.abreviatura ?? '');
     const tipo    = normalize(d.tipo ?? '');
     const oficial = normalize(d.nome_oficial ?? '');
-    return nome.includes(term) || abrev.includes(term) || tipo.includes(term) || oficial.includes(term);
+    const canon   = normalize(d.codigo_canonico ?? '');
+    return nome.includes(term) || abrev.includes(term) || tipo.includes(term) || oficial.includes(term) || canon.includes(term);
   };
 
 // ─────────────────────────────────────────────────────────────
@@ -451,7 +452,17 @@ export default function ListaDisciplinas() {
                         )}
                       </td>
                       <td className="p-2.5 border text-center">
-                        <TipoBadge tipo={d.tipo} />
+                        <div className="flex flex-col items-center gap-1">
+                          <TipoBadge tipo={d.tipo} />
+                          {d.codigo_canonico && (
+                            <span
+                              className="inline-block px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
+                              title={`Identidade Canônica Relacional: ${d.codigo_canonico}`}
+                            >
+                              {d.codigo_canonico}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="p-2.5 border text-center">
                         {d.nome_oficial ? (

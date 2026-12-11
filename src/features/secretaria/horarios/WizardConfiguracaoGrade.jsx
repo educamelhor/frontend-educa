@@ -130,7 +130,20 @@ function gerarParesGovernancaPadrao(maxPeriodos = 6, recreioApos = 3, bloquearRe
   return ordered;
 }
 
-export default function WizardConfiguracaoGrade({ onConcluir, configInicial }) {
+export default function WizardConfiguracaoGrade({
+  onConcluir,
+  configInicial,
+  anoLetivo: anoLetivoProp,
+  opcoesAnoLetivo = [],
+  onChangeAnoLetivo,
+}) {
+  const anoPadrao = (() => {
+    const h = new Date();
+    return h.getMonth() === 0 ? h.getFullYear() - 1 : h.getFullYear();
+  })();
+  const anoRef = Number(
+    anoLetivoProp || configInicial?.ano_letivo || configInicial?.vigencia?.ano_letivo || anoPadrao
+  );
   const [passo, setPasso]       = useState(1);
   const [turnos, setTurnos]     = useState(configInicial?.turnos || ["matutino", "vespertino"]);
   const [dias, setDias]         = useState(configInicial?.dias_semana || [1, 2, 3, 4, 5]);
@@ -218,9 +231,6 @@ export default function WizardConfiguracaoGrade({ onConcluir, configInicial }) {
   const [novaSalaDiscIds, setNovaSalaDiscIds] = useState([]);
 
   useEffect(() => {
-    const hoje = new Date();
-    const anoRef = hoje.getMonth() === 0 ? hoje.getFullYear() - 1 : hoje.getFullYear();
-
     api.get("/api/disciplinas").then(res => {
       setDisciplinasDisponiveis(Array.isArray(res.data) ? res.data : (res.data?.disciplinas || []));
     }).catch(err => console.error("Erro ao carregar disciplinas:", err));
@@ -230,12 +240,12 @@ export default function WizardConfiguracaoGrade({ onConcluir, configInicial }) {
       setTurmasDisponiveis(lista);
     }).catch(() => {});
 
-    api.get("/api/agrupamentos").then(res => {
+    api.get("/api/agrupamentos", { params: { ano: anoRef } }).then(res => {
       const ags = Array.isArray(res.data) ? res.data : (res.data?.agrupamentos || []);
       const validos = ags.filter(a => a && a.ativo !== false && Array.isArray(a.turmas_ids || a.turmas) && (a.turmas_ids || a.turmas).length >= 2);
       setAgrupamentosAtivosCount(validos.length);
     }).catch(() => {});
-  }, []);
+  }, [anoRef]);
 
   const maxPeriodosAtivos = Math.max(4, ...turnos.map(t => Number(periodos[t]) || 6));
   const turnoPrincipal = turnos[0] || "matutino";
@@ -598,9 +608,19 @@ export default function WizardConfiguracaoGrade({ onConcluir, configInicial }) {
         aulas_duplas_separar_recreio: !regrasGerais.bloquear_duplas_no_recreio,
       };
       await api.post("/api/escola/configuracao-grade", {
-        turnos, dias_semana: dias, periodos: periodosAtivos, regras_gerais: payloadRegras
+        ano_letivo: anoRef,
+        turnos,
+        dias_semana: dias,
+        periodos: periodosAtivos,
+        regras_gerais: payloadRegras,
       });
-      onConcluir({ turnos, dias_semana: dias, periodos: periodosAtivos, regras_gerais: payloadRegras });
+      onConcluir({
+        ano_letivo: anoRef,
+        turnos,
+        dias_semana: dias,
+        periodos: periodosAtivos,
+        regras_gerais: payloadRegras,
+      });
     } catch {
       setErro("Erro ao salvar. Verifique sua conexão e tente novamente.");
     } finally {
@@ -625,9 +645,35 @@ export default function WizardConfiguracaoGrade({ onConcluir, configInicial }) {
       <div style={S.card}>
         <div style={{ textAlign: "center", marginBottom: 22 }}>
           <div style={{ fontSize: 32, marginBottom: 6 }}>⚙️</div>
-          <h1 style={{ fontSize: 22, fontWeight: 800, color: "#fff", margin: "0 0 4px" }}>
-            Configuração da Grade Horária
+          <h1 style={{ fontSize: 22, fontWeight: 800, color: "#fff", margin: "0 0 6px" }}>
+            Configuração da Grade Horária ({anoRef})
           </h1>
+          {Array.isArray(opcoesAnoLetivo) && opcoesAnoLetivo.length > 1 && typeof onChangeAnoLetivo === "function" && (
+            <div style={{ display: "inline-flex", gap: 4, padding: 3, borderRadius: 999, background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.16)", marginBottom: 8 }}>
+              {opcoesAnoLetivo.map((a) => {
+                const ativo = Number(a) === Number(anoRef);
+                return (
+                  <button
+                    key={a}
+                    type="button"
+                    onClick={() => onChangeAnoLetivo(a)}
+                    style={{
+                      padding: "3px 12px",
+                      borderRadius: 999,
+                      border: "none",
+                      background: ativo ? "#3b82f6" : "transparent",
+                      color: ativo ? "#fff" : "#cbd5e1",
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Ano {a}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <p style={{ color: "#94a3b8", fontSize: 13, margin: 0 }}>
             Configure regras globais, Super-Aulas (IFA), Interjornada por CPF e Salas Especiais.
           </p>

@@ -27,10 +27,18 @@ function formatarCPF(cpf = "") {
   return cpf.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.***.***-$4");
 }
 
+function anoLetivoPadrao() {
+  const hoje = new Date();
+  return hoje.getMonth() === 0 ? hoje.getFullYear() - 1 : hoje.getFullYear();
+}
+
 export default function Professores() {
   // ─────────────────────────────────────────────────────────────
   // Estados principais
-  const { professores, loading, reload } = useProfessores();
+  const anoPadrao = anoLetivoPadrao();
+  const opcoesAnoLetivo = [anoPadrao, anoPadrao + 1];
+  const [anoLetivo, setAnoLetivo] = useState(anoPadrao);
+  const { professores, loading, reload } = useProfessores(anoLetivo);
   const [searchTerm, setSearchTerm] = useState("");
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [professorSelecionado, setProfessorSelecionado] = useState(null);
@@ -148,7 +156,7 @@ export default function Professores() {
     // que retorna HTTP 409 caso o CPF já exista, ativando o banner no formulário)
 
     try {
-      await api.post("/api/professores", dados); // inclui turno no payload de criação
+      await api.post("/api/professores", { ...dados, ano_letivo: anoLetivo }); // inclui turno e ano_letivo no payload de criação
       setMensagemSucesso("✅ Professor cadastrado com sucesso!");
       setIsFormOpen(false);
       reload();
@@ -169,7 +177,13 @@ export default function Professores() {
 
   const handleSalvarVinculo = async ({ turno, disciplina_id, aulas, semestre }) => {
     try {
-      await api.post(`/api/professores/${professorParaVinculo.id}/vinculos`, { turno, disciplina_id, aulas, semestre });
+      await api.post(`/api/professores/${professorParaVinculo.id}/vinculos`, {
+        turno,
+        disciplina_id,
+        aulas,
+        semestre,
+        ano_letivo: anoLetivo,
+      });
       setMensagemSucesso("✅ Vínculo adicionado com sucesso!");
       reload();
       setTimeout(() => setMensagemSucesso(""), 3000);
@@ -264,10 +278,37 @@ export default function Professores() {
   // Render
   return (
     <div className="p-6 bg-blue-50 min-h-screen">
-      {/* Cabeçalho */}
-      <div className="flex items-center gap-2 mb-6">
-        <AcademicCapIcon className="w-8 h-8 text-blue-900" />
-        <h1 className="text-3xl font-bold text-blue-900">Gestão de Professores</h1>
+      {/* Cabeçalho + Seletor de Ano Letivo dos Vínculos */}
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+        <div className="flex items-center gap-2">
+          <AcademicCapIcon className="w-8 h-8 text-blue-900" />
+          <h1 className="text-3xl font-bold text-blue-900">Gestão de Professores</h1>
+        </div>
+
+        <div className="flex items-center gap-2.5 bg-white px-3.5 py-2 rounded-xl border border-blue-200 shadow-sm">
+          <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
+            Vínculos do Ano Letivo:
+          </span>
+          <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden">
+            {opcoesAnoLetivo.map((ano) => {
+              const ativo = Number(anoLetivo) === Number(ano);
+              return (
+                <button
+                  key={ano}
+                  type="button"
+                  onClick={() => setAnoLetivo(ano)}
+                  className={`px-3.5 py-1 text-xs font-extrabold transition cursor-pointer ${
+                    ativo
+                      ? "bg-blue-600 text-white"
+                      : "bg-white text-slate-600 hover:bg-blue-50"
+                  }`}
+                >
+                  {ano}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       {/* Mensagem de sucesso */}
@@ -359,6 +400,7 @@ export default function Professores() {
           onClose={() => setIsVinculoOpen(false)}
           onSalvar={handleSalvarVinculo}
           professor={professorParaVinculo}
+          anoLetivo={anoLetivo}
         />
       )}
 
@@ -379,6 +421,7 @@ export default function Professores() {
           onClose={() => setIsSubstituicaoOpen(false)}
           professorOrigem={professorParaSubstituir}
           professores={professores}
+          anoLetivo={anoLetivo}
           onSuccess={handleSubstituicaoSucesso}
         />
       )}

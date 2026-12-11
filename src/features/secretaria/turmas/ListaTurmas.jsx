@@ -2,9 +2,10 @@
 
 import React, { useState, useEffect } from "react";
 import ReactDOM from "react-dom";
-import { TrashIcon, PencilSquareIcon } from "@heroicons/react/24/solid";
+import { TrashIcon, PencilSquareIcon, DocumentDuplicateIcon } from "@heroicons/react/24/solid";
 import Modal from "../../../components/ui/Modal";
 import TurmaForm from "./TurmaForm";
+import ModalClonarEstruturaAno from "./ModalClonarEstruturaAno";
 import api from "../../../services/api";
 
 function anoLetivoPadrao() {
@@ -24,6 +25,7 @@ export default function ListaTurmas() {
   });
   const [anoLetivo, setAnoLetivo] = useState(anoLetivoPadrao());
   const [isFormOpen, setFormOpen] = useState(false);
+  const [isCloneOpen, setIsCloneOpen] = useState(false);
   const [toDeleteTurma, setToDeleteTurma] = useState(null);
   const [editingTurma, setEditingTurma] = useState(null);
   const [successMessage, setSuccessMessage] = useState("");
@@ -211,22 +213,35 @@ export default function ListaTurmas() {
 
       <div className="flex justify-between items-start mb-3">
         {/* Botões à esquerda */}
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           {Number(anoLetivo) >= anoLetivoPadrao() && (
             <button
               onClick={() => {
                 setEditingTurma(null);
                 setFormOpen(true);
               }}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition shadow-sm font-semibold text-sm"
+              className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition shadow-sm font-semibold text-sm cursor-pointer"
               title="Adicionar Turma"
             >
               + Adicionar Turma
             </button>
           )}
           <button
+            onClick={() => setIsCloneOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-50 text-indigo-800 rounded-lg hover:bg-indigo-100 border border-indigo-200 transition shadow-sm font-bold text-sm cursor-pointer"
+            title="Clonar turmas, cargas horárias, agrupamentos e parâmetros do ano anterior sem cadastrar manualmente"
+          >
+            <DocumentDuplicateIcon className="w-4 h-4 text-indigo-600" />
+            <span>
+              Clonar Estrutura{" "}
+              {Number(anoLetivo) > anoLetivoPadrao()
+                ? `${Number(anoLetivo) - 1} → ${anoLetivo}`
+                : `${anoLetivoPadrao()} → ${anoLetivoPadrao() + 1}`}
+            </span>
+          </button>
+          <button
             onClick={() => setIsNormalizationOpen(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-white text-gray-800 rounded-lg hover:bg-gray-50 border border-gray-200 transition shadow-sm font-bold text-sm shadow-inner"
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-white text-gray-800 rounded-lg hover:bg-gray-50 border border-gray-200 transition shadow-sm font-bold text-sm shadow-inner cursor-pointer"
             title="Mapeamento e Normalização de Turmas"
           >
             <span className="text-orange-500 font-extrabold tracking-tight">EDUCA.MELHOR</span>
@@ -332,6 +347,41 @@ export default function ListaTurmas() {
                   </td>
                 </tr>
               ))}
+            {turmas.filter((t) => Number(t.ano) === Number(anoLetivo)).length === 0 && (
+              <tr>
+                <td colSpan={6} className="p-8 border text-center bg-slate-50/70">
+                  <div className="max-w-lg mx-auto space-y-3">
+                    <p className="text-sm font-bold text-slate-800">
+                      Nenhuma turma cadastrada para o Ano Letivo {anoLetivo}.
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      Evite retrabalho manual: clone em 1 clique as turmas, cargas horárias semanais, agrupamentos e configurações de grade de{" "}
+                      <strong>{Number(anoLetivo) - 1}</strong> para <strong>{anoLetivo}</strong> (sem copiar alunos ou notas).
+                    </p>
+                    <div className="pt-1 flex items-center justify-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setIsCloneOpen(true)}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm cursor-pointer"
+                      >
+                        <DocumentDuplicateIcon className="w-4 h-4" />
+                        Clonar Estrutura {Number(anoLetivo) - 1} → {anoLetivo}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingTurma(null);
+                          setFormOpen(true);
+                        }}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-semibold text-xs cursor-pointer"
+                      >
+                        + Cadastrar do Zero
+                      </button>
+                    </div>
+                  </div>
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
@@ -347,6 +397,23 @@ export default function ListaTurmas() {
         turma={editingTurma}
         anoSelecionado={anoLetivo}
         anosDisponiveis={anosLetivos}
+      />
+
+      <ModalClonarEstruturaAno
+        open={isCloneOpen}
+        onClose={() => setIsCloneOpen(false)}
+        anoSelecionado={anoLetivo}
+        anosDisponiveis={anosLetivos}
+        onSuccess={async (anoDest, resp) => {
+          const { data } = await api.get("/api/turmas");
+          setTurmas(data);
+          setAnosLetivos((prev) =>
+            prev.includes(anoDest) ? prev : [...prev, anoDest].sort((a, b) => b - a)
+          );
+          setAnoLetivo(anoDest);
+          setSuccessMessage(`✅ ${resp?.message || `Estrutura clonada para ${anoDest} com sucesso!`}`);
+          setTimeout(() => setSuccessMessage(""), 5000);
+        }}
       />
 
       {/* Modal de exclusão Premium */}

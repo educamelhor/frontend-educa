@@ -1,4 +1,32 @@
 import React, { useState, useEffect } from 'react';
+import api from '../../../services/api';
+
+const CATALOGO_CANONICO_PADRAO = [
+  { codigo: 'LGG_LP',         label: 'Língua Portuguesa',                      rotulo: 'Língua Portuguesa' },
+  { codigo: 'LGG_RED',        label: 'Redação / Produção Textual',             rotulo: 'Redação / Produção Textual' },
+  { codigo: 'LGG_LIT',        label: 'Literatura',                             rotulo: 'Literatura' },
+  { codigo: 'LGG_ING',        label: 'Língua Inglesa',                         rotulo: 'Língua Inglesa' },
+  { codigo: 'LGG_ESP',        label: 'Língua Espanhola',                       rotulo: 'Língua Espanhola' },
+  { codigo: 'LGG_ART',        label: 'Arte / Artes',                           rotulo: 'Arte / Artes' },
+  { codigo: 'LGG_EDF',        label: 'Educação Física',                        rotulo: 'Educação Física' },
+  { codigo: 'MAT_MAT',        label: 'Matemática',                             rotulo: 'Matemática' },
+  { codigo: 'MAT_GEOM',       label: 'Geometria / Desenho Geométrico',         rotulo: 'Geometria / Desenho Geométrico' },
+  { codigo: 'CNT_CIE',        label: 'Ciências da Natureza',                   rotulo: 'Ciências da Natureza' },
+  { codigo: 'CNT_BIO',        label: 'Biologia',                               rotulo: 'Biologia' },
+  { codigo: 'CNT_FIS',        label: 'Física',                                 rotulo: 'Física' },
+  { codigo: 'CNT_QUI',        label: 'Química',                                rotulo: 'Química' },
+  { codigo: 'CHS_HIS',        label: 'História',                               rotulo: 'História' },
+  { codigo: 'CHS_GEO',        label: 'Geografia',                              rotulo: 'Geografia' },
+  { codigo: 'CHS_FIL',        label: 'Filosofia',                              rotulo: 'Filosofia' },
+  { codigo: 'CHS_SOC',        label: 'Sociologia',                             rotulo: 'Sociologia' },
+  { codigo: 'ER_REL',         label: 'Ensino Religioso',                       rotulo: 'Ensino Religioso' },
+  { codigo: 'PV_VIDA',        label: 'Projeto de Vida',                        rotulo: 'Projeto de Vida' },
+  { codigo: 'PD_I',           label: 'Parte Diversificada I',                  rotulo: 'Parte Diversificada I' },
+  { codigo: 'PD_II',          label: 'Parte Diversificada II',                 rotulo: 'Parte Diversificada II' },
+  { codigo: 'PD_III',         label: 'Parte Diversificada III',                rotulo: 'Parte Diversificada III' },
+  { codigo: 'IFA_ITINERARIO', label: 'Itinerário Formativo / Aprofundamento',  rotulo: 'Itinerário Formativo / Aprofundamento' },
+  { codigo: 'ELETIVA_CUSTOM', label: 'Eletiva / Projeto / Componente Próprio', rotulo: 'Eletiva / Projeto / Componente Próprio' },
+];
 
 const TIPOS = [
   { value: 'REGULAR',             label: 'Regular (Base Nacional)' },
@@ -21,6 +49,7 @@ export default function DisciplinaForm({ open, onClose, onSubmit, disciplina }) 
   const [form, setForm] = useState({
     nome: '',
     abreviatura: '',
+    codigo_canonico: '',
     nome_oficial: '',
     tipo: 'REGULAR',
     modo_oferta: 'TURMA',
@@ -28,8 +57,20 @@ export default function DisciplinaForm({ open, onClose, onSubmit, disciplina }) 
     etapa: 'GERAL',
     turno: 'INTEGRAL'
   });
+  const [catalogoCanonico, setCatalogoCanonico] = useState(CATALOGO_CANONICO_PADRAO);
   const [errors, setErrors] = useState({});
   const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    api.get('/api/disciplinas/catalogo-canonico')
+      .then((res) => {
+        if (Array.isArray(res.data?.catalogo) && res.data.catalogo.length > 0) {
+          setCatalogoCanonico(res.data.catalogo);
+        }
+      })
+      .catch(() => {});
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -38,6 +79,7 @@ export default function DisciplinaForm({ open, onClose, onSubmit, disciplina }) 
         id: disciplina.id ?? null,
         nome: disciplina.nome ?? disciplina.disciplina ?? '',
         abreviatura: disciplina.abreviatura ?? '',
+        codigo_canonico: disciplina.codigo_canonico ?? '',
         nome_oficial: disciplina.nome_oficial ?? '',
         tipo: disciplina.tipo ?? 'REGULAR',
         modo_oferta: disciplina.modo_oferta ?? modoPadraoDoTipo(disciplina.tipo),
@@ -50,6 +92,7 @@ export default function DisciplinaForm({ open, onClose, onSubmit, disciplina }) 
         id: null,
         nome: '',
         abreviatura: '',
+        codigo_canonico: '',
         nome_oficial: '',
         tipo: 'REGULAR',
         modo_oferta: 'TURMA',
@@ -274,10 +317,35 @@ export default function DisciplinaForm({ open, onClose, onSubmit, disciplina }) 
               )}
             </div>
 
+            {/* Campo: Identidade Canônica Nacional (BNCC / INEP) */}
+            <div style={{ marginBottom: 16 }}>
+              <label style={{ display:'block', marginBottom:6, fontSize:13, fontWeight:600, color:'#1e40af', textTransform:'uppercase', letterSpacing:'0.5px' }}>
+                Componente Base Nacional <span style={{ fontSize:11, color:'#6b7280', fontWeight:400, textTransform:'none' }}>(Identidade Canônica BNCC — evita colisões de nomes)</span>
+              </label>
+              <div style={{ position:'relative' }}>
+                <select
+                  name="codigo_canonico"
+                  value={form.codigo_canonico || ''}
+                  onChange={handleChange}
+                  style={{ ...fieldStyle(false), paddingRight:34, appearance:'none', cursor:'pointer' }}
+                  onFocus={onFocusStyle}
+                  onBlur={onBlurStyle(false)}
+                >
+                  <option value="">✨ Automático (inferir pelo nome e tipo da disciplina)</option>
+                  {catalogoCanonico.map(item => (
+                    <option key={item.codigo} value={item.codigo}>
+                      {item.label || item.rotulo} [{item.codigo}]
+                    </option>
+                  ))}
+                </select>
+                <span style={{ position:'absolute', right:10, top:'50%', transform:'translateY(-50%)', pointerEvents:'none', color:'#6b7280', fontSize:11 }}>▼</span>
+              </div>
+            </div>
+
             {/* Campo: Padrão Oficial EDUCADF */}
             <div style={{ marginBottom: 16 }}>
               <label style={{ display:'block', marginBottom:6, fontSize:13, fontWeight:600, color:'#059669', textTransform:'uppercase', letterSpacing:'0.5px' }}>
-                Padrão Oficial <span style={{ fontSize:11, color:'#9ca3af', fontWeight:400, textTransform:'none' }}>(Mapeamento EDUCADF)</span>
+                Conector Externo <span style={{ fontSize:11, color:'#9ca3af', fontWeight:400, textTransform:'none' }}>(Opcional — Mapeamento EDUCADF)</span>
               </label>
               <input
                 name="nome_oficial"

@@ -23,7 +23,15 @@ const ABAS = [
   { id: "cenarios",        label: "🗂️ Cenários & Substituições", desc: "Compare cenários A/B/C, audite qualidade pedagógica e substitua professores preservando diários" },
 ];
 
+function anoLetivoPadrao() {
+  const hoje = new Date();
+  return hoje.getMonth() === 0 ? hoje.getFullYear() - 1 : hoje.getFullYear();
+}
+
 export default function HorariosShell() {
+  const anoPadrao = anoLetivoPadrao();
+  const opcoesAnoLetivo = [anoPadrao, anoPadrao + 1];
+  const [anoLetivo, setAnoLetivo]   = useState(anoPadrao);
   const [config, setConfig]         = useState(null);   // null = carregando, false = não configurado
   const [reconfigurando, setReconfigurando] = useState(false);
   const [carregando, setCarregando] = useState(true);
@@ -32,24 +40,26 @@ export default function HorariosShell() {
   const [turnoCompartilhado, setTurnoCompartilhado] = useState(null);
   const [subAbaCenarios, setSubAbaCenarios] = useState("comparar");
 
-  const carregarConfig = useCallback(async () => {
+  const carregarConfig = useCallback(async (anoAlvo = anoLetivo) => {
     setCarregando(true);
     try {
-      const { data } = await api.get("/api/escola/configuracao-grade");
-      setConfig(data || false);
+      const { data } = await api.get("/api/escola/configuracao-grade", {
+        params: { ano_letivo: anoAlvo },
+      });
+      setConfig(data ? { ...data, ano_letivo: Number(data.ano_letivo || anoAlvo) } : false);
     } catch {
       setConfig(false);
     } finally {
       setCarregando(false);
     }
-  }, []);
+  }, [anoLetivo]);
 
-  useEffect(() => { carregarConfig(); }, [carregarConfig]);
+  useEffect(() => { carregarConfig(anoLetivo); }, [carregarConfig, anoLetivo]);
 
   function handleWizardConcluir(novaConfig) {
-    setConfig(novaConfig);
+    setConfig(novaConfig ? { ...novaConfig, ano_letivo: anoLetivo } : novaConfig);
     setReconfigurando(false);
-    carregarConfig();
+    carregarConfig(anoLetivo);
   }
 
   function irParaDisponibilidade(profId = null) {
@@ -83,7 +93,18 @@ export default function HorariosShell() {
 
   // ── Escola sem configuração ou Reconfigurando → Wizard ──
   if (!config || reconfigurando) {
-    return <WizardConfiguracaoGrade configInicial={config || undefined} onConcluir={handleWizardConcluir} />;
+    return (
+      <WizardConfiguracaoGrade
+        configInicial={config || undefined}
+        anoLetivo={anoLetivo}
+        opcoesAnoLetivo={opcoesAnoLetivo}
+        onChangeAnoLetivo={(novoAno) => {
+          setReconfigurando(false);
+          setAnoLetivo(Number(novoAno));
+        }}
+        onConcluir={handleWizardConcluir}
+      />
+    );
   }
 
   // ── Escola com configuração → 5 Abas ──
@@ -120,6 +141,44 @@ export default function HorariosShell() {
         })}
         <div style={{ flex: 1, minWidth: 8 }} />
         <div style={{ display: "flex", alignItems: "center", gap: 10, paddingRight: 16, flexShrink: 0 }}>
+          {/* Seletor de Ano Letivo da Grade (2026 / 2027) */}
+          <div
+            title="Alternar ano letivo da grade horária, disponibilidades e cenários"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              borderRadius: 999,
+              border: "1px solid #cbd5e1",
+              background: "#f8fafc",
+              padding: 2,
+              gap: 2,
+            }}
+          >
+            {opcoesAnoLetivo.map((ano) => {
+              const ativoAno = Number(anoLetivo) === Number(ano);
+              return (
+                <button
+                  key={ano}
+                  type="button"
+                  onClick={() => setAnoLetivo(ano)}
+                  style={{
+                    padding: "4px 11px",
+                    borderRadius: 999,
+                    border: "none",
+                    background: ativoAno ? "#2563eb" : "transparent",
+                    color: ativoAno ? "#fff" : "#475569",
+                    fontSize: 11.5,
+                    fontWeight: 800,
+                    cursor: "pointer",
+                    fontFamily: "inherit",
+                    transition: "all 0.15s",
+                  }}
+                >
+                  {ano}
+                </button>
+              );
+            })}
+          </div>
           <BadgeVigenciaHorario config={config} variant="shell" />
           {/* Link discreto de reconfiguração */}
           <button
@@ -134,8 +193,8 @@ export default function HorariosShell() {
         </div>
       </div>
 
-      {/* Conteúdo da aba */}
-      <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
+      {/* Conteúdo da aba (isolado por anoLetivo para garantir estado limpo ao alternar 2026 <-> 2027) */}
+      <div key={`horarios-ano-${anoLetivo}`} style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
         {abaAtiva === "disponibilidade" && (
           <DisponibilidadePage
             config={config}

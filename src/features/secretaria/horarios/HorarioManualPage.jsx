@@ -884,13 +884,13 @@ export default function HorarioManualPage({ config, turnoInicial }) {
     setCarregando(true);
     setMsg("");
     try {
-      const anoAtual = getAnoLetivoAtual();
+      const anoAtual = Number(vigencia.ano_letivo) || getAnoLetivoAtual();
       const [resProfs, resTurmas, resDiscs, resMod, resGrade] = await Promise.all([
-        api.get("/api/professores", { params: { turno } }).catch(() => ({ data: [] })),
+        api.get("/api/professores", { params: { turno, ano_letivo: anoAtual } }).catch(() => ({ data: [] })),
         api.get("/api/turmas", { params: { turno, ano: anoAtual } }).catch(() => ({ data: [] })),
         api.get("/api/disciplinas").catch(() => ({ data: [] })),
-        api.get("/api/modulacao", { params: { turno, semestre: vigencia.semestre_atual } }).catch(() => ({ data: { turmas: [], alocacoes: [] } })),
-        api.get("/api/grade/manual", { params: { turno: turno.toLowerCase() } }).catch(() => ({ data: { slots: [] } })),
+        api.get("/api/modulacao", { params: { turno, semestre: vigencia.semestre_atual, ano: anoAtual } }).catch(() => ({ data: { turmas: [], alocacoes: [] } })),
+        api.get("/api/grade/manual", { params: { turno: turno.toLowerCase(), ano_letivo: anoAtual } }).catch(() => ({ data: { slots: [] } })),
       ]);
 
       // 1) Professores ativos no turno e semestre vigente
@@ -997,7 +997,7 @@ export default function HorarioManualPage({ config, turnoInicial }) {
     } finally {
       setCarregando(false);
     }
-  }, [turno, nPeriodos]); // eslint-disable-line
+  }, [turno, nPeriodos, vigencia.ano_letivo, vigencia.semestre_atual]); // eslint-disable-line
 
   useEffect(() => {
     carregar();
@@ -1277,6 +1277,7 @@ export default function HorarioManualPage({ config, turnoInicial }) {
     try {
       await api.post("/api/grade/slot/upsert", {
         turno: turno.toLowerCase(),
+        ano_letivo: vigencia.ano_letivo,
         turma_id: Number(cell.turma_id),
         dia: diaNum,
         ordem,
@@ -1346,6 +1347,7 @@ export default function HorarioManualPage({ config, turnoInicial }) {
 
       await api.post("/api/grade/manual/professor", {
         turno: turno.toLowerCase(),
+        ano_letivo: vigencia.ano_letivo,
         professor_id: profSel,
         slots: slotsPayload,
         substituir_conflitos: substituirConflitos,

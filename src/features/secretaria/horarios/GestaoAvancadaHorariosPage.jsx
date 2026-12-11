@@ -224,10 +224,17 @@ export default function GestaoAvancadaHorariosPage({
     try {
       const [resCen, resSub] = await Promise.all([
         api.get("/api/grade/cenarios", {
-          params: { turno: turno.toLowerCase(), semestre: vigencia.semestre_atual },
+          params: {
+            turno: turno.toLowerCase(),
+            semestre: vigencia.semestre_atual,
+            ano_letivo: vigencia.ano_letivo,
+          },
         }),
         api.get("/api/grade/substituicoes", {
-          params: { turno: turno.toLowerCase() },
+          params: {
+            turno: turno.toLowerCase(),
+            ano_letivo: vigencia.ano_letivo,
+          },
         }),
       ]);
 
@@ -268,7 +275,7 @@ export default function GestaoAvancadaHorariosPage({
     } finally {
       setCarregando(false);
     }
-  }, [turno, vigencia.semestre_atual, mostrarFeedback]);
+  }, [turno, vigencia.ano_letivo, vigencia.semestre_atual, mostrarFeedback]);
 
   useEffect(() => {
     carregarDadosTurno();
@@ -369,6 +376,7 @@ export default function GestaoAvancadaHorariosPage({
     try {
       const { data } = await api.post("/api/grade/cenarios", {
         turno: turno.toLowerCase(),
+        ano_letivo: vigencia.ano_letivo,
         semestre: vigencia.semestre_atual,
         codigo_cenario: modalSalvar.codigo_cenario === "CUSTOM" ? null : modalSalvar.codigo_cenario,
         nome: modalSalvar.nome,
@@ -463,6 +471,7 @@ export default function GestaoAvancadaHorariosPage({
         const listaFiltro = filtroTurmasOverride !== null ? filtroTurmasOverride : turmasFiltroIds;
         const { data } = await api.post("/api/grade/substituicoes/simular", {
           turno: turno.toLowerCase(),
+          ano_letivo: vigencia.ano_letivo,
           semestre: vigencia.semestre_atual,
           professor_titular_id: Number(titularId),
           professor_substituto_id: Number(substitutoId),
@@ -476,7 +485,7 @@ export default function GestaoAvancadaHorariosPage({
         setSimulandoSub(false);
       }
     },
-    [titularId, substitutoId, turno, vigencia.semestre_atual, turmasFiltroIds]
+    [titularId, substitutoId, turno, vigencia.ano_letivo, vigencia.semestre_atual, turmasFiltroIds]
   );
 
   useEffect(() => {
@@ -515,6 +524,7 @@ export default function GestaoAvancadaHorariosPage({
     try {
       const { data } = await api.post("/api/grade/substituicoes/executar", {
         turno: turno.toLowerCase(),
+        ano_letivo: vigencia.ano_letivo,
         semestre: vigencia.semestre_atual,
         professor_titular_id: Number(titularId),
         professor_substituto_id: Number(substitutoId),

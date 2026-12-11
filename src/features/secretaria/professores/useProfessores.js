@@ -1,30 +1,28 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import api from "../../../services/api";
 
-export function useProfessores() {
+export function useProfessores(anoLetivo) {
   const [professores, setProfessores] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // Função async para buscar professores
-  async function fetchProfessores() {
+  const fetchProfessores = useCallback(async () => {
+    setLoading(true);
     try {
-      const res = await api.get("/api/professores");
+      const params = anoLetivo ? { ano_letivo: anoLetivo } : undefined;
+      const res = await api.get("/api/professores", { params });
       setProfessores(res.data);
     } catch (err) {
       console.error("Erro ao buscar professores:", err);
     } finally {
       setLoading(false);
     }
-  }
+  }, [anoLetivo]);
 
-  // Executa a busca ao montar o hook
   useEffect(() => {
     fetchProfessores();
-  }, []);
+  }, [fetchProfessores]);
 
-  // Expor também um reload para forçar nova busca
   const reload = () => {
-    setLoading(true);
     fetchProfessores();
   };
 

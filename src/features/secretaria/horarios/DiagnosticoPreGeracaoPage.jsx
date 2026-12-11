@@ -251,22 +251,23 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
 
     async function fetchAll() {
       setLoadC(true); setLoadD(true); setLoadT(true);
+      const anoParam = vigencia?.ano_letivo;
 
-      // Cobertura (inclui detalhe_por_turma filtrado estritamente pelo semestre ativo)
-      api.get("/api/modulacao/diagnostico", { params: { turno, semestre } })
+      // Cobertura (inclui detalhe_por_turma filtrado estritamente pelo semestre e ano ativo)
+      api.get("/api/modulacao/diagnostico", { params: { turno, semestre, ano: anoParam } })
         .then(({ data }) => { if (!cancelled) { setCobertura(data); setLoadC(false); } })
         .catch(() => { if (!cancelled) { setCobertura(null); setLoadC(false); } });
 
       // Disponibilidade
-      api.get("/api/modulacao/diagnostico/disponibilidade", { params: { turno, semestre } })
+      api.get("/api/modulacao/diagnostico/disponibilidade", { params: { turno, semestre, ano: anoParam } })
         .then(({ data }) => { if (!cancelled) { setDisponib(data); setLoadD(false); } })
         .catch(() => { if (!cancelled) { setDisponib(null); setLoadD(false); } });
 
       // Turmas descobertas + cruzamento com Modulação do semestre e Agrupamentos (IFA/Eletivas)
       Promise.all([
-        api.get("/api/modulacao/diagnostico/turmas-descobertas", { params: { turno, semestre } }).catch(() => ({ data: null })),
-        api.get("/api/modulacao", { params: { turno, semestre } }).catch(() => ({ data: null })),
-        api.get("/api/agrupamentos/modulacao/resumo", { params: { turno, semestre } }).catch(() => ({ data: null })),
+        api.get("/api/modulacao/diagnostico/turmas-descobertas", { params: { turno, semestre, ano: anoParam } }).catch(() => ({ data: null })),
+        api.get("/api/modulacao", { params: { turno, semestre, ano: anoParam } }).catch(() => ({ data: null })),
+        api.get("/api/agrupamentos/modulacao/resumo", { params: { turno, semestre, ano: anoParam } }).catch(() => ({ data: null })),
       ]).then(([resTurmasDisc, resMod, resAgr]) => {
         if (cancelled) return;
         setTurmasDiscRaw(resTurmasDisc?.data || null);
@@ -278,7 +279,7 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
 
     fetchAll();
     return () => { cancelled = true; };
-  }, [turno, semestre]);
+  }, [turno, semestre, vigencia?.ano_letivo]);
 
   // ── Reconciliação inteligente de Semestralidade (Blocos) + Agrupamentos (IFA) ──
   const turmasDisc = React.useMemo(() => {
@@ -594,9 +595,9 @@ export default function DiagnosticoPreGeracaoPage({ config, onIrParaDisponibilid
   const [turnos, setTurnos] = useState(TURNOS);
   const vigencia = resolverVigenciaFrontend(config);
 
-  // Opcional: buscar turnos reais da API
+  // Opcional: buscar turnos reais da API para o ano letivo selecionado
   useEffect(() => {
-    api.get("/api/turnos")
+    api.get("/api/turnos", { params: { ano_letivo: vigencia.ano_letivo } })
       .then(({ data }) => {
         if (Array.isArray(data) && data.length > 0) {
           const nomes = data.map((t) =>
@@ -609,7 +610,7 @@ export default function DiagnosticoPreGeracaoPage({ config, onIrParaDisponibilid
         }
       })
       .catch(() => {}); // fallback para TURNOS padrão
-  }, []);
+  }, [vigencia.ano_letivo]);
 
   return (
     <div className="p-6 bg-slate-50 min-h-screen">
@@ -646,7 +647,7 @@ export default function DiagnosticoPreGeracaoPage({ config, onIrParaDisponibilid
 
       {/* Conteúdo da aba */}
       <DiagnosticoTurno 
-        key={`${abaAtiva}-${vigencia.semestre_atual}`} 
+        key={`${abaAtiva}-${vigencia.ano_letivo}-${vigencia.semestre_atual}`} 
         turno={abaAtiva} 
         semestre={vigencia.semestre_atual}
         vigencia={vigencia}

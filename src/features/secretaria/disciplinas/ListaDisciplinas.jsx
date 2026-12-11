@@ -35,6 +35,9 @@ const SEEDF_PADRAO_OPCOES = [
   'PARTE DIVERSIFICADA I',
   'PARTE DIVERSIFICADA II',
   'PARTE DIVERSIFICADA III',
+  'PRÁTICAS DE LEITURA E ESCRITA',
+  'PRÁTICAS DE MATEMÁTICA',
+  'PROJETO INTEGRADOR',
   'ENSINO RELIGIOSO',
   'BIOLOGIA',
   'FÍSICA',
@@ -50,22 +53,33 @@ const sugerirPadraoOficial = (nomeLocal) => {
     .replace(/\s+/g, ' ')
     .toUpperCase().trim();
 
-  if (/PORTUGU/i.test(n) && !/\bOFICINA\b/i.test(n)) return 'LÍNGUA PORTUGUESA';
-  if (/MATEM/i.test(n) && !/\b(?:OFICINA|FINANCEIRA|APLICADA)\b/i.test(n)) return 'MATEMÁTICA';
-  if (/CIEN/i.test(n) && !/\b(?:SOCIAIS|COMPUTACAO)\b/i.test(n)) return 'CIÊNCIAS NATURAIS';
+  // 1) Novos componentes específicos da Parte Diversificada (SEEDF 2027) avaliados ANTES dos radicais BNCC
+  if (/\bPRATICAS?\s+DE\s+(?:LEITURA|LINGUA\s+PORTUGUESA|PORTUGUES)\b/i.test(n) || /\bLEITURA\s+E\s+ESCRITA\b/i.test(n)) {
+    return 'PRÁTICAS DE LEITURA E ESCRITA';
+  }
+  if (/\bPRATICAS?\s+DE\s+MATEM/i.test(n)) {
+    return 'PRÁTICAS DE MATEMÁTICA';
+  }
+  if (/\bPROJETOS?\s+INTEGRADOR(?:ES)?\b/i.test(n)) {
+    return 'PROJETO INTEGRADOR';
+  }
+
+  if (/PORTUGU/i.test(n) && !/\b(?:OFICINA|PRATICAS?)\b/i.test(n)) return 'LÍNGUA PORTUGUESA';
+  if (/MATEM/i.test(n) && !/\b(?:OFICINA|FINANCEIRA|APLICADA|PRATICAS?)\b/i.test(n)) return 'MATEMÁTICA';
+  if (/CIEN/i.test(n) && !/\b(?:SOCIAIS|COMPUTACAO|HUMANAS|PRATICAS?)\b/i.test(n)) return 'CIÊNCIAS NATURAIS';
   if (/HIST/i.test(n) && !/\bARTE/i.test(n)) return 'HISTÓRIA';
   if (/GEOG/i.test(n)) return 'GEOGRAFIA';
-  if (/\bARTES?\b/i.test(n) && !/HIST/i.test(n)) return 'ARTES';
+  if (/\bARTES?\b/i.test(n) && !/HIST/i.test(n) && !/\bPRATICAS?\b/i.test(n)) return 'ARTES';
   if (/\bFISIC/i.test(n) && /\b(?:ED|EDUC|EDUCACAO)\b/i.test(n)) return 'EDUCAÇÃO FÍSICA';
-  if (/\bFISIC/i.test(n) && !/\b(?:ED|EDUC|EDUCACAO)\b/i.test(n) && !/QUIM/i.test(n)) return 'FÍSICA';
-  if (/INGL/i.test(n) && !/\bOFICINA\b/i.test(n)) return 'LEM/INGLÊS';
-  if (/ESPAN/i.test(n)) return 'LEM/ESPANHOL';
+  if (/\bFISIC/i.test(n) && !/\b(?:ED|EDUC|EDUCACAO|PRATICAS?)\b/i.test(n) && !/QUIM/i.test(n)) return 'FÍSICA';
+  if (/INGL/i.test(n) && !/\b(?:OFICINA|PRATICAS?)\b/i.test(n)) return 'LEM/INGLÊS';
+  if (/ESPAN/i.test(n) && !/\b(?:OFICINA|PRATICAS?)\b/i.test(n)) return 'LEM/ESPANHOL';
   if (/RELIG/i.test(n)) return 'ENSINO RELIGIOSO';
-  if (/BIOL/i.test(n)) return 'BIOLOGIA';
-  if (/\bQUIMIC/i.test(n) && !/FISIC/i.test(n) && !/BIOQUIM/i.test(n)) return 'QUÍMICA';
+  if (/BIOL/i.test(n) && !/\bPRATICAS?\b/i.test(n)) return 'BIOLOGIA';
+  if (/\bQUIMIC/i.test(n) && !/\bPRATICAS?\b/i.test(n) && !/FISIC/i.test(n) && !/BIOQUIM/i.test(n)) return 'QUÍMICA';
   if (/FILOS/i.test(n)) return 'FILOSOFIA';
   if (/SOCIO/i.test(n) && !/\bCIENCIAS\b/i.test(n)) return 'SOCIOLOGIA';
-  if (/(?:DIVERSIFICAD|PRATICA|\bPD\b|\bPD[123]\b)/i.test(n)) {
+  if (/(?:DIVERSIFICAD|PRATICA ESTUDANTIL|\bPD\b|\bPD[123]\b)/i.test(n)) {
     if (/\b(?:III|3)\b/i.test(n) || /\bPD\s*3\b/i.test(n)) return 'PARTE DIVERSIFICADA III';
     if (/\b(?:II|2)\b/i.test(n) || /\bPD\s*2\b/i.test(n)) return 'PARTE DIVERSIFICADA II';
     if (/\b(?:I|1)\b/i.test(n) || /\bPD\s*1\b/i.test(n) || /PRATICA ESTUDANTIL/i.test(n)) return 'PARTE DIVERSIFICADA I';

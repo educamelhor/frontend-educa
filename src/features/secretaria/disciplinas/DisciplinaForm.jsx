@@ -24,18 +24,38 @@ const CATALOGO_CANONICO_PADRAO = [
   { codigo: 'PD_I',           label: 'Parte Diversificada I',                  rotulo: 'Parte Diversificada I' },
   { codigo: 'PD_II',          label: 'Parte Diversificada II',                 rotulo: 'Parte Diversificada II' },
   { codigo: 'PD_III',         label: 'Parte Diversificada III',                rotulo: 'Parte Diversificada III' },
+  { codigo: 'PD_LEITURA',     label: 'Práticas de Leitura e Escrita',          rotulo: 'Práticas de Leitura e Escrita' },
+  { codigo: 'PD_MATEMATICA',  label: 'Práticas de Matemática',                 rotulo: 'Práticas de Matemática' },
+  { codigo: 'PD_INTEGRADOR',  label: 'Projeto Integrador',                     rotulo: 'Projeto Integrador' },
   { codigo: 'IFA_ITINERARIO', label: 'Itinerário Formativo / Aprofundamento',  rotulo: 'Itinerário Formativo / Aprofundamento' },
   { codigo: 'ELETIVA_CUSTOM', label: 'Eletiva / Projeto / Componente Próprio', rotulo: 'Eletiva / Projeto / Componente Próprio' },
 ];
 
 const TIPOS = [
   { value: 'REGULAR',             label: 'Regular (Base Nacional)' },
-  { value: 'PARTE_DIVERSIFICADA', label: 'Parte Diversificada (PD1/PD2/PD3)' },
+  { value: 'PARTE_DIVERSIFICADA', label: 'Parte Diversificada (Práticas / Projeto Integrador / PD)' },
   { value: 'IFA',                 label: 'IFA — Itinerário Formativo' },
   { value: 'PCA',                 label: 'PCA — Percurso Comum de Aprofundamento' },
   { value: 'ELETIVA',             label: 'Eletiva / Optativa' },
-  { value: 'PROJETO',             label: 'Projeto Interdisciplinar' },
+  { value: 'PROJETO',             label: 'Projeto Interdisciplinar (Turma de Agrupamento)' },
 ];
+
+function ehNomeParteDiversificadaTurmaRegular(nomeBruto) {
+  const n = String(nomeBruto || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Z0-9\s]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .toUpperCase()
+    .trim();
+  return (
+    /\bPRATICAS?\s+DE\s+(?:LEITURA|MATEM|LINGUA\s+PORTUGUESA|PORTUGUES)\b/.test(n) ||
+    /\bLEITURA\s+E\s+ESCRITA\b/.test(n) ||
+    /\bPROJETOS?\s+INTEGRADOR(?:ES)?\b/.test(n) ||
+    /\bPARTE\s+DIVERSIFICADA\b/.test(n) ||
+    /^PD\s*[123I]{1,3}$/.test(n)
+  );
+}
 
 // Modo de oferta: TURMA = cursada pela turma regular; AGRUPAMENTO = turma de agrupamento
 // (alunos de turmas distintas). O padrão deriva do tipo, mas a escola pode alterar.
@@ -58,6 +78,7 @@ export default function DisciplinaForm({ open, onClose, onSubmit, disciplina }) 
     turno: 'INTEGRAL'
   });
   const [catalogoCanonico, setCatalogoCanonico] = useState(CATALOGO_CANONICO_PADRAO);
+  const [tipoTouched, setTipoTouched] = useState(false);
   const [errors, setErrors] = useState({});
   const [sending, setSending] = useState(false);
 
@@ -65,8 +86,9 @@ export default function DisciplinaForm({ open, onClose, onSubmit, disciplina }) 
     if (!open) return;
     api.get('/api/disciplinas/catalogo-canonico')
       .then((res) => {
-        if (Array.isArray(res.data?.catalogo) && res.data.catalogo.length > 0) {
-          setCatalogoCanonico(res.data.catalogo);
+        const lista = Array.isArray(res.data) ? res.data : res.data?.catalogo;
+        if (Array.isArray(lista) && lista.length > 0) {
+          setCatalogoCanonico(lista);
         }
       })
       .catch(() => {});
@@ -75,6 +97,7 @@ export default function DisciplinaForm({ open, onClose, onSubmit, disciplina }) 
   useEffect(() => {
     if (!open) return;
     if (disciplina) {
+      setTipoTouched(true);
       setForm({
         id: disciplina.id ?? null,
         nome: disciplina.nome ?? disciplina.disciplina ?? '',
@@ -88,6 +111,7 @@ export default function DisciplinaForm({ open, onClose, onSubmit, disciplina }) 
         turno: disciplina.turno ?? 'INTEGRAL',
       });
     } else {
+      setTipoTouched(false);
       setForm({
         id: null,
         nome: '',
@@ -106,11 +130,21 @@ export default function DisciplinaForm({ open, onClose, onSubmit, disciplina }) 
 
   const handleChange = e => {
     const { name, value } = e.target;
-    setForm(f => (
-      name === 'tipo'
-        ? { ...f, tipo: value, modo_oferta: modoPadraoDoTipo(value) }
-        : { ...f, [name]: value }
-    ));
+    if (name === 'tipo') {
+      setTipoTouched(true);
+      setForm(f => ({ ...f, tipo: value, modo_oferta: modoPadraoDoTipo(value) }));
+    } else if (name === 'nome') {
+      setForm(f => {
+        if (!f.id && !tipoTouched) {
+          const isPd = ehNomeParteDiversificadaTurmaRegular(value);
+          const nextTipo = isPd ? 'PARTE_DIVERSIFICADA' : 'REGULAR';
+          return { ...f, nome: value, tipo: nextTipo, modo_oferta: modoPadraoDoTipo(nextTipo) };
+        }
+        return { ...f, nome: value };
+      });
+    } else {
+      setForm(f => ({ ...f, [name]: value }));
+    }
     if (errors[name]) setErrors(er => ({ ...er, [name]: undefined }));
   };
 
@@ -370,6 +404,9 @@ export default function DisciplinaForm({ open, onClose, onSubmit, disciplina }) 
                 <option value="PARTE DIVERSIFICADA I" />
                 <option value="PARTE DIVERSIFICADA II" />
                 <option value="PARTE DIVERSIFICADA III" />
+                <option value="PRÁTICAS DE LEITURA E ESCRITA" />
+                <option value="PRÁTICAS DE MATEMÁTICA" />
+                <option value="PROJETO INTEGRADOR" />
                 <option value="ENSINO RELIGIOSO" />
                 <option value="BIOLOGIA" />
                 <option value="FÍSICA" />

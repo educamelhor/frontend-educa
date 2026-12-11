@@ -41,6 +41,15 @@ const normalizeName = (name) => {
   ) {
     return "PARTE DIVERSIFICADA III";
   }
+  if (n === "PRATICA DE LEITURA E ESCRITA" || n === "PRATICAS DE LEITURA E ESCRITA") {
+    return "PRATICAS DE LEITURA E ESCRITA";
+  }
+  if (n === "PRATICA DE MATEMATICA" || n === "PRATICAS DE MATEMATICA") {
+    return "PRATICAS DE MATEMATICA";
+  }
+  if (n === "PROJETO INTEGRADOR" || n === "PROJETOS INTEGRADORES") {
+    return "PROJETO INTEGRADOR";
+  }
   return n;
 };
 

@@ -796,13 +796,22 @@ export default function RelatoriosTab({
                     diasAtestado: 0,
                     totalAusencias: 0,
                   };
+                  const [anoRefNum, mesRefNum] = String(
+                    mesReferencia || "2026-10"
+                  )
+                    .split("-")
+                    .map(Number);
+                  const ultimoDiaRef =
+                    anoRefNum && mesRefNum
+                      ? new Date(anoRefNum, mesRefNum, 0).getDate()
+                      : 31;
                   return (
                     <>
                       <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold">
                         Abonos Art. 151 no Ano: {st.abonosUsados}/{LIMITE_ABONOS_ANUAL}
                       </span>
                       <span className="text-xs text-slate-500 hidden sm:inline">
-                        💡 Dica: Clique em qualquer dia (01 a 31) na folha abaixo para lançar ou editar uma ocorrência diretamente naquele dia.
+                        💡 Dica: Clique em qualquer dia (01 a {ultimoDiaRef}) na folha abaixo para lançar ou editar uma ocorrência diretamente naquele dia.
                       </span>
                     </>
                   );

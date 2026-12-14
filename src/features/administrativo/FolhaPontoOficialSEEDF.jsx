@@ -44,7 +44,7 @@ export function mapearOcorrenciaParaFolhaSEEDF(occ) {
   if (sub.includes("FERIAS") || sub.includes("FÉRIAS")) {
     return {
       textoAssinatura: "--- FERIAS ---",
-      codigoSigep: "",
+      codigoSigep: "99902",
       descricaoCurta: "FÉRIAS REGULAMENTARES",
     };
   }
@@ -588,7 +588,7 @@ export default function FolhaPontoOficialSEEDF({
       );
   }, [ocorrencias, servidor.id, inicioMesISO, fimMesISO]);
 
-  // Constrói o mapa dos 31 dias da tabela (incluindo CPIP por dia da semana e turno)
+  // Constrói o mapa exatamente com os dias reais do mês de referência (28/29 em Fev, 30 em Abr/Jun/Set/Nov, 31 nos demais)
   const linhasDias = useMemo(() => {
     const diasCpipSet = new Set(
       Array.isArray(servidor.cpip_dias)
@@ -603,10 +603,10 @@ export default function FolhaPontoOficialSEEDF({
     const turnoCpipPadrao = servidor.cpip_turno || "Vespertino";
 
     const lista = [];
-    for (let d = 1; d <= 31; d++) {
+    for (let d = 1; d <= ultimoDiaMes; d++) {
       const diaStr = String(d).padStart(2, "0");
       const dataISO = `${anoStr}-${String(mesNum).padStart(2, "0")}-${diaStr}`;
-      const diaExisteNoMes = d <= ultimoDiaMes;
+      const diaExisteNoMes = true;
 
       let isFimDeSemana = false;
       let dow = -1;
@@ -818,11 +818,19 @@ export default function FolhaPontoOficialSEEDF({
         const dirNorm = String(turnosCabecalho.dir || "Vespertino").trim().toLowerCase();
         cargaDigito = tOcc && tOcc === dirNorm ? "2" : "1";
       }
-      const qtdDias = String(occ.dias || 1).padStart(5, "0").slice(-5);
-
-      const iniDia = String(occ.data_inicio || "").slice(8, 10) || "01";
-      const fimDia =
-        String(occ.data_fim || occ.data_inicio || "").slice(8, 10) || iniDia;
+      const iniBruto = String(occ.data_inicio || inicioMesISO);
+      const fimBruto = String(occ.data_fim || occ.data_inicio || iniBruto);
+      const iniEfetivo = iniBruto < inicioMesISO ? inicioMesISO : iniBruto;
+      const fimEfetivo = fimBruto > fimMesISO ? fimMesISO : fimBruto;
+      const iniDiaNum = Number(iniEfetivo.slice(8, 10)) || 1;
+      const fimDiaNum = Math.min(
+        ultimoDiaMes,
+        Number(fimEfetivo.slice(8, 10)) || iniDiaNum
+      );
+      const diasNoMes = Math.max(1, fimDiaNum - iniDiaNum + 1);
+      const qtdDias = String(diasNoMes).padStart(5, "0").slice(-5);
+      const iniDia = String(iniDiaNum).padStart(2, "0");
+      const fimDia = String(fimDiaNum).padStart(2, "0");
 
       return {
         oper: ["I"],
@@ -847,7 +855,14 @@ export default function FolhaPontoOficialSEEDF({
       });
     }
     return preenchidas;
-  }, [ocorrenciasDoMes, isJornadaDupla, turnosCabecalho]);
+  }, [
+    ocorrenciasDoMes,
+    isJornadaDupla,
+    turnosCabecalho,
+    inicioMesISO,
+    fimMesISO,
+    ultimoDiaMes,
+  ]);
 
   // Filtra as Mensagens em Lote aplicáveis a este servidor e a este mês de referência
   const mensagensLoteAplicaveis = useMemo(() => {

@@ -62,6 +62,8 @@ export const SUBTIPOS_POR_TIPO = {
     "LIC PATERNIDADE (Prorr Dec. 37.669/2016)",
     "LICENCA ADOTANTE",
     "LICENCA POR ACIDENTE EM SERVICO",
+    "Licença Prêmio por Assiduidade",
+    "Licença Servidor",
   ],
   afastamento: [
     "Férias",
@@ -617,6 +619,18 @@ export default function ModalOcorrenciaAdmin({
     // preserva a classificação oficial SIGEP para refletir código 40034 nas folhas
     const grupoAtivoObj = GRUPOS_LOTE_RAPIDO.find((g) => g.id === grupoLoteAtivo);
 
+    const subUpSubmit = String(subtipo || "").toUpperCase();
+    const permiteDadosMedicos =
+      (tipo === "atestado" || tipo === "licenca") &&
+      !(
+        tipo === "licenca" &&
+        (subUpSubmit.includes("PRÊMIO") ||
+          subUpSubmit.includes("PREMIO") ||
+          subUpSubmit.includes("ASSIDUIDADE") ||
+          subUpSubmit.includes("LICENÇA SERVIDOR") ||
+          subUpSubmit.includes("LICENCA SERVIDOR"))
+      );
+
     if (isModoLote) {
       onSave({
         id: null,
@@ -637,8 +651,8 @@ export default function ModalOcorrenciaAdmin({
         motivo: motivo.trim(),
         autorizado_por: autorizadoPor.trim() || "Direção Escolar",
         status,
-        cid: tipo === "atestado" || tipo === "licenca" ? cid.trim() : "",
-        medico: tipo === "atestado" || tipo === "licenca" ? medico.trim() : "",
+        cid: permiteDadosMedicos ? cid.trim() : "",
+        medico: permiteDadosMedicos ? medico.trim() : "",
         documento_ref:
           tipo === "atestado" || tipo === "licenca" || tipo === "afastamento"
             ? documentoRef.trim()
@@ -674,8 +688,8 @@ export default function ModalOcorrenciaAdmin({
       motivo: motivo.trim(),
       autorizado_por: autorizadoPor.trim() || "Direção Escolar",
       status,
-      cid: tipo === "atestado" || tipo === "licenca" ? cid.trim() : "",
-      medico: tipo === "atestado" || tipo === "licenca" ? medico.trim() : "",
+      cid: permiteDadosMedicos ? cid.trim() : "",
+      medico: permiteDadosMedicos ? medico.trim() : "",
       documento_ref:
         tipo === "atestado" || tipo === "licenca" || tipo === "afastamento"
           ? documentoRef.trim()
@@ -1365,55 +1379,100 @@ export default function ModalOcorrenciaAdmin({
               </div>
             )}
 
-          {/* Campos Específicos: ATESTADO MÉDICO ou LICENÇA MÉDICA / FAMILIAR */}
-          {(tipo === "atestado" || tipo === "licenca") && (
-            <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200 space-y-3">
-              <div className="text-xs font-bold uppercase tracking-wider text-blue-800 flex items-center gap-1.5">
-                <DocumentTextIcon className="h-4 w-4" />
-                {tipo === "licenca"
-                  ? "Dados da Licença / Homologação Subsaúde / SEI"
-                  : "Dados do Atestado / Comparecimento / Exame Médico"}
+          {/* Campos Específicos: ATESTADO MÉDICO ou LICENÇA (Médica/Familiar vs Assiduidade/Servidor) */}
+          {(tipo === "atestado" || tipo === "licenca") && (() => {
+            const subUp = String(subtipo || "").toUpperCase();
+            const isLicencaAdministrativa =
+              tipo === "licenca" &&
+              (subUp.includes("PRÊMIO") ||
+                subUp.includes("PREMIO") ||
+                subUp.includes("ASSIDUIDADE") ||
+                subUp.includes("LICENÇA SERVIDOR") ||
+                subUp.includes("LICENCA SERVIDOR"));
+
+            if (isLicencaAdministrativa) {
+              return (
+                <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200 space-y-3">
+                  <div className="text-xs font-bold uppercase tracking-wider text-blue-800 flex items-center gap-1.5">
+                    <DocumentTextIcon className="h-4 w-4" />
+                    Dados da Concessão Administrativa (LC 840/2011 / LC 952/2019 — SEI)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                    <div className="p-2 rounded-lg bg-emerald-50/90 border border-emerald-300">
+                      <label className="block text-xs font-bold text-emerald-950 mb-1">
+                        Nº Processo SEI / Ordem de Serviço / DODF (Opcional)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Ex: SEI-00080-001234/2026"
+                        value={documentoRef}
+                        onChange={(e) => setDocumentoRef(e.target.value)}
+                        className="w-full rounded-lg border border-emerald-400 px-3 py-2 text-sm font-semibold text-slate-900 bg-emerald-100/60 focus:ring-2 focus:ring-emerald-500 outline-none"
+                      />
+                    </div>
+                    <p className="text-xs text-blue-900/85 leading-relaxed">
+                      <strong>Usufruto de Licença por Assiduidade:</strong> Imprime automaticamente{" "}
+                      <strong>
+                        {subUp.includes("SERVIDOR")
+                          ? "--- LICENCA SERVIDOR ---"
+                          : "--- LICENCA PREMIO ---"}
+                      </strong>{" "}
+                      nos dias do período selecionado na Folha de Frequência SEEDF.
+                    </p>
+                  </div>
+                </div>
+              );
+            }
+
+            return (
+              <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200 space-y-3">
+                <div className="text-xs font-bold uppercase tracking-wider text-blue-800 flex items-center gap-1.5">
+                  <DocumentTextIcon className="h-4 w-4" />
+                  {tipo === "licenca"
+                    ? "Dados da Licença / Homologação Subsaúde / SEI"
+                    : "Dados do Atestado / Comparecimento / Exame Médico"}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Código CID (Opcional)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Ex: J06.9 / Z76.3"
+                      value={cid}
+                      onChange={(e) => setCid(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Médico(a) / Odontólogo / CRM
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Ex: Dr. Silva - CRM/DF 12345"
+                      value={medico}
+                      onChange={(e) => setMedico(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                    />
+                  </div>
+                  <div className="p-2 rounded-lg bg-emerald-50/90 border border-emerald-300">
+                    <label className="block text-xs font-bold text-emerald-950 mb-1">
+                      Nº Processo SEI / Subsaúde / Anexo
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Ex: SEI-00080-001234/2026"
+                      value={documentoRef}
+                      onChange={(e) => setDocumentoRef(e.target.value)}
+                      className="w-full rounded-lg border border-emerald-400 px-3 py-2 text-sm font-semibold text-slate-900 bg-emerald-100/60 focus:ring-2 focus:ring-emerald-500 outline-none"
+                    />
+                  </div>
+                </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Código CID (Opcional)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Ex: J06.9 / Z76.3"
-                    value={cid}
-                    onChange={(e) => setCid(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Médico(a) / Odontólogo / CRM
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Ex: Dr. Silva - CRM/DF 12345"
-                    value={medico}
-                    onChange={(e) => setMedico(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                  />
-                </div>
-                <div className="p-2 rounded-lg bg-emerald-50/90 border border-emerald-300">
-                  <label className="block text-xs font-bold text-emerald-950 mb-1">
-                    Nº Processo SEI / Subsaúde / Anexo
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Ex: SEI-00080-001234/2026"
-                    value={documentoRef}
-                    onChange={(e) => setDocumentoRef(e.target.value)}
-                    className="w-full rounded-lg border border-emerald-400 px-3 py-2 text-sm font-semibold text-slate-900 bg-emerald-100/60 focus:ring-2 focus:ring-emerald-500 outline-none"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* Campos Específicos: AFASTAMENTO & DISPENSA LEGAL (Art. 62 LC 840, TRE, Júri, Decretos) */}
           {tipo === "afastamento" && (

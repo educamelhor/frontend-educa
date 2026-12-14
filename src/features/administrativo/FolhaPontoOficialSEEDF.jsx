@@ -132,6 +132,29 @@ export function mapearOcorrenciaParaFolhaSEEDF(occ) {
       descricaoCurta: sub,
     };
   }
+  if (
+    sub.includes("PRÊMIO") ||
+    sub.includes("PREMIO") ||
+    sub.includes("ASSIDUIDADE")
+  ) {
+    return {
+      textoAssinatura: "--- LICENCA PREMIO ---",
+      codigoSigep: "",
+      descricaoCurta: "LICENÇA PRÊMIO POR ASSIDUIDADE",
+    };
+  }
+  if (
+    sub.includes("LICENÇA SERVIDOR") ||
+    sub.includes("LICENCA SERVIDOR") ||
+    sub.includes("LICENÇA-SERVIDOR") ||
+    sub.includes("LICENCA-SERVIDOR")
+  ) {
+    return {
+      textoAssinatura: "--- LICENCA SERVIDOR ---",
+      codigoSigep: "",
+      descricaoCurta: "LICENÇA SERVIDOR",
+    };
+  }
   if (tipo === "licenca") {
     return {
       textoAssinatura: "--- LICENCA MEDICA ---",

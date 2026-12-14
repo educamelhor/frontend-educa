@@ -447,7 +447,14 @@ export default function MemorandoTab({
         diasTreCalc += qtd;
       } else if (tipoLow === "abono" || subUp.includes("ABONO")) {
         diasAbonoCalc += qtd;
-      } else if (tipoLow === "licenca" || tipoLow === "atestado") {
+      } else if (
+        (tipoLow === "licenca" || tipoLow === "atestado") &&
+        !subUp.includes("PRÊMIO") &&
+        !subUp.includes("PREMIO") &&
+        !subUp.includes("ASSIDUIDADE") &&
+        !subUp.includes("LICENÇA SERVIDOR") &&
+        !subUp.includes("LICENCA SERVIDOR")
+      ) {
         diasLtsCalc += qtd;
       }
     });

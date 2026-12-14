@@ -42,8 +42,8 @@ export const SUBTIPOS_POR_TIPO = {
   abono: [
     "ABONO DE PONTO ART 151 LEI COMP 840/2011",
     "ABONO DE PONTO BIMESTRAL LEI 449/1993",
-    "Abono Aniversário",
-    "Abono TRE",
+    "ABONO ANIVERSÁRIO",
+    "ABONO TRE",
   ],
   atestado: [
     "ATESTADO MEDICO DE ATE 03 DIAS",
@@ -59,14 +59,14 @@ export const SUBTIPOS_POR_TIPO = {
     "LICENCA MATERNIDADE LEI COMP 840/2011",
     "LIC MATERNIDADE (NATIMORTO)",
     "LIC PATERNIDADE ART 150 LEI COMP 840/2011",
-    "LIC PATERNIDADE (Prorr Dec. 37.669/2016)",
+    "LIC PATERNIDADE (PRORR DEC. 37.669/2016)",
     "LICENCA ADOTANTE",
     "LICENCA POR ACIDENTE EM SERVICO",
-    "Licença Prêmio por Assiduidade",
-    "Licença Servidor",
+    "LICENÇA PRÊMIO POR ASSIDUIDADE",
+    "LICENÇA SERVIDOR",
   ],
   afastamento: [
-    "Férias",
+    "FÉRIAS",
     "FORMAÇÃO CONTINUADA",
     "AFAST DOACAO SANGUE ART 62 LEI COMP 840/2011",
     "AFAST CASAMENTO ART 62 LEI COMP 840/2011",
@@ -74,8 +74,8 @@ export const SUBTIPOS_POR_TIPO = {
     "AFAST SERV ELEITORAL",
     "AFAST ALISTAR/TRANSF ELEITORAL",
     "AFAST JURI OU SERV.OBRIGAT.POR LEI",
-    "Dispensa art. 5º Dec. 41841/2021",
-    "Dispensa Serviço Dec. nº 40.020/2019",
+    "DISPENSA ART. 5º DEC. 41841/2021",
+    "DISPENSA SERVIÇO DEC. Nº 40.020/2019",
   ],
   ausencia: [
     "FALTA",
@@ -95,12 +95,20 @@ export const SUBTIPOS_POR_TIPO = {
     "FERIADO",
     "SABADO LETIVO",
     "ADICIONAL NOTURNO",
-    "SUSP. DAS AULAS Dec. nº 40.583/2020",
-    "SUSP. DAS AULAS Dec. nº 40.817/2020",
-    "SUSP. DAS AULAS Dec. nº 41.849/2021",
-    "SUSP. DAS AULAS Dec. nº 41.913/2021",
+    "SUSP. DAS AULAS DEC. Nº 40.583/2020",
+    "SUSP. DAS AULAS DEC. Nº 40.817/2020",
+    "SUSP. DAS AULAS DEC. Nº 41.849/2021",
+    "SUSP. DAS AULAS DEC. Nº 41.913/2021",
   ],
 };
+
+function normalizarSubtipoCatalogo(tipoKey, valorRaw) {
+  const lista = SUBTIPOS_POR_TIPO[tipoKey] || [];
+  if (!valorRaw) return lista[0] || "";
+  const alvo = String(valorRaw).trim().toUpperCase();
+  const match = lista.find((item) => item.toUpperCase() === alvo);
+  return match || alvo;
+}
 
 // Grupos predefinidos para o Sub-Modal de Lançamento em Lote por Categoria
 const GRUPOS_LOTE_RAPIDO = [
@@ -295,7 +303,7 @@ export default function ModalOcorrenciaAdmin({
       setGrupoLoteAtivo("custom");
       setTipo(tLote);
       setSubtipo(
-        loteEdicao.subtipo || SUBTIPOS_POR_TIPO[tLote]?.[0] || "PONTO FACULTATIVO"
+        normalizarSubtipoCatalogo(tLote, loteEdicao.subtipo) || "PONTO FACULTATIVO"
       );
       setDataInicio(loteEdicao.data_inicio || hojeISO);
       setDataFim(
@@ -316,9 +324,7 @@ export default function ModalOcorrenciaAdmin({
       const tEd = registroEdicao.tipo || "abono";
       setServidorId(registroEdicao.servidor_id || "");
       setTipo(tEd);
-      setSubtipo(
-        registroEdicao.subtipo || SUBTIPOS_POR_TIPO[tEd]?.[0] || ""
-      );
+      setSubtipo(normalizarSubtipoCatalogo(tEd, registroEdicao.subtipo));
       setDataInicio(registroEdicao.data_inicio || hojeISO);
       setDataFim(
         registroEdicao.data_fim || registroEdicao.data_inicio || hojeISO
@@ -1083,7 +1089,7 @@ export default function ModalOcorrenciaAdmin({
                 )}
 
                 {tipo === "abono" &&
-                  subtipo !== "Abono TRE" &&
+                  !String(subtipo).toUpperCase().includes("TRE") &&
                   !String(subtipo).toLowerCase().includes("anivers") &&
                   !isLancamentoPorTurnoUnicoLei(subtipo) &&
                   statsServidor.abonosUsados >= LIMITE_ABONOS_ANUAL &&

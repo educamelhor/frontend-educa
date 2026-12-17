@@ -195,7 +195,7 @@ function DisciplinaModal({ open, disciplinas, selectedId, onSelect, onClose }) {
 // ─────────────────────────────────────────────────────────────
 // Validação de CPF
 function validarCPF(cpf) {
-  cpf = cpf.replace(/[^\d]+/g, "");
+  cpf = String(cpf || "").replace(/[^\d]+/g, "");
   if (cpf.length !== 11 || /^(\d)\1{10}$/.test(cpf)) return false;
   let soma = 0;
   for (let i = 0; i < 9; i++) soma += parseInt(cpf.charAt(i)) * (10 - i);
@@ -234,8 +234,9 @@ export default function ProfessorForm({ open, onClose, onSubmit, onActivate, pro
     if (professor) {
       setForm({
         id: professor.id ?? null,
-        cpf: professor.cpf ?? "",
+        cpf: professor.cpf ? mascaraCPF(String(professor.cpf)) : "",
         nome: professor.nome ?? "",
+        apelido: professor.apelido ?? "",
         data_nascimento: professor.data_nascimento ?? "",
         sexo: professor.sexo ?? "",
         turno: norm(professor.turno),
@@ -244,7 +245,7 @@ export default function ProfessorForm({ open, onClose, onSubmit, onActivate, pro
         status: professor.status ?? "ativo",
       });
     } else {
-      setForm({ cpf: "", nome: "", data_nascimento: "", sexo: "", turno: "", disciplina_id: "", aulas: 0, status: "ativo" });
+      setForm({ cpf: "", nome: "", apelido: "", data_nascimento: "", sexo: "", turno: "", disciplina_id: "", aulas: 0, status: "ativo" });
     }
     setErros({});
   }, [open, professor]);
@@ -281,13 +282,13 @@ export default function ProfessorForm({ open, onClose, onSubmit, onActivate, pro
         const resTurnos = await api.get("/api/turnos", { headers: { Authorization: `Bearer ${token}` } });
         const listaBruta = Array.isArray(resTurnos.data) ? resTurnos.data : [];
         const normalizados = listaBruta.map(t => typeof t === "string" ? norm(t) : norm(t?.nome ?? t?.turno ?? "")).filter(Boolean);
-        const uniq = Array.from(new Set(normalizados.length ? normalizados : ["MATUTINO", "VESPERTINO", "NOTURNO", "INTEGRAL"]));
+        const uniq = Array.from(new Set([...normalizados, "MATUTINO", "VESPERTINO", "NOTURNO", "INTEGRAL"]));
         setTurnos(uniq);
       } catch (e) { console.error("Erro ao carregar dados auxiliares:", e); }
     })();
   }, [open]);
 
-  const mascaraCPF = (v) => v.replace(/\D/g, "").replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d{1,2})$/, "$1-$2");
+  const mascaraCPF = (v) => String(v || "").replace(/\D/g, "").replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d{1,2})$/, "$1-$2");
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -301,17 +302,17 @@ export default function ProfessorForm({ open, onClose, onSubmit, onActivate, pro
 
   const validar = () => {
     const e = {};
-    if (isEditMode) {
-      // No modo edição, mantém validação de turno + disciplina + aulas
-      if (!form.turno) e.turno = "Selecione o turno";
-      if (!form.disciplina_id) e.disciplina_id = "Selecione uma disciplina";
-      if (form.aulas < 0 || form.aulas > 30) e.aulas = "Informe um valor entre 0 e 30";
-      return e;
+    const cpfDigits = String(form.cpf || "").replace(/\D/g, "");
+    if (!String(form.nome || "").trim()) {
+      e.nome = "Informe o nome ou código da vaga (ex.: Maria ou Prof_1)";
     }
-    // Novo cadastro: valida apenas CPF e nome
-    if (!form.cpf) e.cpf = "CPF obrigatório";
-    else if (!validarCPF(form.cpf)) e.cpf = "CPF inválido";
-    if (!form.nome) e.nome = "Nome obrigatório";
+    // CPF é OPCIONAL: só valida Módulo-11 caso o usuário tenha digitado algum número
+    if (cpfDigits.length > 0 && !validarCPF(cpfDigits)) {
+      e.cpf = "CPF inválido (ou deixe em branco para cadastro rápido / vaga Prof_1)";
+    }
+    if (form.aulas < 0 || form.aulas > 40) {
+      e.aulas = "Informe um valor entre 0 e 40";
+    }
     return e;
   };
 
@@ -403,110 +404,119 @@ export default function ProfessorForm({ open, onClose, onSubmit, onActivate, pro
             {profExistente && !isEditMode ? null : (
               <>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="space-y-1">
-                <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700 ml-1">
-                  <HashtagIcon className="w-4 h-4 text-blue-600" /> CPF
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              <div className="space-y-1 md:col-span-1">
+                <label className="flex items-center justify-between text-sm font-semibold text-gray-700 ml-1">
+                  <span className="flex items-center gap-1.5">
+                    <UserIcon className="w-4 h-4 text-blue-600" /> Nome ou Vaga *
+                  </span>
+                  {!isEditMode && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const rnd = Math.floor(1 + Math.random() * 99);
+                        setForm((prev) => ({
+                          ...prev,
+                          nome: prev.nome || `PROF_${rnd}`,
+                          apelido: prev.apelido || `P${rnd}`,
+                        }));
+                      }}
+                      className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 underline cursor-pointer"
+                    >
+                      ⚡ Gerar Prof_N
+                    </button>
+                  )}
                 </label>
                 <input
-                  name="cpf" value={form.cpf} onChange={handleChange} readOnly={isEditMode}
-                  className={`w-full px-3 border h-11 rounded-xl shadow-sm border-gray-200 focus:ring-2 focus:ring-blue-500 transition-all outline-none ${isEditMode ? "bg-gray-100/50 text-gray-500 cursor-not-allowed border-none font-medium" : "bg-white"}`}
-                />
-                {erros.cpf && <p className="text-red-500 text-xs mt-1 ml-1 font-medium italic">{erros.cpf}</p>}
-              </div>
-              <div className="space-y-1">
-                <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700 ml-1">
-                  <UserIcon className="w-4 h-4 text-blue-600" /> Nome Completo
-                </label>
-                <input
-                  name="nome" value={form.nome} onChange={handleChange} readOnly={isEditMode}
-                  className={`w-full px-3 border h-11 rounded-xl shadow-sm border-gray-200 focus:ring-2 focus:ring-blue-500 transition-all outline-none ${isEditMode ? "bg-gray-100/50 text-gray-500 cursor-not-allowed border-none font-medium" : "bg-white"}`}
+                  name="nome"
+                  placeholder="Ex: MARIA SILVA ou PROF_1"
+                  value={form.nome || ""}
+                  onChange={handleChange}
+                  className="w-full px-3 border h-11 rounded-xl shadow-sm border-gray-200 focus:ring-2 focus:ring-blue-500 transition-all outline-none bg-white"
                 />
                 {erros.nome && <p className="text-red-500 text-xs mt-1 ml-1 font-medium italic">{erros.nome}</p>}
               </div>
+
+              <div className="space-y-1">
+                <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700 ml-1">
+                  <AcademicCapIcon className="w-4 h-4 text-blue-600" /> Apelido na Grade (Opcional)
+                </label>
+                <input
+                  name="apelido"
+                  placeholder="Ex: MARIA, MAT_1"
+                  value={form.apelido || ""}
+                  onChange={handleChange}
+                  className="w-full px-3 border h-11 rounded-xl shadow-sm border-gray-200 focus:ring-2 focus:ring-blue-500 transition-all outline-none bg-white"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700 ml-1">
+                  <HashtagIcon className="w-4 h-4 text-blue-600" /> CPF <span className="text-xs font-normal text-gray-400">(Opcional)</span>
+                </label>
+                <input
+                  name="cpf"
+                  placeholder="Deixe vazio p/ vaga ou teste"
+                  value={form.cpf || ""}
+                  onChange={handleChange}
+                  onBlur={handleCpfBlur}
+                  className="w-full px-3 border h-11 rounded-xl shadow-sm border-gray-200 focus:ring-2 focus:ring-blue-500 transition-all outline-none bg-white"
+                />
+                {verificandoCpf && <p className="text-blue-500 text-[11px] ml-1">Verificando CPF...</p>}
+                {erros.cpf && <p className="text-red-500 text-xs mt-1 ml-1 font-medium italic">{erros.cpf}</p>}
+              </div>
             </div>
 
-            {/* DADOS COMPLEMENTARES */}
-            <div className="p-4 bg-blue-50/50 rounded-2xl border border-blue-100/50 grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="space-y-1 opacity-75">
-                <label className="flex items-center gap-1.5 text-[10px] font-bold text-blue-800 ml-1 uppercase tracking-wider">
-                  <CalendarDaysIcon className="w-3.5 h-3.5" /> Data de Nascimento
-                </label>
-                <input type="date" name="data_nascimento" value={form.data_nascimento ? form.data_nascimento.substring(0, 10) : ""} disabled
-                  className="w-full px-3 border outline-none h-10 rounded-lg bg-gray-100/30 text-gray-400 border-blue-200 border-dashed cursor-not-allowed text-xs" />
+            {/* VÍNCULO RÁPIDO EM 1 PASSO (Disponível tanto no cadastro rápido quanto na edição!) */}
+            <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                  {isEditMode ? "Vínculo Principal (Opcional)" : "Vínculo Inicial Rápido (Opcional — estilo 1 passo)"}
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  Você também pode adicionar múltiplos vínculos depois em <strong>+ Vínculo</strong>
+                </span>
               </div>
-              <div className="space-y-1 opacity-75">
-                <label className="flex items-center gap-1.5 text-[10px] font-bold text-blue-800 ml-1 uppercase tracking-wider">
-                  <UserIcon className="w-3.5 h-3.5" /> Gênero
-                </label>
-                <select name="sexo" value={form.sexo} disabled
-                  className="w-full h-10 border rounded-lg bg-gray-100/30 text-gray-400 border-blue-200 border-dashed cursor-not-allowed text-xs px-3">
-                  <option value="">Aguardando login...</option>
-                  <option value="M">Masculino</option>
-                  <option value="F">Feminino</option>
-                </select>
-              </div>
-            </div>
-
-            {/* MODULAÇÃO — só aparece no modo de edição */}
-            {isEditMode && (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                {/* Turno */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="space-y-1">
-                  <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700 ml-1">
-                    <ClockIcon className="w-4 h-4 text-blue-600" /> Turno
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-gray-700 ml-1">
+                    <ClockIcon className="w-3.5 h-3.5 text-blue-600" /> Turno
                   </label>
                   <select name="turno" value={form.turno || ""} onChange={handleChange}
-                    className="w-full h-11 border border-gray-200 rounded-xl bg-white shadow-sm focus:ring-2 focus:ring-blue-500 focus:outline-none px-3 transition-all font-medium text-gray-700">
+                    className="w-full h-10 border border-gray-200 rounded-xl bg-white shadow-sm focus:ring-2 focus:ring-blue-500 focus:outline-none px-3 transition-all text-sm font-medium text-gray-700">
                     <option value="">Selecione...</option>
                     {turnoOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
                   </select>
-                  {erros.turno && <p className="text-red-500 text-xs mt-1 ml-1 font-medium italic">{erros.turno}</p>}
                 </div>
-                {/* Disciplina */}
                 <div className="space-y-1">
-                  <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700 ml-1">
-                    <BookOpenIcon className="w-4 h-4 text-blue-600" /> Disciplina
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-gray-700 ml-1">
+                    <BookOpenIcon className="w-3.5 h-3.5 text-blue-600" /> Disciplina
                   </label>
                   <button
                     type="button"
                     onClick={() => setDiscModalOpen(true)}
-                    className={`w-full h-11 border rounded-xl bg-white shadow-sm px-3 flex items-center gap-2 transition-all outline-none focus:ring-2 focus:ring-blue-500 hover:border-blue-400 hover:shadow-blue-100 group ${
-                      erros.disciplina_id ? "border-red-400 ring-1 ring-red-300" : "border-gray-200"
-                    }`}
+                    className="w-full h-10 border border-gray-200 rounded-xl bg-white shadow-sm px-3 flex items-center gap-2 transition-all outline-none focus:ring-2 focus:ring-blue-500 hover:border-blue-400 group"
                   >
                     {selectedDisc ? (
-                      <div className="flex items-center gap-1.5 overflow-hidden flex-1 min-w-0">
-                        <span className="font-bold text-gray-800 text-sm truncate">
-                          {(selectedDisc.disciplina ?? selectedDisc.nome ?? "—").toUpperCase()}
-                        </span>
-                      </div>
+                      <span className="font-bold text-gray-800 text-xs truncate flex-1 text-left">
+                        {(selectedDisc.disciplina ?? selectedDisc.nome ?? "—").toUpperCase()}
+                      </span>
                     ) : (
-                      <span className="text-gray-400 text-sm flex-1 text-left">Selecione...</span>
+                      <span className="text-gray-400 text-xs flex-1 text-left">Selecione...</span>
                     )}
-                    <ChevronRightIcon className="w-4 h-4 text-gray-300 flex-shrink-0 group-hover:text-blue-400 transition-colors" />
+                    <ChevronRightIcon className="w-4 h-4 text-gray-300 flex-shrink-0 group-hover:text-blue-400" />
                   </button>
-                  {erros.disciplina_id && <p className="text-red-500 text-xs mt-1 ml-1 font-medium italic">{erros.disciplina_id}</p>}
                 </div>
-                {/* Aulas */}
                 <div className="space-y-1">
-                  <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700 ml-1">
-                    <AcademicCapIcon className="w-4 h-4 text-blue-600" /> Aulas
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-gray-700 ml-1">
+                    <AcademicCapIcon className="w-3.5 h-3.5 text-blue-600" /> Aulas Semanais
                   </label>
-                  <input type="number" name="aulas" min={0} max={30} value={form.aulas} onChange={handleChange}
-                    className="w-full px-3 border outline-none h-11 rounded-xl shadow-sm border-gray-200 focus:ring-2 focus:ring-blue-500 transition-all font-bold text-center text-blue-700" />
+                  <input type="number" name="aulas" min={0} max={40} value={form.aulas} onChange={handleChange}
+                    className="w-full px-3 border outline-none h-10 rounded-xl shadow-sm border-gray-200 focus:ring-2 focus:ring-blue-500 transition-all font-bold text-center text-blue-700 bg-white" />
                   {erros.aulas && <p className="text-red-500 text-xs mt-1 ml-1 font-medium italic">{erros.aulas}</p>}
                 </div>
               </div>
-            )}
-
-            {/* NOTA: no novo cadastro, disciplinas são adicionadas via VinculoForm após salvar */}
-            {!isEditMode && (
-              <div className="p-3 bg-blue-50/80 border border-blue-100 rounded-xl text-blue-700 text-xs flex items-start gap-2">
-                <span className="text-base mt-0.5">ℹ️</span>
-                <span>Após cadastrar o professor, você poderá adicionar seus <strong>vínculos</strong> (turno + disciplina + carga horária) pelo botão <strong>+ Vínculo</strong> no card dele.</span>
-              </div>
-            )}
+            </div>
 
               </>
             )}

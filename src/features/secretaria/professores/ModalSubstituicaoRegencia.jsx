@@ -10,8 +10,10 @@ import { ArrowPathIcon, CheckCircleIcon, ExclamationTriangleIcon } from "@heroic
 import api from "../../../services/api";
 
 function formatarCPF(cpf = "") {
-  const d = String(cpf || "").replace(/\D/g, "").padStart(11, "0");
-  if (d.length !== 11) return cpf;
+  const raw = String(cpf || "").replace(/\D/g, "");
+  if (!raw) return "Sem CPF";
+  const d = raw.padStart(11, "0");
+  if (d.length !== 11) return String(cpf || "");
   return d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.***.***-$4");
 }
 

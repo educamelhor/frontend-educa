@@ -136,7 +136,7 @@ export default function VinculoForm({ open, onClose, onSalvar, professor, anoLet
         });
         const lista = Array.isArray(resTurnos.data) ? resTurnos.data : [];
         const normalizados = lista.map(t => typeof t === "string" ? norm(t) : norm(t?.nome ?? t?.turno ?? "")).filter(Boolean);
-        setTurnos(Array.from(new Set(normalizados.length ? normalizados : ["MATUTINO", "VESPERTINO", "NOTURNO", "INTEGRAL"])));
+        setTurnos(Array.from(new Set([...normalizados, "MATUTINO", "VESPERTINO", "NOTURNO", "INTEGRAL"])));
       } catch (e) { console.error("Erro ao carregar dados:", e); }
     })();
   }, [open]);

@@ -21,9 +21,10 @@ import { useNavigate } from "react-router-dom";
 
 // ─────────────────────────────────────────────────────────────
 function formatarCPF(cpf = "") {
-  cpf = cpf.replace(/[^\d]/g, "");
-  if (cpf.length !== 11) return cpf;
-  return cpf.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.***.***-$4");
+  const limpo = String(cpf || "").replace(/[^\d]/g, "");
+  if (!limpo) return "Sem CPF";
+  if (limpo.length !== 11) return limpo;
+  return limpo.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.***.***-$4");
 }
 
 // Cores para turno
@@ -136,13 +137,25 @@ export default function ProfessorTable({
                   <p className={`font-bold text-sm truncate ${isInativo ? "text-gray-400" : "text-gray-800"}`}>
                     {p.nome}
                   </p>
+                  {p.apelido && (
+                    <span className="text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-full">
+                      {p.apelido}
+                    </span>
+                  )}
+                  {(Number(p.eh_vaga_generica) === 1 || !p.cpf) && (
+                    <span className="text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300 px-2 py-0.5 rounded-full uppercase">
+                      Vaga / Sem CPF
+                    </span>
+                  )}
                   {isInativo && (
                     <span className="text-[10px] font-bold bg-gray-200 text-gray-500 px-2 py-0.5 rounded-full uppercase">
                       INATIVO
                     </span>
                   )}
                 </div>
-                <p className="text-xs text-gray-400 font-mono">{formatarCPF(p.cpf)}</p>
+                <p className="text-xs text-gray-400 font-mono">
+                  {p.cpf ? formatarCPF(p.cpf) : "Sem CPF vinculado (clique no lápis para nomear titular)"}
+                </p>
 
                 {/* Vínculos como tags (até 3 visíveis, resto recolhido) */}
                 <div className="flex items-center gap-1.5 flex-wrap mt-1.5">

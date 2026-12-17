@@ -22,9 +22,10 @@ import ProfessorForm from "./ProfessorForm";
 import VinculoForm from "./VinculoForm";
 
 function formatarCPF(cpf = "") {
-  cpf = String(cpf).replace(/[^\d]/g, "");
-  if (cpf.length !== 11) return cpf;
-  return cpf.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.***.***-$4");
+  const limpo = String(cpf || "").replace(/[^\d]/g, "");
+  if (!limpo) return "Sem CPF";
+  if (limpo.length !== 11) return limpo;
+  return limpo.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.***.***-$4");
 }
 
 function anoLetivoPadrao() {

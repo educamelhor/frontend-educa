@@ -175,6 +175,42 @@ export default function ListaTurmas() {
     }
   }
 
+  // Salva lote de turmas sem desmontar o modal (permitindo exibir o comprovante premium de conclusão)
+  async function handleSaveTurmaLote(payloadLote) {
+    try {
+      const res = await api.post("/api/turmas/lote", payloadLote);
+      const { data } = await api.get("/api/turmas");
+      setTurmas(data);
+
+      const anoSalvoNum = Number(payloadLote.ano);
+      if (Number.isInteger(anoSalvoNum) && anoSalvoNum >= 2020) {
+        setAnosLetivos((prev) =>
+          prev.includes(anoSalvoNum) ? prev : [...prev, anoSalvoNum].sort((a, b) => b - a)
+        );
+        setAnoLetivo(anoSalvoNum);
+      }
+
+      const msg =
+        res.data?.message ||
+        `${res.data?.totalCriadas || 0} turmas criadas em lote com sucesso!`;
+      setSuccessMessage(`✅ ${msg}`);
+      setTimeout(() => setSuccessMessage(""), 5000);
+
+      return { ok: true, data: res.data };
+    } catch (err) {
+      console.error("Erro ao criar lote de turmas:", err);
+      const msgErro =
+        err?.response?.data?.error ||
+        err?.response?.data?.message ||
+        "Não foi possível criar o lote de turmas. Verifique os dados e tente novamente.";
+      return {
+        ok: false,
+        message: msgErro,
+        data: err?.response?.data || null,
+      };
+    }
+  }
+
   // Confirmação para exclusão
   function confirmDeleteTurma(turma) {
     setToDeleteTurma(turma);
@@ -394,7 +430,9 @@ export default function ListaTurmas() {
           setEditingTurma(null);
         }}
         onSubmit={handleSaveTurma}
+        onSubmitLote={handleSaveTurmaLote}
         turma={editingTurma}
+        turmasExistentes={turmas}
         anoSelecionado={anoLetivo}
         anosDisponiveis={anosLetivos}
       />

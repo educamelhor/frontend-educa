@@ -291,7 +291,7 @@ export default function ListaAgrupamentos() {
           <div className="flex items-center gap-1.5">
             <span className="text-slate-400 font-semibold uppercase text-[10px]">Turno:</span>
             <div className="flex gap-1">
-              {["TODOS", "Matutino", "Vespertino", "Noturno"].map((t) => (
+              {["TODOS", "Matutino", "Vespertino", "Noturno", "Integral"].map((t) => (
                 <button
                   key={t}
                   type="button"
@@ -403,19 +403,27 @@ export default function ListaAgrupamentos() {
                     )}
                   </div>
 
-                  {/* Vagas / Ocupação */}
+                  {/* Turmas Sincronizadas / Enturmação */}
                   <div className="pt-2 border-t border-slate-100 space-y-1.5">
                     <div className="flex justify-between text-xs font-semibold text-slate-600">
-                      <span className="flex items-center gap-1">
-                        <UsersIcon className="w-3.5 h-3.5 text-indigo-500" />
-                        <span>Enturmação:</span>
-                      </span>
-                      <span className="font-bold text-slate-900">
-                        {totalAl} {cap ? `/ ${cap} alunos` : "alunos"}
+                      <span>Turmas no bloco simultâneo:</span>
+                      <span className="font-bold text-indigo-700">
+                        {Number(agr.total_turmas || 0)} turma(s)
                       </span>
                     </div>
+                    {localStorage.getItem("modo_contratacao") !== "HORARIOS_STANDALONE" && (
+                      <div className="flex justify-between text-xs font-semibold text-slate-600">
+                        <span className="flex items-center gap-1">
+                          <UsersIcon className="w-3.5 h-3.5 text-indigo-500" />
+                          <span>Enturmação:</span>
+                        </span>
+                        <span className="font-bold text-slate-900">
+                          {totalAl} {cap ? `/ ${cap} alunos` : "alunos"}
+                        </span>
+                      </div>
+                    )}
 
-                    {cap && (
+                    {cap && localStorage.getItem("modo_contratacao") !== "HORARIOS_STANDALONE" && (
                       <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
                         <div
                           className={`h-full rounded-full ${
@@ -447,18 +455,20 @@ export default function ListaAgrupamentos() {
                 {/* Rodapé de Ações do Card */}
                 <div className="p-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-1">
                   <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAgrupamentoSelecionado(agr);
-                        setEnturmacaoModalOpen(true);
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-[11px] transition flex items-center gap-1 cursor-pointer"
-                      title="Enturmar Alunos (Enturmação Mista)"
-                    >
-                      <UsersIcon className="w-3.5 h-3.5" />
-                      <span>Alunos</span>
-                    </button>
+                    {localStorage.getItem("modo_contratacao") !== "HORARIOS_STANDALONE" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAgrupamentoSelecionado(agr);
+                          setEnturmacaoModalOpen(true);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-[11px] transition flex items-center gap-1 cursor-pointer"
+                        title="Enturmar Alunos (Enturmação Mista)"
+                      >
+                        <UsersIcon className="w-3.5 h-3.5" />
+                        <span>Alunos</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -524,9 +534,10 @@ export default function ListaAgrupamentos() {
           setAgrupamentoEditando(null);
         }}
         agrupamento={agrupamentoEditando}
+        agrupamentosExistentes={agrupamentos}
         anoLetivoPadrao={anoLetivo}
-        turnoPadrao={turnoFiltro !== "TODOS" ? turnoFiltro : "Noturno"}
-        semestrePadrao={semestreFiltro !== "TODOS" ? Number(semestreFiltro) : 2}
+        turnoPadrao={turnoFiltro !== "TODOS" ? turnoFiltro : "Matutino"}
+        semestrePadrao={semestreFiltro !== "TODOS" ? Number(semestreFiltro) : 0}
         onSaved={carregarAgrupamentos}
       />
 

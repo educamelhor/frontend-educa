@@ -17,6 +17,7 @@ export default function ModalExcluirOuInativar({
   open,
   onClose,
   aluno: professor,
+  anoLetivo,
   onDelete,
   onInactivate,
   onSubstituir,
@@ -28,13 +29,15 @@ export default function ModalExcluirOuInativar({
   useEffect(() => {
     if (open && professor?.id) {
       api
-        .get(`/api/professores/${professor.id}/modulacoes`)
+        .get(`/api/professores/${professor.id}/modulacoes`, {
+          params: anoLetivo ? { ano_letivo: anoLetivo } : undefined,
+        })
         .then((res) => setModulacoesCount(res.data?.modulacoes?.length || 0))
         .catch(() => setModulacoesCount(0));
     } else {
       setModulacoesCount(0);
     }
-  }, [open, professor]);
+  }, [open, professor, anoLetivo]);
 
   function fecharTudo() {
     if (processing) return;
@@ -117,12 +120,35 @@ export default function ModalExcluirOuInativar({
         <div
           style={{
             background: headerGrad,
-            padding: "28px 24px 24px",
+            padding: "24px 24px 22px",
             textAlign: "center",
             position: "relative",
             transition: "background 0.3s ease",
           }}
         >
+          {anoLetivo && (
+            <div style={{ marginBottom: 12 }}>
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  padding: "4px 13px",
+                  borderRadius: 999,
+                  background: "rgba(255,255,255,0.18)",
+                  border: "1.5px solid rgba(255,255,255,0.45)",
+                  color: "#ffffff",
+                  fontSize: 11,
+                  fontWeight: 800,
+                  letterSpacing: "0.06em",
+                  textTransform: "uppercase",
+                }}
+              >
+                📅 Ano Letivo Selecionado: {anoLetivo}
+              </span>
+            </div>
+          )}
+
           {/* Ícone animado */}
           <div style={{ position: "relative", display: "inline-block", marginBottom: 12 }}>
             <div
@@ -259,11 +285,11 @@ export default function ModalExcluirOuInativar({
                 gap: 8,
               }}
             >
-              <span style={{ fontSize: 16, lineHeight: "20px" }}>💡</span>
+              <span style={{ fontSize: 16, lineHeight: "20px" }}>🛡️</span>
               <p style={{ color: "#991b1b", fontSize: 12, margin: 0, lineHeight: 1.5 }}>
-                Serão removidos também os registros de <strong>modulação</strong> e{" "}
-                <strong>preferências de horário</strong> vinculados a este professor. Esta
-                ação é <strong>permanente</strong>.
+                Serão removidos apenas os vínculos, modulações e preferências de horário deste
+                professor no <strong>Ano Letivo {anoLetivo || "selecionado"}</strong>. Registros
+                e diários de outros anos letivos permanecem <strong>100% preservados</strong>.
               </p>
             </div>
           )}

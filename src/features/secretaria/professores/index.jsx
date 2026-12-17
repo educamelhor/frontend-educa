@@ -86,7 +86,13 @@ export default function Professores() {
     setIsExcluirOpen(false);
     try {
       if (acao === "excluir") {
-        await api.delete(`/api/professores/${professorParaExcluir.id}`);
+        const res = await api.delete(`/api/professores/${professorParaExcluir.id}`, {
+          params: { ano_letivo: anoLetivo },
+        });
+        setMensagemSucesso(
+          `✅ ${res?.data?.message || `Professor removido do Ano Letivo ${anoLetivo} com sucesso!`}`
+        );
+        setTimeout(() => setMensagemSucesso(""), 4000);
       } else {
         await api.put(`/api/professores/inativar/${professorParaExcluir.id}`);
       }
@@ -130,20 +136,26 @@ export default function Professores() {
     }
   };
 
-  // Salvar (novo/edição) — com persistência do TURNO no modo edição
+  // Salvar (novo/edição) — suporta renomear Prof_1 -> Titular Real, editar CPF opcional e vínculo
   const handleSaveProfessor = async (dados) => {
-    // ✏️ Edição: atualiza disciplina, aulas e turno
     if (professorSelecionado) {
       try {
-        await api.put(`/api/professores/${professorSelecionado.id}`, {
-          disciplina_id: dados.disciplina_id,
-          aulas: dados.aulas,
-          turno: dados.turno, // ✅ NOVO: persistindo turno na edição
+        await api.patch(`/api/professores/${professorSelecionado.id}/dados-basicos`, {
+          nome: dados.nome,
+          apelido: dados.apelido,
+          cpf: dados.cpf,
         });
-        setMensagemSucesso("✅ Professor atualizado com sucesso!");
+        if (dados.turno && dados.disciplina_id) {
+          await api.put(`/api/professores/${professorSelecionado.id}`, {
+            disciplina_id: dados.disciplina_id,
+            aulas: dados.aulas,
+            turno: dados.turno,
+          }).catch(() => {});
+        }
+        setMensagemSucesso("✅ Professor atualizado mantendo vínculos e grade horária!");
         setIsFormOpen(false);
         reload();
-        setTimeout(() => setMensagemSucesso(""), 3000);
+        setTimeout(() => setMensagemSucesso(""), 3500);
         return true;
       } catch (err) {
         console.error("Erro ao atualizar professor:", err);
@@ -233,6 +245,7 @@ export default function Professores() {
     const ext = file.name.split(".").pop().toLowerCase();
     const formData = new FormData();
     formData.append("file", file);
+    formData.append("ano_letivo", String(anoLetivo));
 
     let rota = "";
     if (ext === "pdf") rota = "/api/professores/importar-pdf";
@@ -321,12 +334,35 @@ export default function Professores() {
       {/* Ações superiores */}
       <div className="flex justify-between items-center mb-6">
         <div className="flex flex-col gap-2" style={{ width: "max-content" }}>
-          <Button
-            onClick={abrirForm}
-            className="bg-blue-600 text-white hover:bg-blue-700 flex items-center gap-2 px-6 py-2 rounded-lg font-bold shadow transition"
-          >
-            <PlusIcon className="w-5 h-5" /> Adicionar Professor
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              onClick={abrirForm}
+              className="bg-blue-600 text-white hover:bg-blue-700 flex items-center gap-2 px-5 py-2 rounded-lg font-bold shadow transition"
+            >
+              <PlusIcon className="w-5 h-5" /> Adicionar Professor
+            </Button>
+
+            <Button
+              onClick={async () => {
+                try {
+                  const { data } = await api.post("/api/professores/gerar-vaga-rapida", {
+                    prefixo: "Prof",
+                    quantidade: 1,
+                    ano_letivo: anoLetivo,
+                  });
+                  setMensagemSucesso(`✅ ${data?.message || "Vaga rápida criada!"} Clique em + Vínculo para atribuir disciplina/turno.`);
+                  reload();
+                  setTimeout(() => setMensagemSucesso(""), 4000);
+                } catch (err) {
+                  alert("Falha ao gerar vaga rápida: " + (err.response?.data?.message || err.message));
+                }
+              }}
+              className="bg-indigo-600 text-white hover:bg-indigo-700 flex items-center gap-2 px-4 py-2 rounded-lg font-bold shadow transition"
+              title="Cria instantaneamente um professor genérico (Prof_1, Prof_2...) sem exigir CPF"
+            >
+              ⚡ + Vaga Genérica (Prof_N)
+            </Button>
+          </div>
 
           {/* Upload */}
           <input
@@ -409,6 +445,7 @@ export default function Professores() {
         open={isExcluirOpen}
         onClose={() => setIsExcluirOpen(false)}
         aluno={professorParaExcluir || {}}
+        anoLetivo={anoLetivo}
         onDelete={() => handleConfirmExcluir("excluir")}
         onInactivate={() => handleConfirmExcluir("inativar")}
         onSubstituir={abrirSubstituicao}
@@ -430,12 +467,18 @@ export default function Professores() {
       {isLoteOpen && (
         <ModalExcluirLote
           professores={professores}
+          anoLetivo={anoLetivo}
           onClose={() => setIsLoteOpen(false)}
-          onSuccess={() => {
+          onSuccess={(resData) => {
             reload();
             setIsLoteOpen(false);
-            setMensagemSucesso('✅ Professores excluídos com sucesso!');
-            setTimeout(() => setMensagemSucesso(''), 3000);
+            setMensagemSucesso(
+              `✅ ${
+                resData?.message ||
+                `Professores removidos do Ano Letivo ${anoLetivo} com sucesso (demais anos preservados)!`
+              }`
+            );
+            setTimeout(() => setMensagemSucesso(''), 4500);
           }}
         />
       )}
@@ -446,7 +489,7 @@ export default function Professores() {
 // ============================================================================
 // MODAL PREMIUM: Exclusão em Lote
 // ============================================================================
-function ModalExcluirLote({ professores, onClose, onSuccess }) {
+function ModalExcluirLote({ professores, anoLetivo, onClose, onSuccess }) {
   const [selecionados, setSelecionados] = useState(new Set());
   const [busca, setBusca] = useState("");
   const [step, setStep] = useState("select"); // "select" | "confirm"
@@ -456,12 +499,18 @@ function ModalExcluirLote({ professores, onClose, onSuccess }) {
   const normalize = (s = "") => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
   const termo = normalize(busca);
 
-  const filtrados = professores.filter(p =>
-    normalize(p.nome).includes(termo) ||
-    (p.cpf || "").includes(busca) ||
-    normalize(p.turno || "").includes(termo) ||
-    normalize(p.disciplina_nome || "").includes(termo)
-  );
+  const filtrados = professores.filter(p => {
+    const vinculosTexto = (p.vinculos || [])
+      .map(v => `${v.turno || ''} ${v.disciplina_nome || ''}`)
+      .join(' ');
+    return (
+      normalize(p.nome).includes(termo) ||
+      (p.cpf || "").includes(busca) ||
+      normalize(p.turno || "").includes(termo) ||
+      normalize(p.disciplina_nome || "").includes(termo) ||
+      normalize(vinculosTexto).includes(termo)
+    );
+  });
 
   const toggleAll = () => {
     if (filtrados.every(p => selecionados.has(p.id))) {
@@ -486,8 +535,12 @@ function ModalExcluirLote({ professores, onClose, onSuccess }) {
     setProgresso({ current: 0, total: ids.length });
     setProcessing(true);
     try {
-      await api.post('/api/professores/excluir-lote', { ids }, { timeout: 300000 });
-      onSuccess();
+      const res = await api.post(
+        '/api/professores/excluir-lote',
+        { ids, ano_letivo: anoLetivo },
+        { timeout: 300000 }
+      );
+      onSuccess(res?.data);
     } catch (err) {
       alert('Erro na exclusão em lote: ' + (err.response?.data?.message || err.message));
     } finally {
@@ -536,15 +589,36 @@ function ModalExcluirLote({ professores, onClose, onSuccess }) {
           .lote-check { accent-color: #dc2626; width: 18px; height: 18px; cursor: pointer; }
         `}</style>
 
-        {/* ── Header ── */}
+        {/* ── Header com Ano Letivo em Destaque ── */}
         <div style={{
           background: step === 'confirm'
             ? 'linear-gradient(135deg, #dc2626 0%, #991b1b 100%)'
             : 'linear-gradient(135deg, #b91c1c 0%, #7f1d1d 100%)',
-          padding: '24px 24px 20px',
+          padding: '22px 24px 20px',
           textAlign: 'center',
           flexShrink: 0,
         }}>
+          {/* Pill de confiança exibindo explicitamente o Ano Letivo selecionado */}
+          <div style={{ marginBottom: 12 }}>
+            <span style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '5px 14px',
+              borderRadius: 999,
+              background: 'rgba(255,255,255,0.18)',
+              border: '1.5px solid rgba(255,255,255,0.45)',
+              color: '#ffffff',
+              fontSize: 12,
+              fontWeight: 800,
+              letterSpacing: '0.06em',
+              textTransform: 'uppercase',
+              boxShadow: '0 2px 10px rgba(0,0,0,0.15)',
+            }}>
+              📅 Ano Letivo Selecionado: {anoLetivo}
+            </span>
+          </div>
+
           <div style={{ position: 'relative', display: 'inline-block', marginBottom: 10 }}>
             <div style={{
               position: 'absolute', inset: -8,
@@ -564,12 +638,14 @@ function ModalExcluirLote({ professores, onClose, onSuccess }) {
             </div>
           </div>
           <h3 style={{ color: '#fff', fontSize: 19, fontWeight: 700, margin: 0 }}>
-            {step === 'confirm' ? 'Confirmar Exclusão em Lote' : 'Excluir Professores em Lote'}
-          </h3>
-          <p style={{ color: 'rgba(255,255,255,0.75)', fontSize: 13, margin: '4px 0 0' }}>
             {step === 'confirm'
-              ? `${qtd} professor(es) selecionado(s) para exclusão`
-              : 'Selecione os professores que deseja excluir'}
+              ? `Confirmar Exclusão em Lote — ${anoLetivo}`
+              : `Excluir Professores em Lote — ${anoLetivo}`}
+          </h3>
+          <p style={{ color: 'rgba(255,255,255,0.85)', fontSize: 13, margin: '5px 0 0' }}>
+            {step === 'confirm'
+              ? `${qtd} professor(es) selecionado(s) para remoção exclusivamente em ${anoLetivo}`
+              : `Selecione os professores que deseja remover do Ano Letivo ${anoLetivo}`}
           </p>
         </div>
 
@@ -663,8 +739,9 @@ function ModalExcluirLote({ professores, onClose, onSuccess }) {
                   </p>
                   <p style={{ color: '#6b7280', fontSize: 11, margin: '2px 0 0' }}>
                     {formatarCPF(p.cpf)}
-                    {p.turno ? ` · ${p.turno.toUpperCase()}` : ''}
-                    {p.disciplina_nome ? ` · ${p.disciplina_nome}` : ''}
+                    {Array.isArray(p.vinculos) && p.vinculos.length > 0
+                      ? ` · ${p.vinculos.map(v => `${(v.turno || '').toUpperCase()} ${v.disciplina_nome || ''}`.trim()).join(', ')}`
+                      : ` · Sem vínculos em ${anoLetivo}`}
                   </p>
                 </div>
               </label>
@@ -698,15 +775,28 @@ function ModalExcluirLote({ professores, onClose, onSuccess }) {
             </div>
 
             <div style={{
+              padding: '12px 14px', borderRadius: 10,
+              background: '#eff6ff', border: '1px solid #bfdbfe',
+              display: 'flex', alignItems: 'flex-start', gap: 8,
+              marginBottom: 10,
+            }}>
+              <span style={{ fontSize: 16, lineHeight: '20px' }}>🛡️</span>
+              <p style={{ color: '#1e3a8a', fontSize: 12, margin: 0, lineHeight: 1.5 }}>
+                <strong>Isolamento Multi-Ano Ativo (Ano Letivo {anoLetivo}):</strong> os cadastros,
+                vínculos, diários, chamadas e modulações de <strong>outros anos letivos</strong> (ex.:{' '}
+                <strong>{Number(anoLetivo) - 1}</strong>) permanecem <strong>100% intactos e preservados</strong>.
+              </p>
+            </div>
+
+            <div style={{
               padding: '10px 14px', borderRadius: 10,
               background: '#fef2f2', border: '1px solid #fecaca',
               display: 'flex', alignItems: 'flex-start', gap: 8,
             }}>
               <span style={{ fontSize: 16, lineHeight: '20px' }}>💡</span>
               <p style={{ color: '#991b1b', fontSize: 12, margin: 0, lineHeight: 1.5 }}>
-                Serão removidos também os registros de <strong>modulação</strong>,{' '}
-                <strong>preferências</strong> e <strong>grades de horário</strong> vinculados.
-                Esta ação é <strong>permanente e irreversível</strong>.
+                No escopo de <strong>{anoLetivo}</strong>, serão removidos os vínculos, modulações,
+                preferências e horários destes professores em <strong>{anoLetivo}</strong>.
               </p>
             </div>
           </div>
@@ -797,7 +887,7 @@ function ModalExcluirLote({ professores, onClose, onSuccess }) {
                     Excluindo...
                   </>
                 ) : (
-                  `Sim, Excluir ${qtd} Professor${qtd > 1 ? 'es' : ''}`
+                  `Sim, Remover ${qtd} Professor${qtd > 1 ? 'es' : ''} de ${anoLetivo}`
                 )}
               </button>
             </>

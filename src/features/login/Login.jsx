@@ -767,6 +767,8 @@ export default function Login() {
         localStorage.setItem("userName", data.nome || "Usuário");
         localStorage.setItem("escola_id", data.escola_id ?? 1);
         localStorage.setItem("escola_origem", data.escola_origem || "publica");
+        localStorage.setItem("modo_contratacao", data.modo_contratacao || "ERP_COMPLETO");
+        localStorage.setItem("tipo_rede", data.tipo_rede || "");
         localStorage.setItem("nome_escola", data.nome_escola || "Instituição");
         localStorage.setItem("perfil", data.perfil || "aluno");
         localStorage.setItem("scope", data.scope || "escola");
@@ -785,7 +787,13 @@ export default function Login() {
         setTipoMensagem("sucesso");
         setMensagem("Dispositivo reconhecido!");
         setSuccess(true);
-        setTimeout(() => navigate("/home"), 1200);
+        setTimeout(
+          () =>
+            navigate(
+              data.modo_contratacao === "HORARIOS_STANDALONE" ? "/secretaria/horarios" : "/home"
+            ),
+          1200
+        );
         return;
       }
 
@@ -968,6 +976,8 @@ export default function Login() {
       localStorage.setItem("userName", data.nome || "Usuário");
       localStorage.setItem("escola_id", data.escola_id ?? 1);
       localStorage.setItem("escola_origem", data.escola_origem || "publica");
+      localStorage.setItem("modo_contratacao", data.modo_contratacao || "ERP_COMPLETO");
+      localStorage.setItem("tipo_rede", data.tipo_rede || "");
       localStorage.setItem("nome_escola", data.nome_escola || "Instituição");
       localStorage.setItem("perfil", data.perfil || "aluno");
       localStorage.setItem("scope", data.scope || "escola");
@@ -991,7 +1001,13 @@ export default function Login() {
       setTipoMensagem("sucesso");
       setMensagem("Acesso confirmado!");
       setSuccess(true);
-      setTimeout(() => navigate("/home"), 1300);
+      setTimeout(
+        () =>
+          navigate(
+            data.modo_contratacao === "HORARIOS_STANDALONE" ? "/secretaria/horarios" : "/home"
+          ),
+        1300
+      );
     } catch (err) {
       setTipoMensagem("erro");
       setMensagem(err.response?.data?.message || "Código inválido ou expirado.");
@@ -1022,6 +1038,8 @@ export default function Login() {
       localStorage.setItem("userName", data.nome || "Usuário");
       localStorage.setItem("escola_id", data.escola_id || 1);
       localStorage.setItem("escola_origem", data.escola_origem || "publica");
+      localStorage.setItem("modo_contratacao", data.modo_contratacao || "ERP_COMPLETO");
+      localStorage.setItem("tipo_rede", data.tipo_rede || "");
       localStorage.setItem("nome_escola", data.nome_escola || "Escola não definida");
       localStorage.setItem("perfil", data.perfil || "aluno");
       localStorage.setItem("scope", data.scope || "escola");
@@ -1045,7 +1063,13 @@ export default function Login() {
       setTipoMensagem("sucesso");
       setMensagem("Unidade selecionada com sucesso!");
       setSuccess(true);
-      setTimeout(() => navigate("/home"), 1200);
+      setTimeout(
+        () =>
+          navigate(
+            data.modo_contratacao === "HORARIOS_STANDALONE" ? "/secretaria/horarios" : "/home"
+          ),
+        1200
+      );
     } catch (err) {
       setTipoMensagem("erro");
       setMensagem(err.response?.data?.message || "Erro ao selecionar unidade.");
@@ -1878,6 +1902,19 @@ export default function Login() {
                       </>
                     )}
                   </button>
+
+                  {tipoAcesso === "escola" && (
+                    <div className="pt-2 border-t border-slate-100 text-center">
+                      <button
+                        type="button"
+                        onClick={() => navigate("/horarios/criar-conta")}
+                        className="text-xs font-semibold text-slate-600 hover:text-indigo-700 transition"
+                      >
+                        Sua escola quer apenas o <span className="font-extrabold text-indigo-600">Educa Horários</span>?{" "}
+                        <span className="underline">Criar conta grátis</span>
+                      </button>
+                    </div>
+                  )}
                 </form>
 
               ) : etapa === "codigo" ? (

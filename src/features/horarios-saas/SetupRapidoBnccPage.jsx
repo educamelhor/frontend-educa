@@ -1,0 +1,410 @@
+// src/features/horarios-saas/SetupRapidoBnccPage.jsx
+// ============================================================================
+// EDUCA HORÁRIOS — Assistente Express de Estrutura BNCC (< 3 Minutos)
+// Cria em 1 clique: Etapas, Disciplinas BNCC, Turmas A..Z, Cargas Horárias
+// e Professores / Vagas Genéricas (Prof_1..Prof_N ou colados do Excel, sem CPF)
+// ============================================================================
+
+import React, { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import api from "../../services/api";
+
+const DISCIPLINAS_PADRAO_BNCC = [
+  { codigo_canonico: "LGG_LP", nome: "Língua Portuguesa", abreviatura: "PORT", carga_fund1: 5, carga_fund2: 5, carga_medio: 4, ativa: true },
+  { codigo_canonico: "MAT_MAT", nome: "Matemática", abreviatura: "MAT", carga_fund1: 5, carga_fund2: 5, carga_medio: 4, ativa: true },
+  { codigo_canonico: "CNT_CIE", nome: "Ciências", abreviatura: "CIÊN", carga_fund1: 3, carga_fund2: 4, carga_medio: 0, ativa: true },
+  { codigo_canonico: "CHS_HIS", nome: "História", abreviatura: "HIST", carga_fund1: 2, carga_fund2: 3, carga_medio: 2, ativa: true },
+  { codigo_canonico: "CHS_GEO", nome: "Geografia", abreviatura: "GEO", carga_fund1: 2, carga_fund2: 3, carga_medio: 2, ativa: true },
+  { codigo_canonico: "LGG_ING", nome: "Língua Inglesa", abreviatura: "ING", carga_fund1: 1, carga_fund2: 2, carga_medio: 2, ativa: true },
+  { codigo_canonico: "LGG_ART", nome: "Arte", abreviatura: "ART", carga_fund1: 2, carga_fund2: 2, carga_medio: 1, ativa: true },
+  { codigo_canonico: "LGG_EDF", nome: "Educação Física", abreviatura: "ED.F", carga_fund1: 2, carga_fund2: 2, carga_medio: 2, ativa: true },
+  { codigo_canonico: "CNT_BIO", nome: "Biologia", abreviatura: "BIO", carga_fund1: 0, carga_fund2: 0, carga_medio: 2, ativa: true },
+  { codigo_canonico: "CNT_FIS", nome: "Física", abreviatura: "FÍS", carga_fund1: 0, carga_fund2: 0, carga_medio: 2, ativa: true },
+  { codigo_canonico: "CNT_QUI", nome: "Química", abreviatura: "QUÍ", carga_fund1: 0, carga_fund2: 0, carga_medio: 2, ativa: true },
+  { codigo_canonico: "CHS_FIL", nome: "Filosofia", abreviatura: "FIL", carga_fund1: 0, carga_fund2: 0, carga_medio: 1, ativa: true },
+  { codigo_canonico: "CHS_SOC", nome: "Sociologia", abreviatura: "SOC", carga_fund1: 0, carga_fund2: 0, carga_medio: 1, ativa: true },
+  { codigo_canonico: "LGG_RED", nome: "Redação", abreviatura: "RED", carga_fund1: 0, carga_fund2: 1, carga_medio: 2, ativa: false },
+  { codigo_canonico: "PV_VIDA", nome: "Projeto de Vida", abreviatura: "P.VID", carga_fund1: 0, carga_fund2: 0, carga_medio: 1, ativa: false },
+];
+
+const SERIES_INICIAIS = [
+  { segmento: "FUND_I", serie: "1º ANO", turno: "Matutino", qtd_turmas: 0 },
+  { segmento: "FUND_I", serie: "2º ANO", turno: "Matutino", qtd_turmas: 0 },
+  { segmento: "FUND_I", serie: "3º ANO", turno: "Matutino", qtd_turmas: 0 },
+  { segmento: "FUND_I", serie: "4º ANO", turno: "Matutino", qtd_turmas: 0 },
+  { segmento: "FUND_I", serie: "5º ANO", turno: "Matutino", qtd_turmas: 0 },
+  { segmento: "FUND_II", serie: "6º ANO", turno: "Matutino", qtd_turmas: 2 },
+  { segmento: "FUND_II", serie: "7º ANO", turno: "Matutino", qtd_turmas: 2 },
+  { segmento: "FUND_II", serie: "8º ANO", turno: "Matutino", qtd_turmas: 2 },
+  { segmento: "FUND_II", serie: "9º ANO", turno: "Matutino", qtd_turmas: 2 },
+  { segmento: "MEDIO", serie: "1ª SÉRIE", turno: "Matutino", qtd_turmas: 0 },
+  { segmento: "MEDIO", serie: "2ª SÉRIE", turno: "Matutino", qtd_turmas: 0 },
+  { segmento: "MEDIO", serie: "3ª SÉRIE", turno: "Matutino", qtd_turmas: 0 },
+];
+
+export default function SetupRapidoBnccPage() {
+  const navigate = useNavigate();
+  const anoDefault = new Date().getMonth() >= 10 ? new Date().getFullYear() + 1 : new Date().getFullYear();
+
+  const [anoLetivo, setAnoLetivo] = useState(anoDefault);
+  const [turnos, setTurnos] = useState(["matutino"]);
+  const [periodos, setPeriodos] = useState({ matutino: 5, vespertino: 5, noturno: 4, integral: 8 });
+  const [series, setSeries] = useState(SERIES_INICIAIS);
+  const [disciplinas, setDisciplinas] = useState(DISCIPLINAS_PADRAO_BNCC);
+  const [textoProfessores, setTextoProfessores] = useState("");
+  const [gerarVagasAuto, setGerarVagasAuto] = useState(true);
+  const [salvando, setSalvando] = useState(false);
+  const [resultado, setResultado] = useState(null);
+  const [erro, setErro] = useState("");
+
+  const toggleTurno = (t) => {
+    setTurnos((prev) => (prev.includes(t) ? (prev.length > 1 ? prev.filter((x) => x !== t) : prev) : [...prev, t]));
+  };
+
+  const parseLinhasProfessores = () => {
+    const linhas = String(textoProfessores || "")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    const out = [];
+    for (const linha of linhas) {
+      const partes = linha.split(/\t|;|,|\|/).map((p) => p.trim());
+      if (!partes[0]) continue;
+      out.push({
+        nome: partes[0],
+        disciplina_nome: partes[1] || "",
+        turno: partes[2] || (turnos[0] ? turnos[0][0].toUpperCase() + turnos[0].slice(1) : "Matutino"),
+        aulas: Number(partes[3]) || 16,
+      });
+    }
+    return out;
+  };
+
+  const handleExecutarSetup = async () => {
+    setErro("");
+    const totalTurmas = series.reduce((acc, s) => acc + (Number(s.qtd_turmas) || 0), 0);
+    if (totalTurmas === 0) {
+      setErro("Defina ao menos 1 turma em alguma série/ano antes de gerar a estrutura.");
+      return;
+    }
+
+    const discsAtivas = disciplinas.filter((d) => d.ativa);
+    let profs = parseLinhasProfessores();
+
+    // Se marcou gerar vagas automáticas (Prof_1, Prof_2...) e não digitou lista manual, cria 1 vaga genérica por disciplina ativa!
+    if (profs.length === 0 && gerarVagasAuto) {
+      const temFund = series.some((s) => s.segmento !== "MEDIO" && Number(s.qtd_turmas) > 0);
+      const temMedio = series.some((s) => s.segmento === "MEDIO" && Number(s.qtd_turmas) > 0);
+      const turnoPrincipal = turnos[0] ? turnos[0][0].toUpperCase() + turnos[0].slice(1) : "Matutino";
+
+      let idx = 1;
+      for (const d of discsAtivas) {
+        const usaDisc =
+          (temFund && (d.carga_fund1 > 0 || d.carga_fund2 > 0)) ||
+          (temMedio && d.carga_medio > 0);
+        if (!usaDisc) continue;
+        profs.push({
+          nome: `Prof_${d.abreviatura.replace(".", "")}_${idx}`,
+          apelido: `P.${d.abreviatura}`,
+          codigo_canonico: d.codigo_canonico,
+          disciplina_nome: d.nome,
+          turno: turnoPrincipal,
+          aulas: 20,
+        });
+        idx++;
+      }
+    }
+
+    setSalvando(true);
+    try {
+      const { data } = await api.post("/api/horarios-assinatura/setup-rapido-bncc", {
+        ano_letivo: anoLetivo,
+        turnos,
+        periodos_por_turno: periodos,
+        series_turmas: series,
+        disciplinas: discsAtivas,
+        professores: profs,
+      });
+      setResultado(data?.resumo || {});
+    } catch (err) {
+      setErro(err?.response?.data?.message || "Erro ao criar estrutura rápida BNCC.");
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  return (
+    <div className="p-6 bg-slate-50 min-h-screen">
+      <div className="max-w-5xl mx-auto space-y-6">
+        <div className="bg-gradient-to-r from-indigo-900 via-blue-900 to-indigo-800 text-white p-6 rounded-3xl shadow-lg flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <span className="text-[11px] font-extrabold uppercase tracking-widest text-amber-300">
+              ⚡ ASSISTENTE EXPRESS BNCC (OPCIONAL • 1 CLIQUE)
+            </span>
+            <h1 className="text-2xl font-extrabold mt-1">
+              Monte toda a base da escola em 2 minutos
+            </h1>
+            <p className="text-xs text-blue-100/90 mt-1">
+              Cria automaticamente Etapas, Disciplinas BNCC, Turmas (A, B, C...), Cargas Horárias e Professores/Vagas sem exigir CPF.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 bg-white/10 px-4 py-2 rounded-2xl border border-white/20">
+            <span className="text-xs font-bold">Ano Letivo:</span>
+            <select
+              value={anoLetivo}
+              onChange={(e) => setAnoLetivo(Number(e.target.value))}
+              className="bg-white text-slate-900 font-extrabold text-sm px-3 py-1 rounded-xl outline-none"
+            >
+              {[new Date().getFullYear(), new Date().getFullYear() + 1].map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {erro && (
+          <div className="p-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm font-semibold">
+            {erro}
+          </div>
+        )}
+
+        {resultado ? (
+          <div className="bg-white p-8 rounded-3xl border border-emerald-200 shadow-lg text-center space-y-4">
+            <div className="text-4xl">✅</div>
+            <h2 className="text-2xl font-extrabold text-slate-900">
+              Estrutura Escolar {resultado.ano_letivo} Pronta!
+            </h2>
+            <p className="text-sm text-slate-600 max-w-lg mx-auto">
+              Criamos <strong>{resultado.disciplinas_criadas}</strong> disciplinas,{" "}
+              <strong>{resultado.turmas_criadas}</strong> turmas com{" "}
+              <strong>{resultado.cargas_aplicadas}</strong> cargas curriculares e{" "}
+              <strong>{resultado.professores_criados}</strong> professores/vagas iniciais.
+            </p>
+            <div className="flex flex-wrap justify-center gap-3 pt-3">
+              <button
+                type="button"
+                onClick={() => navigate("/secretaria/modulacao")}
+                className="px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-sm shadow-md cursor-pointer"
+              >
+                Ir para Modulação (Distribuir Professores nas Turmas) →
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate("/secretaria/horarios")}
+                className="px-6 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm cursor-pointer"
+              >
+                Abrir Gerador de Horários
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Passo 1: Turnos e Aulas por Dia */}
+            <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
+              <h2 className="text-base font-extrabold text-slate-900">
+                1. Turnos de Funcionamento & Aulas por Dia
+              </h2>
+              <div className="grid sm:grid-cols-2 md:grid-cols-4 gap-3">
+                {[
+                  { id: "matutino", label: "☀️ Matutino" },
+                  { id: "vespertino", label: "🌤️ Vespertino" },
+                  { id: "noturno", label: "🌙 Noturno" },
+                  { id: "integral", label: "🏫 Integral" },
+                ].map((t) => {
+                  const ativo = turnos.includes(t.id);
+                  return (
+                    <div
+                      key={t.id}
+                      className={`p-3.5 rounded-2xl border transition ${
+                        ativo ? "bg-indigo-50 border-indigo-400" : "bg-slate-50 border-slate-200 opacity-70"
+                      }`}
+                    >
+                      <label className="flex items-center justify-between cursor-pointer font-bold text-sm text-slate-800">
+                        <span>{t.label}</span>
+                        <input
+                          type="checkbox"
+                          checked={ativo}
+                          onChange={() => toggleTurno(t.id)}
+                          className="w-4 h-4"
+                        />
+                      </label>
+                      {ativo && (
+                        <div className="mt-2 flex items-center justify-between text-xs text-slate-600">
+                          <span>Aulas/dia:</span>
+                          <input
+                            type="number"
+                            min={3}
+                            max={12}
+                            value={periodos[t.id]}
+                            onChange={(e) =>
+                              setPeriodos({ ...periodos, [t.id]: Number(e.target.value) || 5 })
+                            }
+                            className="w-16 px-2 py-1 rounded-lg border border-indigo-300 bg-white font-extrabold text-center text-indigo-800"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Passo 2: Quantidade de Turmas por Série */}
+            <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-extrabold text-slate-900">
+                  2. Quantas turmas sua escola possui em cada série? (Gera A, B, C... automaticamente)
+                </h2>
+                <span className="text-xs font-bold text-indigo-700 bg-indigo-50 px-3 py-1 rounded-full">
+                  Total: {series.reduce((a, b) => a + (Number(b.qtd_turmas) || 0), 0)} turmas
+                </span>
+              </div>
+              <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-3">
+                {series.map((s, idx) => (
+                  <div
+                    key={s.serie}
+                    className={`p-3 rounded-2xl border flex items-center justify-between gap-2 ${
+                      s.qtd_turmas > 0 ? "bg-emerald-50/50 border-emerald-300" : "bg-slate-50 border-slate-200"
+                    }`}
+                  >
+                    <div>
+                      <div className="font-extrabold text-xs text-slate-800">{s.serie}</div>
+                      <select
+                        value={s.turno}
+                        onChange={(e) => {
+                          const next = [...series];
+                          next[idx] = { ...s, turno: e.target.value };
+                          setSeries(next);
+                        }}
+                        className="mt-1 text-[11px] bg-white border border-slate-200 rounded px-1.5 py-0.5 font-semibold text-slate-600"
+                      >
+                        <option value="Matutino">Matutino</option>
+                        <option value="Vespertino">Vespertino</option>
+                        <option value="Noturno">Noturno</option>
+                        <option value="Integral">Integral</option>
+                      </select>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] text-slate-500">Qtd:</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={15}
+                        value={s.qtd_turmas}
+                        onChange={(e) => {
+                          const next = [...series];
+                          next[idx] = { ...s, qtd_turmas: Math.max(0, Number(e.target.value) || 0) };
+                          setSeries(next);
+                        }}
+                        className="w-14 px-2 py-1 rounded-xl border border-slate-300 bg-white text-center font-extrabold text-sm text-slate-900"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Passo 3: Matriz Curricular BNCC */}
+            <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
+              <h2 className="text-base font-extrabold text-slate-900">
+                3. Matriz Curricular Base BNCC (Aulas semanais por turma — editável)
+              </h2>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-100 text-slate-700">
+                      <th className="p-2 text-left">Usar</th>
+                      <th className="p-2 text-left">Disciplina</th>
+                      <th className="p-2 text-center">Sigla</th>
+                      <th className="p-2 text-center">Aulas Fund. I</th>
+                      <th className="p-2 text-center">Aulas Fund. II</th>
+                      <th className="p-2 text-center">Aulas Médio</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {disciplinas.map((d, idx) => (
+                      <tr key={d.codigo_canonico} className="border-b border-slate-100">
+                        <td className="p-2">
+                          <input
+                            type="checkbox"
+                            checked={d.ativa}
+                            onChange={(e) => {
+                              const next = [...disciplinas];
+                              next[idx] = { ...d, ativa: e.target.checked };
+                              setDisciplinas(next);
+                            }}
+                          />
+                        </td>
+                        <td className="p-2 font-bold text-slate-800">{d.nome}</td>
+                        <td className="p-2 text-center font-mono text-slate-500">{d.abreviatura}</td>
+                        {["carga_fund1", "carga_fund2", "carga_medio"].map((campo) => (
+                          <td key={campo} className="p-2 text-center">
+                            <input
+                              type="number"
+                              min={0}
+                              max={15}
+                              disabled={!d.ativa}
+                              value={d[campo]}
+                              onChange={(e) => {
+                                const next = [...disciplinas];
+                                next[idx] = { ...d, [campo]: Math.max(0, Number(e.target.value) || 0) };
+                                setDisciplinas(next);
+                              }}
+                              className="w-14 px-1.5 py-1 border rounded-lg text-center font-bold"
+                            />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Passo 4: Professores Rápidos ou Vagas Prof_1 */}
+            <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-3">
+              <h2 className="text-base font-extrabold text-slate-900">
+                4. Professores Iniciais (Sem precisar de CPF!)
+              </h2>
+              <label className="flex items-center gap-2 text-xs font-bold text-indigo-800 bg-indigo-50 p-3 rounded-xl border border-indigo-100 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={gerarVagasAuto}
+                  onChange={(e) => setGerarVagasAuto(e.target.checked)}
+                />
+                <span>
+                  Gerar automaticamente vagas genéricas (ex.: <strong>Prof_PORT_1, Prof_MAT_2</strong>) caso eu ainda não queira digitar os nomes dos professores agora
+                </span>
+              </label>
+
+              <p className="text-xs text-slate-500">
+                Ou cole direto do Excel (1 professor por linha: <code>Nome ; Disciplina ; Turno ; Aulas</code>):
+              </p>
+              <textarea
+                rows={4}
+                placeholder={"Exemplo opcional:\nCarlos ; Matemática ; Matutino ; 20\nProf_2 ; Língua Portuguesa ; Matutino ; 15"}
+                value={textoProfessores}
+                onChange={(e) => setTextoProfessores(e.target.value)}
+                className="w-full p-3 rounded-2xl border border-slate-300 text-xs font-mono outline-none focus:border-indigo-500"
+              />
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={salvando}
+                onClick={handleExecutarSetup}
+                className="px-8 py-4 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-extrabold text-sm shadow-xl cursor-pointer disabled:opacity-50"
+              >
+                {salvando ? "Gerando toda a estrutura da escola..." : "⚡ Criar Estrutura Completa em 1 Clique →"}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

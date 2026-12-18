@@ -1,0 +1,429 @@
+// src/features/horarios-saas/CadastroEscolaHorariosPage.jsx
+// ============================================================================
+// EDUCA HORÁRIOS — Auto-Cadastro Self-Service de Escolas (Concorrência Direta Urânia)
+// - Exibição transparente dos Planos Anuais por Faixa de Turmas
+// - Criação de Conta com Verificação OTP de 6 dígitos (Sem precisar de pré-cadastro do CEO)
+// - Autentica automaticamente no Setup Rápido BNCC (/horarios/setup)
+// ============================================================================
+
+import React, { useState, useEffect } from "react";
+import { useNavigate, Link } from "react-router-dom";
+import api from "../../services/api";
+
+function formatBRL(v) {
+  return Number(v || 0).toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  });
+}
+
+const UFS = [
+  "AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG",
+  "PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO",
+];
+
+export default function CadastroEscolaHorariosPage() {
+  const navigate = useNavigate();
+  const [etapa, setEtapa] = useState("formulario"); // "formulario" | "otp"
+  const [precificacao, setPrecificacao] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [erro, setErro] = useState("");
+  const [codigoOtp, setCodigoOtp] = useState("");
+
+  const [form, setForm] = useState({
+    nome_escola: "",
+    apelido_escola: "",
+    origem: "particular",
+    cpf_cnpj: "",
+    cidade: "",
+    estado: "DF",
+    nome_diretor: "",
+    email: "",
+    telefone: "",
+    senha: "",
+    confirmar_senha: "",
+  });
+
+  useEffect(() => {
+    api
+      .get("/api/horarios-public/planos")
+      .then((res) => setPrecificacao(res.data?.precificacao || null))
+      .catch(() => {});
+  }, []);
+
+  const handleSolicitarOtp = async (e) => {
+    e.preventDefault();
+    setErro("");
+    if (form.senha !== form.confirmar_senha) {
+      setErro("A confirmação de senha não confere.");
+      return;
+    }
+    setLoading(true);
+    try {
+      await api.post("/api/horarios-public/solicitar-cadastro", form);
+      setEtapa("otp");
+    } catch (err) {
+      setErro(err?.response?.data?.message || "Erro ao iniciar cadastro da escola.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleConfirmarOtp = async (e) => {
+    e.preventDefault();
+    setErro("");
+    if (String(codigoOtp).trim().length !== 6) {
+      setErro("Digite o código de 6 dígitos enviado para seu e-mail.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const { data } = await api.post("/api/horarios-public/confirmar-cadastro", {
+        email: form.email,
+        codigo: codigoOtp.trim(),
+      });
+
+      localStorage.setItem("token", data.token);
+      localStorage.setItem("userName", data.nome || "Gestor Escolar");
+      localStorage.setItem("escola_id", String(data.escola_id));
+      localStorage.setItem("nome_escola", data.nome_escola || form.nome_escola);
+      localStorage.setItem("escola_origem", data.escola_origem || form.origem);
+      localStorage.setItem("modo_contratacao", "HORARIOS_STANDALONE");
+      localStorage.setItem("tipo_rede", data.tipo_rede || "");
+      localStorage.setItem("perfil", "diretor");
+      localStorage.setItem("scope", "escola");
+      localStorage.setItem("perfis", JSON.stringify(data.perfis || ["diretor"]));
+      localStorage.setItem("permissoes", JSON.stringify(data.permissoes || []));
+      localStorage.setItem("modulos_ativos", JSON.stringify(data.modulos_ativos || []));
+      sessionStorage.removeItem("modulos_last_refresh");
+
+      navigate("/horarios/setup");
+    } catch (err) {
+      setErro(err?.response?.data?.message || "Código inválido ou expirado.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const planos = precificacao?.planos || [
+    { codigo: "FAIXA_P", nome_plano: "Até 12 Turmas", valor_ancora: 1190, valor_anual: 690 },
+    { codigo: "FAIXA_M", nome_plano: "13 a 30 Turmas", valor_ancora: 1890, valor_anual: 1190, destaque: true },
+    { codigo: "FAIXA_G", nome_plano: "31 a 60 Turmas", valor_ancora: 2690, valor_anual: 1790 },
+  ];
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-950 via-blue-950 to-indigo-950 text-white py-10 px-4">
+      <div className="max-w-6xl mx-auto grid lg:grid-cols-12 gap-8 items-start">
+        {/* Coluna Esquerda: Proposta de Valor + Faixas de Preço */}
+        <div className="lg:col-span-5 space-y-6">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 text-xs font-extrabold uppercase tracking-wider">
+            🕒 {precificacao?.lote_fundador_badge || "SAFRA 2027 • GERADOR INTELIGENTE DE HORÁRIOS"}
+          </div>
+
+          <h1 className="text-3xl sm:text-4xl font-extrabold leading-tight">
+            Monte o horário completo da sua escola em{" "}
+            <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-300 to-emerald-300">
+              minutos, sem janelas e sem instalar nada.
+            </span>
+          </h1>
+
+          <p className="text-blue-100/85 text-sm leading-relaxed">
+            Teste gratuitamente na tela com as turmas e professores da sua escola (inclusive usando vagas genéricas como <strong>Prof_1, Prof_5</strong> sem precisar de CPF). Você só ativa a Licença Anual quando aprovar a grade gerada para publicar e baixar os PDFs oficiais e Excel.
+          </p>
+
+          <div className="space-y-3">
+            <h3 className="text-xs font-extrabold uppercase tracking-widest text-indigo-300">
+              Licença Anual por Faixa de Turmas (Escolas Privadas & Públicas PDAF/PDDE)
+            </h3>
+            <div className="grid gap-3">
+              {planos.map((p) => (
+                <div
+                  key={p.codigo}
+                  className={`p-4 rounded-2xl border flex items-center justify-between ${
+                    p.destaque
+                      ? "bg-indigo-600/25 border-amber-400/60 shadow-lg"
+                      : "bg-white/5 border-white/15"
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-extrabold text-sm text-white">{p.nome_plano}</span>
+                      {p.destaque && (
+                        <span className="text-[10px] font-extrabold bg-amber-400 text-slate-950 px-2 py-0.5 rounded-full">
+                          MAIS ESCOLHIDO
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-xs text-blue-200/75">
+                      Gerações ilimitadas • Cenários A/B/C • PDFs Vetoriais & Excel
+                    </span>
+                  </div>
+                  <div className="text-right">
+                    {p.valor_ancora > p.valor_anual && (
+                      <div className="text-xs text-slate-400 line-through">
+                        {formatBRL(p.valor_ancora)}
+                      </div>
+                    )}
+                    <div className="text-lg font-extrabold text-emerald-300">
+                      {formatBRL(p.valor_anual)}
+                      <span className="text-[11px] font-medium text-blue-200">/ano</span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="text-xs text-blue-200/80 pt-2">
+            Já possui conta no Educa.Melhor?{" "}
+            <Link to="/login" className="text-emerald-300 font-bold underline">
+              Entrar no Portal da Escola →
+            </Link>
+          </div>
+        </div>
+
+        {/* Coluna Direita: Formulário de Auto-Cadastro */}
+        <div className="lg:col-span-7 bg-white text-slate-900 rounded-3xl shadow-2xl p-6 sm:p-8 border border-slate-100">
+          {etapa === "formulario" ? (
+            <form onSubmit={handleSolicitarOtp} className="space-y-4">
+              <div>
+                <h2 className="text-2xl font-extrabold text-slate-900">
+                  Criar Ambiente da Escola (Teste Grátis Imediato)
+                </h2>
+                <p className="text-xs text-slate-500 mt-1">
+                  Nenhum cartão exigido agora. Monte toda a sua grade primeiro e comprove na prática.
+                </p>
+              </div>
+
+              {erro && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
+                  {erro}
+                </div>
+              )}
+
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
+                    Natureza da Instituição *
+                  </label>
+                  <div className="grid grid-cols-2 gap-3">
+                    {[
+                      { v: "particular", l: "🏫 Escola Particular / Privada" },
+                      { v: "publica", l: "🏛️ Escola Pública (PDAF / PDDE / APM)" },
+                    ].map((op) => (
+                      <button
+                        key={op.v}
+                        type="button"
+                        onClick={() => setForm({ ...form, origem: op.v })}
+                        className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          form.origem === op.v
+                            ? "bg-indigo-600 text-white border-indigo-700 shadow-sm"
+                            : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                        }`}
+                      >
+                        {op.l}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
+                    Nome Oficial da Escola *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ex: Colégio Horizonte / Centro de Ensino Médio 01"
+                    value={form.nome_escola}
+                    onChange={(e) => setForm({ ...form, nome_escola: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-indigo-600 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
+                    Sigla / Nome Curto
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ex: Colégio Horizonte"
+                    value={form.apelido_escola}
+                    onChange={(e) => setForm({ ...form, apelido_escola: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-indigo-600 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
+                    {form.origem === "publica" ? "CNPJ da Caixa Escolar (UEx) ou CPF *" : "CNPJ da Escola ou CPF *"}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Somente números (14 ou 11 dígitos)"
+                    value={form.cpf_cnpj}
+                    onChange={(e) => setForm({ ...form, cpf_cnpj: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-indigo-600 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
+                    Cidade *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ex: Brasília, São Paulo..."
+                    value={form.cidade}
+                    onChange={(e) => setForm({ ...form, cidade: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-indigo-600 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
+                    UF *
+                  </label>
+                  <select
+                    value={form.estado}
+                    onChange={(e) => setForm({ ...form, estado: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white focus:border-indigo-600 outline-none"
+                  >
+                    {UFS.map((uf) => (
+                      <option key={uf} value={uf}>
+                        {uf}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
+                    Seu Nome (Diretor / Coordenador) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Nome completo"
+                    value={form.nome_diretor}
+                    onChange={(e) => setForm({ ...form, nome_diretor: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-indigo-600 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
+                    WhatsApp / Telefone
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="(00) 90000-0000"
+                    value={form.telefone}
+                    onChange={(e) => setForm({ ...form, telefone: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-indigo-600 outline-none"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
+                    E-mail de Acesso *
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    placeholder="direcao@suaescola.com.br"
+                    value={form.email}
+                    onChange={(e) => setForm({ ...form, email: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-indigo-600 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
+                    Criar Senha *
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    placeholder="Mín. 6 caracteres (letras e números)"
+                    value={form.senha}
+                    onChange={(e) => setForm({ ...form, senha: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-indigo-600 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
+                    Confirmar Senha *
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    placeholder="Repita a senha"
+                    value={form.confirmar_senha}
+                    onChange={(e) => setForm({ ...form, confirmar_senha: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-indigo-600 outline-none"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white font-extrabold text-sm shadow-lg transition cursor-pointer disabled:opacity-50"
+              >
+                {loading ? "Enviando código de verificação..." : "Criar Conta e Montar Meu Horário Grátis →"}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleConfirmarOtp} className="space-y-5 py-4">
+              <div>
+                <h2 className="text-2xl font-extrabold text-slate-900">
+                  Confirme seu E-mail
+                </h2>
+                <p className="text-sm text-slate-600 mt-1">
+                  Digite o código de 6 dígitos enviado para <strong>{form.email}</strong>.
+                </p>
+              </div>
+
+              {erro && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
+                  {erro}
+                </div>
+              )}
+
+              <input
+                type="text"
+                maxLength={6}
+                autoFocus
+                placeholder="000000"
+                value={codigoOtp}
+                onChange={(e) => setCodigoOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                className="w-full text-center text-3xl tracking-[0.5em] font-extrabold py-4 rounded-2xl border-2 border-indigo-300 focus:border-indigo-600 outline-none"
+              />
+
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setEtapa("formulario")}
+                  className="px-5 py-3 rounded-xl border border-slate-300 text-slate-700 font-bold text-sm"
+                >
+                  ← Voltar
+                </button>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm shadow-lg cursor-pointer disabled:opacity-50"
+                >
+                  {loading ? "Liberando ambiente..." : "Confirmar e Entrar no Setup Rápido →"}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

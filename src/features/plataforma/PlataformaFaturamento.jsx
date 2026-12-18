@@ -9,6 +9,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import api from "../../services/api";
+import PlataformaFaturamentoHorariosTab from "./PlataformaFaturamentoHorariosTab";
 
 function formatBRL(v) {
   return Number(v || 0).toLocaleString("pt-BR", {
@@ -26,6 +27,7 @@ function formatDataBR(iso) {
 }
 
 export default function PlataformaFaturamento() {
+  const [esferaFaturamento, setEsferaFaturamento] = useState("contadores"); // "contadores" | "horarios"
   const [dados, setDados] = useState(null);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState(null);
@@ -194,6 +196,36 @@ export default function PlataformaFaturamento() {
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
+      {/* Seletor Executivo de Esfera de Receita SaaS */}
+      <div className="inline-flex bg-slate-200/80 p-1 rounded-2xl border border-slate-300">
+        <button
+          type="button"
+          onClick={() => setEsferaFaturamento("contadores")}
+          className={`px-5 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+            esferaFaturamento === "contadores"
+              ? "bg-slate-900 text-white shadow"
+              : "text-slate-700 hover:text-slate-900"
+          }`}
+        >
+          🧾 1. Carteiras Contábeis (PDAF / CRE)
+        </button>
+        <button
+          type="button"
+          onClick={() => setEsferaFaturamento("horarios")}
+          className={`px-5 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+            esferaFaturamento === "horarios"
+              ? "bg-indigo-700 text-white shadow"
+              : "text-slate-700 hover:text-slate-900"
+          }`}
+        >
+          🕒 2. Educa Horários (Assinaturas Escolas)
+        </button>
+      </div>
+
+      {esferaFaturamento === "horarios" ? (
+        <PlataformaFaturamentoHorariosTab />
+      ) : (
+      <>
       {/* Cabeçalho */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>
@@ -675,6 +707,8 @@ export default function PlataformaFaturamento() {
             </div>
           </form>
         </div>
+      )}
+      </>
       )}
     </div>
   );

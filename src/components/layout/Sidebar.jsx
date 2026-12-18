@@ -101,13 +101,22 @@ export default function Sidebar({ isOpen, onClose }) {
   const parseModulos = () => {
     try {
       const raw = localStorage.getItem('modulos_ativos');
-      if (!raw) return null; // backward compatible: mostra tudo
+      if (!raw) {
+        const sc = String(localStorage.getItem('scope') || 'escola').toLowerCase().trim();
+        return sc === 'plataforma' ? null : [];
+      }
+      if (raw === 'null') return null;
       const arr = JSON.parse(raw);
-      return Array.isArray(arr) ? arr : null;
+      return Array.isArray(arr) ? arr : [];
     } catch {
-      return null;
+      return [];
     }
   };
+
+  const [modoContratacao, setModoContratacao] = React.useState(
+    () => localStorage.getItem('modo_contratacao') || 'ERP_COMPLETO'
+  );
+  const isHorariosStandalone = isScopeEscola && modoContratacao === 'HORARIOS_STANDALONE';
 
   // Estado reativo: atualiza quando localStorage muda (ex: após login/logout)
   const [_modulos, setModulos] = React.useState(parseModulos);
@@ -148,6 +157,13 @@ export default function Sidebar({ isOpen, onClose }) {
           localStorage.setItem('escola_origem', data.escola_origem);
           window.dispatchEvent(new Event('escola_origem_updated'));
         }
+      }
+      if (data.modo_contratacao) {
+        localStorage.setItem('modo_contratacao', data.modo_contratacao);
+        setModoContratacao(data.modo_contratacao);
+      }
+      if (data.tipo_rede !== undefined) {
+        localStorage.setItem('tipo_rede', data.tipo_rede || '');
       }
 
       if (Array.isArray(data.modulos_ativos)) {
@@ -850,6 +866,112 @@ export default function Sidebar({ isOpen, onClose }) {
               <span className="flex-1 text-left" style={{ fontWeight: 700 }}>
                 Faturas & Planos
               </span>
+            </Link>
+          </>
+        ) : isHorariosStandalone ? (
+          <>
+            {/* ─── ESFERA ISOLADA EDUCA HORÁRIOS (Nos moldes da Esfera Contabilidade) ─── */}
+            <div
+              className="mb-3 px-3 py-2.5 rounded-xl border"
+              style={{
+                background: 'linear-gradient(135deg, rgba(99,102,241,0.28), rgba(37,99,235,0.2))',
+                borderColor: 'rgba(165,180,252,0.35)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-200 truncate">
+                  {localStorage.getItem('nome_escola') || 'UNIDADE ESCOLAR'}
+                </span>
+                <span
+                  style={{
+                    fontSize: '0.52rem',
+                    fontWeight: 800,
+                    background: 'linear-gradient(135deg, #6366f1, #3b82f6)',
+                    color: '#fff',
+                    padding: '1px 6px',
+                    borderRadius: '8px',
+                    letterSpacing: '0.5px',
+                  }}
+                >
+                  HORÁRIOS
+                </span>
+              </div>
+              <p className="text-[11px] text-blue-100/90 font-semibold mt-1 truncate">
+                Gestão Inteligente de Grades
+              </p>
+            </div>
+
+            <Link
+              to="/horarios/setup"
+              className={getMainLinkClasses('/horarios/setup')}
+              style={{
+                marginBottom: 4,
+                background: isActive('/horarios/setup')
+                  ? 'linear-gradient(90deg, rgba(245,158,11,0.25), transparent)'
+                  : undefined,
+              }}
+            >
+              <SparklesIcon className="h-5 w-5 mr-2 text-amber-300" />
+              <span className="flex-1 text-left font-bold">Setup Rápido BNCC</span>
+            </Link>
+
+            <Link to="/secretaria/etapas" className={getMainLinkClasses('/secretaria/etapas')} style={{ marginBottom: 2 }}>
+              <TableCellsIcon className="h-5 w-5 mr-2" />
+              <span className="flex-1 text-left">1. Etapas</span>
+            </Link>
+
+            <Link to="/secretaria/disciplinas" className={getMainLinkClasses('/secretaria/disciplinas')} style={{ marginBottom: 2 }}>
+              <BookOpenIcon className="h-5 w-5 mr-2" />
+              <span className="flex-1 text-left">2. Disciplinas</span>
+            </Link>
+
+            <Link to="/secretaria/turmas" className={getMainLinkClasses('/secretaria/turmas')} style={{ marginBottom: 2 }}>
+              <AcademicCapIcon className="h-5 w-5 mr-2" />
+              <span className="flex-1 text-left">3. Turmas & Eletivas</span>
+            </Link>
+
+            <Link to="/secretaria/cargas-horarias" className={getMainLinkClasses('/secretaria/cargas-horarias')} style={{ marginBottom: 2 }}>
+              <ClipboardDocumentListIcon className="h-5 w-5 mr-2" />
+              <span className="flex-1 text-left">4. Cargas Horárias</span>
+            </Link>
+
+            <Link to="/secretaria/professores" className={getMainLinkClasses('/secretaria/professores')} style={{ marginBottom: 2 }}>
+              <UsersIcon className="h-5 w-5 mr-2" />
+              <span className="flex-1 text-left">5. Professores & Vagas</span>
+            </Link>
+
+            <Link to="/secretaria/modulacao" className={getMainLinkClasses('/secretaria/modulacao')} style={{ marginBottom: 2 }}>
+              <WrenchIcon className="h-5 w-5 mr-2" />
+              <span className="flex-1 text-left">6. Modulação</span>
+            </Link>
+
+            <Link
+              to="/secretaria/horarios"
+              className={getMainLinkClasses('/secretaria/horarios')}
+              style={{
+                marginTop: 4,
+                marginBottom: 8,
+                background: isActive('/secretaria/horarios')
+                  ? 'linear-gradient(90deg, rgba(99,102,241,0.35), transparent)'
+                  : 'rgba(255,255,255,0.06)',
+              }}
+            >
+              <ClockIcon className="h-5 w-5 mr-2 text-cyan-300" />
+              <span className="flex-1 text-left font-extrabold">7. Gerador de Horários</span>
+            </Link>
+
+            <Link
+              to="/horarios/assinatura"
+              className={getMainLinkClasses('/horarios/assinatura')}
+              style={{
+                marginTop: 6,
+                background: isActive('/horarios/assinatura')
+                  ? 'linear-gradient(90deg, rgba(16,185,129,0.28), transparent)'
+                  : undefined,
+              }}
+            >
+              <BanknotesIcon className="h-5 w-5 mr-2 text-emerald-300" />
+              <span className="flex-1 text-left font-bold">Assinatura & Faturas</span>
             </Link>
           </>
         ) : (
@@ -1918,6 +2040,7 @@ export default function Sidebar({ isOpen, onClose }) {
                 </li>
                 )}
 
+                {hasModulo('secretaria.responsaveis') && (
                 <li>
                   <Link
                     to="/secretaria/responsaveis"
@@ -1926,7 +2049,9 @@ export default function Sidebar({ isOpen, onClose }) {
                     <UserGroupIcon className="h-5 w-5 mr-2" /> Responsáveis
                   </Link>
                 </li>
+                )}
 
+                {hasModulo('secretaria.cargas_horarias') && (
                 <li>
                   <Link
                     to="/secretaria/cargas-horarias"
@@ -1935,7 +2060,9 @@ export default function Sidebar({ isOpen, onClose }) {
                     <ClockIcon className="h-5 w-5 mr-2" /> Cargas Horárias
                   </Link>
                 </li>
+                )}
 
+                {hasModulo('secretaria.disciplinas') && (
                 <li>
                   <Link
                     to="/secretaria/disciplinas"
@@ -1944,6 +2071,7 @@ export default function Sidebar({ isOpen, onClose }) {
                     <BookOpenIcon className="h-5 w-5 mr-2" /> Disciplinas
                   </Link>
                 </li>
+                )}
 
                 {hasModulo('secretaria.modulacao') && (
                 <li>
@@ -1978,6 +2106,7 @@ export default function Sidebar({ isOpen, onClose }) {
                 </li>
                 )}
 
+                {hasModulo('secretaria.turmas') && (
                 <li>
                   <Link
                     to="/secretaria/turmas"
@@ -1986,6 +2115,7 @@ export default function Sidebar({ isOpen, onClose }) {
                     <AcademicCapIcon className="h-5 w-5 mr-2" /> Turmas
                   </Link>
                 </li>
+                )}
 
                 {hasModulo('secretaria.etapas') && (
                 <li>
@@ -2022,7 +2152,7 @@ export default function Sidebar({ isOpen, onClose }) {
                 )}
 
                 {/* NOVO SUBMENU: Diários */}
-                {hasModulo('secretaria') && (
+                {hasModulo('secretaria.boletim') && (
                 <li>
                   <Link
                     to="/secretaria/diarios"
@@ -2034,7 +2164,7 @@ export default function Sidebar({ isOpen, onClose }) {
                 )}
 
                 {/* NOVO SUBMENU: Faltas */}
-                {(hasModulo('secretaria.faltas') || hasModulo('secretaria')) && (
+                {hasModulo('secretaria.faltas') && (
                 <li>
                   <Link
                     to="/secretaria/faltas"
@@ -2061,6 +2191,7 @@ export default function Sidebar({ isOpen, onClose }) {
                 )}
 
                 {/* NOVO SUBMENU: Agente */}
+                {hasModulo('secretaria.agente') && (
                 <li>
                   <Link
                     to="/secretaria/agente"
@@ -2069,6 +2200,7 @@ export default function Sidebar({ isOpen, onClose }) {
                     <BoltIcon className="h-5 w-5 mr-2" /> Agente
                   </Link>
                 </li>
+                )}
 
                 {hasModulo('secretaria.tabela_codigos') && (
                 <li>
@@ -2109,6 +2241,7 @@ export default function Sidebar({ isOpen, onClose }) {
                 )}
 
                 {/* Sincronizar SEEDF */}
+                {hasModulo('secretaria.sincronizar_seedf') && (
                 <li>
                   <Link
                     to="/secretaria/sincronizar-seedf"
@@ -2134,6 +2267,7 @@ export default function Sidebar({ isOpen, onClose }) {
                     }}>NOVO</span>
                   </Link>
                 </li>
+                )}
                 {hasModulo('secretaria.liberacao') && (
                 <li>
                   <Link

@@ -96,6 +96,9 @@ import DocumentosImpressao from "./features/impressao/DocumentosImpressao";
 import PrintBoletinsTurma from "./features/impressao/PrintBoletinsTurma";
 import LoginProfessor from "./features/login/LoginProfessor";
 import CadastroUsuario from "./features/login/CadastroUsuario.jsx";
+import CadastroEscolaHorariosPage from "./features/horarios-saas/CadastroEscolaHorariosPage.jsx";
+import SetupRapidoBnccPage from "./features/horarios-saas/SetupRapidoBnccPage.jsx";
+import HorariosAssinaturaPage from "./features/horarios-saas/HorariosAssinaturaPage.jsx";
 import TabelaCodigos from "./features/secretaria/tabela-codigos";
 import HorariosPage from "./features/secretaria/horarios/index.jsx";
 import DiagnosticoPreGeracaoPage from "./features/secretaria/horarios/DiagnosticoPreGeracaoPage.jsx";
@@ -315,17 +318,23 @@ function RequireCreGabinete({ children }) {
   return children;
 }
 
+function getHomeFallbackPath() {
+  return localStorage.getItem("modo_contratacao") === "HORARIOS_STANDALONE"
+    ? "/secretaria/horarios"
+    : "/home";
+}
+
 function RequireDiretor({ children }) {
   const p = String(localStorage.getItem('perfil') || '').toLowerCase().trim();
   if (p === 'diretor' || p === 'vice_diretor') return children;
-  return <Navigate to="/home" replace />;
+  return <Navigate to={getHomeFallbackPath()} replace />;
 }
 
 // Banco de Questões — restrito a Direção + Coordenação (módulo em aprovação)
 function RequireBancoQuestoes({ children }) {
   const p = String(localStorage.getItem('perfil') || '').toLowerCase().trim();
   if (p === 'diretor' || p === 'vice_diretor' || p === 'coordenador') return children;
-  return <Navigate to="/home" replace />;
+  return <Navigate to={getHomeFallbackPath()} replace />;
 }
 
 // ✅ [GOVERNANÇA v2] RequireDiretorDisciplinar — renomeado de RequireDiretorMilitar
@@ -361,7 +370,7 @@ function RequirePerm({ perm, children }) {
     const arr = raw ? JSON.parse(raw) : [];
     permissoes = Array.isArray(arr) ? arr : [];
   } catch { permissoes = []; }
-  return permissoes.includes(perm) ? children : <Navigate to="/home" replace />;
+  return permissoes.includes(perm) ? children : <Navigate to={getHomeFallbackPath()} replace />;
 }
 
 // ✅ [GOVERNANÇA v2] Módulos: bloqueia rota se módulo não está ativo para este usuário
@@ -396,7 +405,7 @@ function RequireModulo({ modulo, children }) {
   // Isso permite que professor com 'frequencia.atestados' acesse /frequencia/atestados
   const temAcesso = modulos.some(m => m === modulo || m.startsWith(modulo + '.'));
   if (!temAcesso) {
-    return <Navigate to="/home" replace />;
+    return <Navigate to={getHomeFallbackPath()} replace />;
   }
   return children;
 }
@@ -412,6 +421,7 @@ export default function App() {
         <Route path="/ativar-diretor" element={<AtivarDiretor />} />
         <Route path="/login-professor" element={<LoginProfessor />} />
         <Route path="/cadastro" element={<CadastroUsuario />} />
+        <Route path="/horarios/criar-conta" element={<CadastroEscolaHorariosPage />} />
         <Route path="/privacidade" element={<PrivacidadePage />} />
         <Route path="/excluir-conta" element={<ExcluirContaPage />} />
         {/* EDUCA Mobile — página pública de suporte (App Store: Guideline 1.5.0) */}
@@ -466,7 +476,14 @@ export default function App() {
 
         {/* Rotas protegidas do SISTEMA ESCOLAR */}
         <Route element={<RequireAuth><ProtectedLayout /></RequireAuth>}>
-          <Route path="/home" element={<Home />} />
+          <Route
+            path="/home"
+            element={
+              localStorage.getItem("modo_contratacao") === "HORARIOS_STANDALONE"
+                ? <Navigate to="/secretaria/horarios" replace />
+                : <Home />
+            }
+          />
           <Route path="/alunos" element={<RequireModulo modulo="secretaria.alunos"><Alunos /></RequireModulo>} />
 
           {/* ── Disciplinar ──────────────────────────────────────────────── */}
@@ -505,27 +522,29 @@ export default function App() {
           <Route path="/alunos/:codigo/foto-lote"     element={<FotoAluno />} />
           <Route path="/questoes" element={<RequireModulo modulo="questoes"><RequireBancoQuestoes><BancoQuestoes /></RequireBancoQuestoes></RequireModulo>} />
 
-          {/* ── Secretaria ───────────────────────────────────────────────── */}
+          {/* ── Secretaria & Educa Horários (Guardas Granulares Zero-Vazamento) ── */}
+          <Route path="/horarios/setup"      element={<RequireModulo modulo="secretaria.horarios"><SetupRapidoBnccPage /></RequireModulo>} />
+          <Route path="/horarios/assinatura" element={<RequireModulo modulo="secretaria.horarios"><HorariosAssinaturaPage /></RequireModulo>} />
           <Route path="/secretaria/matriculas"          element={<RequireModulo modulo="secretaria.matriculas"><MatriculasModule /></RequireModulo>} />
           <Route path="/secretaria/matriculas/nova"     element={<RequireModulo modulo="secretaria.matriculas"><MatriculasModule /></RequireModulo>} />
           <Route path="/secretaria/matriculas/projetos" element={<RequireModulo modulo="secretaria.matriculas"><MatriculasModule /></RequireModulo>} />
-          <Route path="/secretaria/professores" element={<RequireModulo modulo="secretaria"><Professores /></RequireModulo>} />
-          <Route path="/secretaria/professores/:id/ficha" element={<RequireModulo modulo="secretaria"><FichaProfessor /></RequireModulo>} />
+          <Route path="/secretaria/professores" element={<RequireModulo modulo="secretaria.professores"><Professores /></RequireModulo>} />
+          <Route path="/secretaria/professores/:id/ficha" element={<RequireModulo modulo="secretaria.professores"><FichaProfessor /></RequireModulo>} />
           <Route path="/secretaria/boletim"    element={<RequireModulo modulo="secretaria.boletim"><BoletimEdicao /></RequireModulo>} />
-          <Route path="/secretaria/diarios"    element={<RequireModulo modulo="secretaria"><DiarioSecretaria /></RequireModulo>} />
-          <Route path="/secretaria/relatorios" element={<RequireModulo modulo="secretaria"><RelatoriosSecretaria /></RequireModulo>} />
-          <Route path="/secretaria/faltas"     element={<RequireModulo modulo="secretaria"><FaltasPage /></RequireModulo>} />
+          <Route path="/secretaria/diarios"    element={<RequireModulo modulo="secretaria.boletim"><DiarioSecretaria /></RequireModulo>} />
+          <Route path="/secretaria/relatorios" element={<RequireModulo modulo="secretaria.relatorios"><RelatoriosSecretaria /></RequireModulo>} />
+          <Route path="/secretaria/faltas"     element={<RequireModulo modulo="secretaria.faltas"><FaltasPage /></RequireModulo>} />
           {/* ✅ Agente Secretaria e Sincronizar SEEDF */}
-          <Route path="/secretaria/agente"           element={<RequireModulo modulo="secretaria"><AgenteSecretaria /></RequireModulo>} />
-          <Route path="/secretaria/sincronizar-seedf" element={<RequireModulo modulo="secretaria"><SincronizarSEEDF /></RequireModulo>} />
+          <Route path="/secretaria/agente"           element={<RequireModulo modulo="secretaria.agente"><AgenteSecretaria /></RequireModulo>} />
+          <Route path="/secretaria/sincronizar-seedf" element={<RequireModulo modulo="secretaria.sincronizar_seedf"><SincronizarSEEDF /></RequireModulo>} />
           <Route path="/secretaria/*"          element={<RequireModulo modulo="secretaria"><Secretaria /></RequireModulo>} />
-          <Route path="/secretaria/modulacao"  element={<RequireModulo modulo="secretaria"><Modulacao /></RequireModulo>} />
-          <Route path="/secretaria/horarios"        element={<RequireModulo modulo="secretaria"><HorariosPage /></RequireModulo>} />
-          <Route path="/secretaria/horarios/wizard" element={<RequireModulo modulo="secretaria"><HorariosPage /></RequireModulo>} />
-          <Route path="/secretaria/horarios/configuracoes-pedagogicas" element={<RequireModulo modulo="secretaria"><ConfiguracoesPedagogicas /></RequireModulo>} />
-          <Route path="/secretaria/etapas"          element={<RequireModulo modulo="secretaria"><ListaEtapas /></RequireModulo>} />
-          <Route path="/secretaria/conflitos-notas" element={<RequireModulo modulo="secretaria"><PainelConflitosNotas /></RequireModulo>} />
-          <Route path="/secretaria/tabela-codigos" element={<RequireModulo modulo="secretaria"><TabelaCodigos /></RequireModulo>} />
+          <Route path="/secretaria/modulacao"  element={<RequireModulo modulo="secretaria.modulacao"><Modulacao /></RequireModulo>} />
+          <Route path="/secretaria/horarios"        element={<RequireModulo modulo="secretaria.horarios"><HorariosPage /></RequireModulo>} />
+          <Route path="/secretaria/horarios/wizard" element={<RequireModulo modulo="secretaria.horarios"><HorariosPage /></RequireModulo>} />
+          <Route path="/secretaria/horarios/configuracoes-pedagogicas" element={<RequireModulo modulo="secretaria.horarios"><ConfiguracoesPedagogicas /></RequireModulo>} />
+          <Route path="/secretaria/etapas"          element={<RequireModulo modulo="secretaria.etapas"><ListaEtapas /></RequireModulo>} />
+          <Route path="/secretaria/conflitos-notas" element={<RequireModulo modulo="secretaria.conflitos_notas"><PainelConflitosNotas /></RequireModulo>} />
+          <Route path="/secretaria/tabela-codigos" element={<RequireModulo modulo="secretaria.tabela_codigos"><TabelaCodigos /></RequireModulo>} />
 
           {/* ── Pedagógico ───────────────────────────────────────────────── */}
           <Route path="/pedagogico/correcoes/redacao" element={<Redacao />} />

@@ -6,6 +6,7 @@
 // - Se sim → exibe 3 abas: Disponibilidade | Diagnóstico | Gerar Horário
 // ============================================================
 import React, { useState, useEffect, useCallback } from "react";
+import { useNavigate } from "react-router-dom";
 import api from "../../../services/api";
 import WizardConfiguracaoGrade from "./WizardConfiguracaoGrade";
 import DisponibilidadePage from "./DisponibilidadePage";
@@ -25,10 +26,18 @@ const ABAS = [
 
 function anoLetivoPadrao() {
   const hoje = new Date();
-  return hoje.getMonth() === 0 ? hoje.getFullYear() - 1 : hoje.getFullYear();
+  const isStandaloneOrPriv =
+    typeof window !== "undefined" &&
+    (localStorage.getItem("modo_contratacao") === "HORARIOS_STANDALONE" ||
+      localStorage.getItem("escola_origem") === "particular");
+  if (!isStandaloneOrPriv && hoje.getMonth() === 0) {
+    return hoje.getFullYear() - 1;
+  }
+  return hoje.getFullYear();
 }
 
 export default function HorariosShell() {
+  const navigate = useNavigate();
   const anoPadrao = anoLetivoPadrao();
   const opcoesAnoLetivo = [anoPadrao, anoPadrao + 1];
   const [anoLetivo, setAnoLetivo]   = useState(anoPadrao);
@@ -39,6 +48,15 @@ export default function HorariosShell() {
   const [highlightProf, setHighlightProf] = useState(null); // prof destacado ao vir do diagnóstico
   const [turnoCompartilhado, setTurnoCompartilhado] = useState(null);
   const [subAbaCenarios, setSubAbaCenarios] = useState("comparar");
+  const [trialBanner, setTrialBanner] = useState(false);
+
+  useEffect(() => {
+    if (localStorage.getItem("modo_contratacao") !== "HORARIOS_STANDALONE") return;
+    api
+      .get("/api/horarios-assinatura/status")
+      .then((r) => setTrialBanner(!r.data?.liberado_publicar_exportar))
+      .catch(() => {});
+  }, []);
 
   const carregarConfig = useCallback(async (anoAlvo = anoLetivo) => {
     setCarregando(true);
@@ -110,6 +128,41 @@ export default function HorariosShell() {
   // ── Escola com configuração → 5 Abas ──
   return (
     <div style={{ fontFamily: "'Montserrat', sans-serif", display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
+      {trialBanner && (
+        <div
+          style={{
+            background: "linear-gradient(90deg, #1e1b4b 0%, #312e81 60%, #4338ca 100%)",
+            color: "#fff",
+            padding: "8px 18px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 10,
+            fontSize: 12,
+          }}
+        >
+          <span>
+            ✨ <strong>Modo Avaliação Ativo:</strong> gere e edite seus horários livremente na tela. Para publicar oficialmente e baixar os PDFs Vetoriais e Excel, ative a Licença Anual da escola.
+          </span>
+          <button
+            type="button"
+            onClick={() => navigate("/horarios/assinatura")}
+            style={{
+              background: "#10b981",
+              color: "#fff",
+              border: "none",
+              borderRadius: 8,
+              padding: "5px 14px",
+              fontWeight: 800,
+              fontSize: 11.5,
+              cursor: "pointer",
+            }}
+          >
+            🔓 Ativar Licença Anual →
+          </button>
+        </div>
+      )}
       {/* Tab bar */}
       <div style={{
         display: "flex", alignItems: "stretch", gap: 0,

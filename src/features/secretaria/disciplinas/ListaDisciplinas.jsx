@@ -405,15 +405,19 @@ export default function ListaDisciplinas() {
                 <PlusIcon className="w-5 h-5" />
                 Adicionar Disciplina
               </button>
-              <button
-                onClick={() => setIsNormalizationOpen(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-white text-gray-800 rounded border border-gray-200 hover:bg-gray-50 transition shadow-sm font-bold text-sm shadow-inner"
-                title="Mapeamento e Normalização de Disciplinas"
-              >
-                <span className="text-orange-500 font-extrabold tracking-tight">EDUCA.MELHOR</span>
-                <span className="text-gray-400 font-light">/</span>
-                <span className="text-emerald-500 font-extrabold tracking-tight">EDUCADF</span>
-              </button>
+              {localStorage.getItem("modo_contratacao") !== "HORARIOS_STANDALONE" &&
+                localStorage.getItem("escola_origem") !== "particular" &&
+                (!localStorage.getItem("tipo_rede") || localStorage.getItem("tipo_rede") === "PUBLICA_SEEDF") && (
+                <button
+                  onClick={() => setIsNormalizationOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-white text-gray-800 rounded border border-gray-200 hover:bg-gray-50 transition shadow-sm font-bold text-sm shadow-inner"
+                  title="Mapeamento e Normalização de Disciplinas"
+                >
+                  <span className="text-orange-500 font-extrabold tracking-tight">EDUCA.MELHOR</span>
+                  <span className="text-gray-400 font-light">/</span>
+                  <span className="text-emerald-500 font-extrabold tracking-tight">EDUCADF</span>
+                </button>
+              )}
             </div>
 
             <input
@@ -444,7 +448,11 @@ export default function ListaDisciplinas() {
                   <th className="p-2.5 border text-center font-semibold text-blue-950">Disciplina</th>
                   <th className="p-2.5 border text-center font-semibold text-blue-950">Abreviatura</th>
                   <th className="p-2.5 border text-center font-semibold text-blue-950">Tipo</th>
-                  <th className="p-2.5 border text-center font-semibold text-blue-950">Padrão Oficial (EDUCADF)</th>
+                  {localStorage.getItem("modo_contratacao") !== "HORARIOS_STANDALONE" &&
+                    localStorage.getItem("escola_origem") !== "particular" &&
+                    (!localStorage.getItem("tipo_rede") || localStorage.getItem("tipo_rede") === "PUBLICA_SEEDF") && (
+                    <th className="p-2.5 border text-center font-semibold text-blue-950">Padrão Oficial (EDUCADF)</th>
+                  )}
                   <th className="p-2.5 border text-center font-semibold text-blue-950">Ações</th>
                 </tr>
               </thead>
@@ -478,15 +486,19 @@ export default function ListaDisciplinas() {
                           )}
                         </div>
                       </td>
-                      <td className="p-2.5 border text-center">
-                        {d.nome_oficial ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            ✓ {d.nome_oficial}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400 text-xs italic">Não mapeado</span>
-                        )}
-                      </td>
+                      {localStorage.getItem("modo_contratacao") !== "HORARIOS_STANDALONE" &&
+                        localStorage.getItem("escola_origem") !== "particular" &&
+                        (!localStorage.getItem("tipo_rede") || localStorage.getItem("tipo_rede") === "PUBLICA_SEEDF") && (
+                        <td className="p-2.5 border text-center">
+                          {d.nome_oficial ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              ✓ {d.nome_oficial}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400 text-xs italic">Não mapeado</span>
+                          )}
+                        </td>
+                      )}
                       <td className="p-2.5 border text-center space-x-2">
                         <button
                           onClick={() => {

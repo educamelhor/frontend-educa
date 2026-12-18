@@ -141,15 +141,23 @@ export default function TurmaForm({
 
   const opcoesSerie = {
     INFANTIL: [
+      "BERÇÁRIO",
+      "MATERNAL I",
+      "MATERNAL II",
       "1º PERÍODO",
       "2º PERÍODO",
+    ],
+    FUNDAMENTAL: [
       "1º ANO",
       "2º ANO",
       "3º ANO",
       "4º ANO",
       "5º ANO",
+      "6º ANO",
+      "7º ANO",
+      "8º ANO",
+      "9º ANO",
     ],
-    FUNDAMENTAL: ["6º ANO", "7º ANO", "8º ANO", "9º ANO"],
     MÉDIO: ["1ª SÉRIE", "2ª SÉRIE", "3ª SÉRIE"],
     EJA: [
       "1º SEGMENTO",

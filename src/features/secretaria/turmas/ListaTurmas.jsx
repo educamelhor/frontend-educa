@@ -275,15 +275,19 @@ export default function ListaTurmas() {
                 : `${anoLetivoPadrao()} → ${anoLetivoPadrao() + 1}`}
             </span>
           </button>
-          <button
-            onClick={() => setIsNormalizationOpen(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-white text-gray-800 rounded-lg hover:bg-gray-50 border border-gray-200 transition shadow-sm font-bold text-sm shadow-inner cursor-pointer"
-            title="Mapeamento e Normalização de Turmas"
-          >
-            <span className="text-orange-500 font-extrabold tracking-tight">EDUCA.MELHOR</span>
-            <span className="text-gray-400 font-light">/</span>
-            <span className="text-emerald-500 font-extrabold tracking-tight">EDUCADF</span>
-          </button>
+          {localStorage.getItem("modo_contratacao") !== "HORARIOS_STANDALONE" &&
+            localStorage.getItem("escola_origem") !== "particular" &&
+            (!localStorage.getItem("tipo_rede") || localStorage.getItem("tipo_rede") === "PUBLICA_SEEDF") && (
+            <button
+              onClick={() => setIsNormalizationOpen(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-white text-gray-800 rounded-lg hover:bg-gray-50 border border-gray-200 transition shadow-sm font-bold text-sm shadow-inner cursor-pointer"
+              title="Mapeamento e Normalização de Turmas"
+            >
+              <span className="text-orange-500 font-extrabold tracking-tight">EDUCA.MELHOR</span>
+              <span className="text-gray-400 font-light">/</span>
+              <span className="text-emerald-500 font-extrabold tracking-tight">EDUCADF</span>
+            </button>
+          )}
         </div>
 
         {/* Filtro de Ano Letivo (Centro) */}

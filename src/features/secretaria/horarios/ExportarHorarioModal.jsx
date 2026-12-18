@@ -15,9 +15,12 @@
 //   - Visualização de Impressão HTML de Alta Definição (@media print A4 Paisagem)
 // ============================================================================
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
+import * as XLSX from "xlsx";
+import api from "../../../services/api";
 import { resolverVigenciaFrontend } from "./BadgeVigenciaHorario";
 
 const DIAS_LABEL = {
@@ -2202,6 +2205,24 @@ export default function ExportarHorarioModal({
   const [densidadeTurma, setDensidadeTurma] = useState(1);          // 1 | 6 | 4
   const [temaCores, setTemaCores] = useState("colorido");           // "colorido" | "pb_laser"
   const [apenasComAulas, setApenasComAulas] = useState(true);
+  const [bloqueioTrialStandalone, setBloqueioTrialStandalone] = useState(false);
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!aberto) return;
+    if (localStorage.getItem("modo_contratacao") !== "HORARIOS_STANDALONE") {
+      setBloqueioTrialStandalone(false);
+      return;
+    }
+    api
+      .get("/api/horarios-assinatura/status")
+      .then((res) => {
+        setBloqueioTrialStandalone(!res.data?.liberado_publicar_exportar);
+      })
+      .catch(() => {
+        setBloqueioTrialStandalone(true);
+      });
+  }, [aberto]);
 
   const temporal = useMemo(
     () => resolverGradeTemporalTurno({ config, turno, periodosPorDia }),
@@ -2251,7 +2272,69 @@ export default function ExportarHorarioModal({
     return Math.max(1, Math.ceil(targetProfIds.length / densidadeProfEfetiva));
   })();
 
+  function handleExportarExcelXlsx() {
+    if (bloqueioTrialStandalone) {
+      onFechar?.();
+      navigate("/horarios/assinatura");
+      return;
+    }
+    const wb = XLSX.utils.book_new();
+    const dadosEscola = obterDadosEscola(config);
+
+    // Aba 1: Quadro Geral por Turma
+    const rowsTurmas = [
+      [`${dadosEscola.tituloHeader} — QUADRO DE HORÁRIOS (${String(turno).toUpperCase()})`],
+      [],
+      ["TURMA", "DIA", "AULA", "DISCIPLINA", "PROFESSOR"],
+    ];
+    for (const tId of turmasOrdenadas) {
+      const tNome = String(nomesTurmas[tId] || `Turma ${tId}`);
+      for (const dia of diasSemana) {
+        const diaNome = DIAS_LABEL[dia] || `Dia ${dia}`;
+        for (let per = 1; per <= periodosPorDia; per++) {
+          const cell = resultado?.grade_por_turma?.[tId]?.[dia]?.[per];
+          const dNome = cell?.disciplina_id ? String(nomesDisciplinas[cell.disciplina_id] || cell.disciplina_id) : "—";
+          const pNome = cell?.professor_id ? String(nomesProfessores[cell.professor_id] || cell.professor_id) : "—";
+          rowsTurmas.push([tNome, diaNome, `${per}ª Aula`, dNome, pNome]);
+        }
+      }
+    }
+    const wsTurmas = XLSX.utils.aoa_to_sheet(rowsTurmas);
+    XLSX.utils.book_append_sheet(wb, wsTurmas, "Por_Turma");
+
+    // Aba 2: Grade Matricial por Professor
+    const headerProfs = ["PROFESSOR", "AULA", ...diasSemana.map((d) => DIAS_UPPER[d] || `DIA ${d}`)];
+    const rowsProfs = [headerProfs];
+    for (const pId of professoresOrdenados) {
+      const pNome = String(nomesProfessores[pId] || `Prof ${pId}`);
+      for (let per = 1; per <= periodosPorDia; per++) {
+        const linha = [pNome, `${per}ª Aula`];
+        for (const dia of diasSemana) {
+          const cell = resultado?.grade_por_professor?.[pId]?.[dia]?.[per];
+          if (cell?.turma_id) {
+            const tNome = String(nomesTurmas[cell.turma_id] || cell.turma_id);
+            const dSigla = siglaDisciplina(nomesDisciplinas[cell.disciplina_id] || "");
+            linha.push(`${tNome} (${dSigla})`);
+          } else {
+            linha.push("");
+          }
+        }
+        rowsProfs.push(linha);
+      }
+      rowsProfs.push([]);
+    }
+    const wsProfs = XLSX.utils.aoa_to_sheet(rowsProfs);
+    XLSX.utils.book_append_sheet(wb, wsProfs, "Por_Professor");
+
+    XLSX.writeFile(wb, `Horario_${String(turno).toUpperCase()}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  }
+
   function handleVisualizarImprimir() {
+    if (bloqueioTrialStandalone) {
+      onFechar?.();
+      navigate("/horarios/assinatura");
+      return;
+    }
     if (modoRelatorio === "quadro_geral") {
       const html = gerarHtmlQuadroGeralMural({
         turmaIds: turmasOrdenadas,
@@ -2823,47 +2906,92 @@ export default function ExportarHorarioModal({
             Fechar
           </button>
 
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-            <button
-              type="button"
-              onClick={handleVisualizarImprimir}
-              style={{
-                padding: "9px 16px",
-                borderRadius: 8,
-                border: "1px solid #1e3a8a",
-                background: "#eff6ff",
-                color: "#1e3a8a",
-                fontWeight: 700,
-                fontSize: 12.5,
-                cursor: "pointer",
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-              }}
-            >
-              🖨️ Visualizar e Imprimir
-            </button>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+            {bloqueioTrialStandalone ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onFechar?.();
+                  navigate("/horarios/assinatura");
+                }}
+                style={{
+                  padding: "10px 20px",
+                  borderRadius: 10,
+                  border: "none",
+                  background: "linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)",
+                  color: "#fff",
+                  fontWeight: 800,
+                  fontSize: 13,
+                  cursor: "pointer",
+                  boxShadow: "0 4px 14px rgba(79, 70, 229, 0.35)",
+                }}
+              >
+                🔓 Ativar Licença Anual para Imprimir e Exportar PDF / Excel
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handleExportarExcelXlsx}
+                  style={{
+                    padding: "9px 15px",
+                    borderRadius: 8,
+                    border: "1px solid #059669",
+                    background: "#ecfdf5",
+                    color: "#065f46",
+                    fontWeight: 700,
+                    fontSize: 12.5,
+                    cursor: "pointer",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                >
+                  📊 Planilha Excel (.xlsx)
+                </button>
 
-            <button
-              type="button"
-              onClick={handleBaixarPdfVetorial}
-              style={{
-                padding: "9px 20px",
-                borderRadius: 8,
-                border: "none",
-                background: "linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%)",
-                color: "#fff",
-                fontWeight: 800,
-                fontSize: 13,
-                cursor: "pointer",
-                display: "flex",
-                alignItems: "center",
-                gap: 7,
-                boxShadow: "0 4px 12px rgba(15, 23, 42, 0.25)",
-              }}
-            >
-              📥 Baixar PDF Oficial ({estimativaPaginas} {estimativaPaginas === 1 ? "folha" : "folhas"})
-            </button>
+                <button
+                  type="button"
+                  onClick={handleVisualizarImprimir}
+                  style={{
+                    padding: "9px 16px",
+                    borderRadius: 8,
+                    border: "1px solid #1e3a8a",
+                    background: "#eff6ff",
+                    color: "#1e3a8a",
+                    fontWeight: 700,
+                    fontSize: 12.5,
+                    cursor: "pointer",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                >
+                  🖨️ Visualizar e Imprimir
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleBaixarPdfVetorial}
+                  style={{
+                    padding: "9px 20px",
+                    borderRadius: 8,
+                    border: "none",
+                    background: "linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%)",
+                    color: "#fff",
+                    fontWeight: 800,
+                    fontSize: 13,
+                    cursor: "pointer",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 7,
+                    boxShadow: "0 4px 12px rgba(15, 23, 42, 0.25)",
+                  }}
+                >
+                  📥 Baixar PDF Oficial ({estimativaPaginas} {estimativaPaginas === 1 ? "folha" : "folhas"})
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>

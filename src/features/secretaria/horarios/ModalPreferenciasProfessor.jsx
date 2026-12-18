@@ -421,13 +421,36 @@ export default function ModalPreferenciasProfessor({ open, onClose, professor, t
       blocos,
     };
 
-    // Merge não-destrutivo com o que já existir
+    // Merge não-destrutivo + projeção direta das chaves planas lidas pelo Motor Solver 2.0 (Urânia-Engine)
     const atual = form.regras_json || {};
+    const pesosConsolidados = { ...(atual.pesos || {}), ...(regras_json_auto.pesos || {}) };
+    const restricoesConsolidadas = { ...(atual.restricoes || {}), ...(regras_json_auto.restricoes || {}) };
+    const blocosConsolidados = { ...(atual.blocos || {}), ...(regras_json_auto.blocos || {}) };
+
     const merged = {
       ...atual,
-      pesos: { ...(atual.pesos || {}), ...(regras_json_auto.pesos || {}) },
-      restricoes: { ...(atual.restricoes || {}), ...(regras_json_auto.restricoes || {}) },
-      blocos: { ...(atual.blocos || {}), ...(regras_json_auto.blocos || {}) },
+      pesos: pesosConsolidados,
+      restricoes: restricoesConsolidadas,
+      blocos: blocosConsolidados,
+      // Chaves planas consumidas diretamente pelo solverEngine.js:
+      dias_evitar: Array.isArray(restricoesConsolidadas.dias_bloqueados)
+        ? restricoesConsolidadas.dias_bloqueados
+        : [],
+      evitar_primeira_aula: Number(pesosConsolidados.evitar_primeiro_periodo || 0) >= 6,
+      evitar_ultima_aula: Number(pesosConsolidados.evitar_ultimo_periodo || 0) >= 6,
+      evitar_extremos:
+        Number(pesosConsolidados.evitar_primeiro_periodo || 0) >= 8 &&
+        Number(pesosConsolidados.evitar_ultimo_periodo || 0) >= 8,
+      max_consecutivas_prof:
+        Number(blocosConsolidados.tamanho_maximo) > 0
+          ? Number(blocosConsolidados.tamanho_maximo)
+          : Number(atual.max_consecutivas_prof) || 0,
+      max_dias_trabalho_semana:
+        Number(atual.max_dias_trabalho_semana) > 0 ? Number(atual.max_dias_trabalho_semana) : 0,
+      evitar_janela_interna:
+        form.evitar_janela_interna !== undefined
+          ? Boolean(form.evitar_janela_interna)
+          : Number(pesosConsolidados.evitar_janela_meio || 0) > 0,
     };
 
     return { regras_json_auto, merged };
@@ -568,15 +591,45 @@ export default function ModalPreferenciasProfessor({ open, onClose, professor, t
                   </div>
                 </div>
 
-                {/* Linha 2: Limites (mantido) */}
-                <div className="bg-white p-4 rounded-xl border">
-                  <h3 className="font-medium text-blue-900 mb-2">Limites</h3>
-                  <div className="flex items-center gap-3">
-                    <label className="text-sm text-gray-700">Máx. entradas na mesma turma por dia:</label>
-                    <input type="number" min={1} max={10} value={form.max_slots_mesma_turma_dia}
-                      onChange={(e) => setField("max_slots_mesma_turma_dia", Number(e.target.value || 0))}
-                      className="w-20 border rounded px-2 py-1" />
+                {/* Linha 2: Limites & Folga Móvel Estilo Urânia */}
+                <div className="bg-white p-4 rounded-xl border space-y-3">
+                  <h3 className="font-medium text-blue-900">Limites & Folga Móvel Automática</h3>
+                  <div className="grid md:grid-cols-2 gap-4">
+                    <div className="flex items-center gap-3">
+                      <label className="text-sm text-gray-700">Máx. entradas na mesma turma/dia:</label>
+                      <input type="number" min={1} max={10} value={form.max_slots_mesma_turma_dia}
+                        onChange={(e) => setField("max_slots_mesma_turma_dia", Number(e.target.value || 0))}
+                        className="w-20 border rounded px-2 py-1" />
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <label className="text-sm text-gray-700 font-medium">
+                        Máx. dias na semana (Folga Móvel):
+                      </label>
+                      <select
+                        value={Number(form.regras_json?.max_dias_trabalho_semana || 0)}
+                        onChange={(e) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            regras_json: {
+                              ...(prev.regras_json || {}),
+                              max_dias_trabalho_semana: Number(e.target.value || 0),
+                            },
+                          }))
+                        }
+                        className="border rounded-lg px-2.5 py-1 text-sm font-semibold text-blue-900 bg-blue-50/40"
+                      >
+                        <option value={0}>Livre (todos os dias)</option>
+                        <option value={1}>Máx. 1 dia/semana</option>
+                        <option value={2}>Máx. 2 dias/semana</option>
+                        <option value={3}>Máx. 3 dias/semana</option>
+                        <option value={4}>Máx. 4 dias/semana</option>
+                        <option value={5}>Máx. 5 dias/semana</option>
+                      </select>
+                    </div>
                   </div>
+                  <p className="text-xs text-slate-500">
+                    💡 Com a <strong>Folga Móvel</strong>, você define quantos dias o docente trabalha sem travar qual dia ele folga — o gerador descobre automaticamente a melhor combinação para fechar 100% da grade.
+                  </p>
                 </div>
 
                 {/* Linha 3: Grupo A — Ordem com setas (5 itens) */}

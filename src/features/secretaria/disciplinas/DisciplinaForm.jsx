@@ -376,45 +376,49 @@ export default function DisciplinaForm({ open, onClose, onSubmit, disciplina }) 
               </div>
             </div>
 
-            {/* Campo: Padrão Oficial EDUCADF */}
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ display:'block', marginBottom:6, fontSize:13, fontWeight:600, color:'#059669', textTransform:'uppercase', letterSpacing:'0.5px' }}>
-                Conector Externo <span style={{ fontSize:11, color:'#9ca3af', fontWeight:400, textTransform:'none' }}>(Opcional — Mapeamento EDUCADF)</span>
-              </label>
-              <input
-                name="nome_oficial"
-                list="seedf-disciplinas-form-list"
-                value={form.nome_oficial}
-                onChange={handleChange}
-                placeholder="Ex: LÍNGUA PORTUGUESA"
-                style={fieldStyle(false)}
-                onFocus={onFocusStyle}
-                onBlur={onBlurStyle(false)}
-              />
-              <datalist id="seedf-disciplinas-form-list">
-                <option value="LÍNGUA PORTUGUESA" />
-                <option value="MATEMÁTICA" />
-                <option value="CIÊNCIAS NATURAIS" />
-                <option value="HISTÓRIA" />
-                <option value="GEOGRAFIA" />
-                <option value="ARTES" />
-                <option value="EDUCAÇÃO FÍSICA" />
-                <option value="LEM/INGLÊS" />
-                <option value="LEM/ESPANHOL" />
-                <option value="PARTE DIVERSIFICADA I" />
-                <option value="PARTE DIVERSIFICADA II" />
-                <option value="PARTE DIVERSIFICADA III" />
-                <option value="PRÁTICAS DE LEITURA E ESCRITA" />
-                <option value="PRÁTICAS DE MATEMÁTICA" />
-                <option value="PROJETO INTEGRADOR" />
-                <option value="ENSINO RELIGIOSO" />
-                <option value="BIOLOGIA" />
-                <option value="FÍSICA" />
-                <option value="QUÍMICA" />
-                <option value="FILOSOFIA" />
-                <option value="SOCIOLOGIA" />
-              </datalist>
-            </div>
+            {/* Campo: Padrão Oficial EDUCADF (Exclusivo conector PUBLICA_SEEDF) */}
+            {localStorage.getItem("modo_contratacao") !== "HORARIOS_STANDALONE" &&
+              localStorage.getItem("escola_origem") !== "particular" &&
+              (!localStorage.getItem("tipo_rede") || localStorage.getItem("tipo_rede") === "PUBLICA_SEEDF") && (
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display:'block', marginBottom:6, fontSize:13, fontWeight:600, color:'#059669', textTransform:'uppercase', letterSpacing:'0.5px' }}>
+                  Conector Externo <span style={{ fontSize:11, color:'#9ca3af', fontWeight:400, textTransform:'none' }}>(Opcional — Mapeamento EDUCADF)</span>
+                </label>
+                <input
+                  name="nome_oficial"
+                  list="seedf-disciplinas-form-list"
+                  value={form.nome_oficial}
+                  onChange={handleChange}
+                  placeholder="Ex: LÍNGUA PORTUGUESA"
+                  style={fieldStyle(false)}
+                  onFocus={onFocusStyle}
+                  onBlur={onBlurStyle(false)}
+                />
+                <datalist id="seedf-disciplinas-form-list">
+                  <option value="LÍNGUA PORTUGUESA" />
+                  <option value="MATEMÁTICA" />
+                  <option value="CIÊNCIAS NATURAIS" />
+                  <option value="HISTÓRIA" />
+                  <option value="GEOGRAFIA" />
+                  <option value="ARTES" />
+                  <option value="EDUCAÇÃO FÍSICA" />
+                  <option value="LEM/INGLÊS" />
+                  <option value="LEM/ESPANHOL" />
+                  <option value="PARTE DIVERSIFICADA I" />
+                  <option value="PARTE DIVERSIFICADA II" />
+                  <option value="PARTE DIVERSIFICADA III" />
+                  <option value="PRÁTICAS DE LEITURA E ESCRITA" />
+                  <option value="PRÁTICAS DE MATEMÁTICA" />
+                  <option value="PROJETO INTEGRADOR" />
+                  <option value="ENSINO RELIGIOSO" />
+                  <option value="BIOLOGIA" />
+                  <option value="FÍSICA" />
+                  <option value="QUÍMICA" />
+                  <option value="FILOSOFIA" />
+                  <option value="SOCIOLOGIA" />
+                </datalist>
+              </div>
+            )}
 
             {/* Banner explicativo de modelo limpo */}
             <div style={{

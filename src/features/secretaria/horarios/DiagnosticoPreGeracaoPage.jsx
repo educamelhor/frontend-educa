@@ -406,7 +406,12 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
     return Math.round(scoreDisc + scoreDisp + scoreTurmas);
   }, [loadC, loadD, loadT, cobertura, disponib, turmasDisc]);
 
-  const podereGerar = score !== null && score >= 50;
+  const conflitosPolosSimultaneos =
+    disponib?.conflitos_polos_simultaneos ||
+    disponib?.etapa3_resumo?.conflitos_polos_simultaneos ||
+    [];
+  const podereGerar =
+    score !== null && score >= 50 && conflitosPolosSimultaneos.length === 0;
 
   const navigate = useNavigate();
 
@@ -463,17 +468,36 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
           >
             {score === null
               ? "Calculando..."
-              : podereGerar
-                ? `🚀 Gerar Horário — ${turno}`
-                : `🚫 Corrija os problemas antes (score: ${score}%)`}
+              : conflitosPolosSimultaneos.length > 0
+                ? "🚫 Bloqueado: corrija o conflito físico de Polo Simultâneo abaixo"
+                : podereGerar
+                  ? `🚀 Gerar Horário — ${turno}`
+                  : `🚫 Corrija os problemas antes (score: ${score}%)`}
           </button>
-          {!podereGerar && score !== null && (
+          {!podereGerar && score !== null && conflitosPolosSimultaneos.length === 0 && (
             <p className="text-xs text-center text-red-500 mt-1">
               Score mínimo para gerar: 50%. Atual: {score}%
             </p>
           )}
         </div>
       </div>
+
+      {/* Trava Fail-Closed: Professor duplicado em >= 2 agrupamentos simultâneos do mesmo Polo */}
+      {conflitosPolosSimultaneos.length > 0 && (
+        <div className="bg-red-50 rounded-2xl border-2 border-red-300 p-4 text-xs text-red-900 space-y-2 shadow-sm">
+          <div className="font-extrabold text-sm text-red-800 flex items-center gap-2">
+            <span>🚨</span>
+            <span>Auditoria Fail-Closed — Conflito Físico em Polo Simultâneo de Agrupamentos</span>
+          </div>
+          <ul className="list-disc pl-5 space-y-1.5 leading-relaxed font-medium">
+            {conflitosPolosSimultaneos.map((cp, idx) => (
+              <li key={`${cp.polo_cluster_id}-${cp.professor_id}-${idx}`}>
+                {cp.mensagem}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* Faixa de Governança Avançada (ETAPA 3: Super-Aulas IFA, Interjornada CPF e Capacidade Física de Salas) */}
       {disponib?.etapa3_resumo &&

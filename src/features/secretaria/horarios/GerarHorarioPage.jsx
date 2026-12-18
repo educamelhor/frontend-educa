@@ -10,6 +10,7 @@
 //   5) Salva rascunho e publica garantindo sincronia total do que está em tela
 // ============================================================================
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useNavigate } from "react-router-dom";
 import api from "../../../services/api";
 import GradeTurma from "./GradeTurma.jsx";
 import GradeProfessor from "./GradeProfessor.jsx";
@@ -563,8 +564,10 @@ export default function GerarHorarioPage({
   onAbrirReconfiguracao,
   onIrParaCenarios,
 }) {
+  const navigate = useNavigate();
   const turnos = config?.turnos || ["matutino", "vespertino"];
   const vigencia = resolverVigenciaFrontend(config);
+  const [paywallMsg, setPaywallMsg] = useState("");
   const [turno, setTurno] = useState(
     turnoInicial && turnos.includes(turnoInicial) ? turnoInicial : (turnos[0] || "matutino")
   );
@@ -891,6 +894,17 @@ export default function GerarHorarioPage({
           }
           payloadData = data;
           setSolverPayload(data.payload);
+          if (
+            Array.isArray(data.payload?.conflitos_polos_simultaneos) &&
+            data.payload.conflitos_polos_simultaneos.length > 0
+          ) {
+            setErroSolver(
+              data.payload.conflitos_polos_simultaneos.map((c) => c.mensagem).join(" | ")
+            );
+            setRodando(false);
+            setProgressoSolver(null);
+            return;
+          }
         }
       } catch (errPayload) {
         console.warn("[Solver 2.0] Fallback para /api/grade/run-mock:", errPayload?.message);
@@ -1059,8 +1073,9 @@ export default function GerarHorarioPage({
       if (sugestoesSelecionadas.flexibilizar_interturno) {
         novoInterturnoRegras = {
           ...(rgAtual.interturno_regras || {}),
-          modo_interjornada: "soft",
-          modo_max_aulas_dia_cpf: "soft",
+          interjornada_modo: "soft",
+          max_aulas_dia_modo: "soft",
+          transicao_turno_modo: "soft",
         };
       }
 
@@ -1648,9 +1663,18 @@ export default function GerarHorarioPage({
       });
       setTemAlteracoesNaoSalvas(false);
       setResultado((prev) => (prev ? { ...prev, origem_carregamento: "rascunho" } : prev));
+      setPaywallMsg("");
       setMsgAcao("✅ Rascunho salvo com sucesso!");
     } catch (e) {
-      setMsgAcao(`⚠️ Erro ao salvar rascunho: ${e?.response?.data?.error || "tente novamente"}`);
+      if (e?.response?.status === 402) {
+        setPaywallMsg(
+          e?.response?.data?.message ||
+            e?.response?.data?.error ||
+            "Sua assinatura do Educa Horários está pendente ou vencida. Regularize para salvar alterações."
+        );
+      } else {
+        setMsgAcao(`⚠️ Erro ao salvar rascunho: ${e?.response?.data?.error || "tente novamente"}`);
+      }
     } finally {
       setSalvando(false);
       setTimeout(() => setMsgAcao(""), 4000);
@@ -1684,9 +1708,18 @@ export default function GerarHorarioPage({
       });
       setTemAlteracoesNaoSalvas(false);
       setResultado((prev) => (prev ? { ...prev, origem_carregamento: "publicado" } : prev));
+      setPaywallMsg("");
       setMsgAcao("🎉 Grade publicada com sucesso!");
     } catch (e) {
-      setMsgAcao(`⚠️ ${e?.response?.data?.error || "Erro ao publicar a grade."}`);
+      if (e?.response?.status === 402) {
+        setPaywallMsg(
+          e?.response?.data?.message ||
+            e?.response?.data?.error ||
+            "Ative sua assinatura anual do Educa Horários para liberar a Publicação Oficial e a Exportação limpa em PDF/Excel."
+        );
+      } else {
+        setMsgAcao(`⚠️ ${e?.response?.data?.error || "Erro ao publicar a grade."}`);
+      }
     } finally {
       setPublicando(false);
       setTimeout(() => setMsgAcao(""), 5000);
@@ -2083,6 +2116,42 @@ export default function GerarHorarioPage({
             </>
           )}
         </div>
+
+        {paywallMsg && (
+          <div style={{
+            width: "100%",
+            padding: "12px 16px",
+            borderRadius: 10,
+            background: "linear-gradient(90deg, #eef2ff, #f5f3ff)",
+            border: "1.5px solid #818cf8",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 12,
+          }}>
+            <div style={{ fontSize: 13, fontWeight: 600, color: "#312e81" }}>
+              🔒 {paywallMsg}
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate("/horarios/assinatura")}
+              style={{
+                padding: "7px 16px",
+                borderRadius: 8,
+                border: "none",
+                background: "#4f46e5",
+                color: "#fff",
+                fontWeight: 700,
+                fontSize: 12.5,
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+            >
+              💳 Ver Planos & Ativar Agora
+            </button>
+          </div>
+        )}
 
         {msgAcao && (
           <div style={{

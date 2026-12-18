@@ -3,9 +3,10 @@ import React, { useState, useEffect } from "react";
 import api from "../../../services/api";
 
 const TURNOS_CONFIG = [
-  { id: "matutino",   label: "Matutino",   emoji: "☀️",  desc: "Manhã",  periodos_default: 5 },
-  { id: "vespertino", label: "Vespertino", emoji: "🌤️", desc: "Tarde",  periodos_default: 5 },
-  { id: "noturno",    label: "Noturno",    emoji: "🌙",  desc: "Noite", periodos_default: 4 },
+  { id: "matutino",   label: "Matutino",   emoji: "☀️",  desc: "Manhã",          periodos_default: 5 },
+  { id: "vespertino", label: "Vespertino", emoji: "🌤️", desc: "Tarde",          periodos_default: 5 },
+  { id: "noturno",    label: "Noturno",    emoji: "🌙",  desc: "Noite",          periodos_default: 4 },
+  { id: "integral",   label: "Integral",   emoji: "🏫",  desc: "Tempo Integral", periodos_default: 8 },
 ];
 
 const DIAS_SEMANA = [
@@ -787,7 +788,7 @@ export default function WizardConfiguracaoGrade({
                       <div style={{ fontWeight: 700, fontSize: 14 }}>{t.label}</div>
                     </div>
                     <div style={{ display: "flex", gap: 6 }}>
-                      {(t.id === "noturno" ? [3, 4, 5] : [4, 5, 6, 7]).map(n => (
+                      {(t.id === "noturno" ? [3, 4, 5, 6] : t.id === "integral" ? [6, 7, 8, 9, 10, 12] : [4, 5, 6, 7]).map(n => (
                         <button key={n} onClick={() => setPeriodoTurno(t.id, n)} style={{
                           width: 38, height: 38, borderRadius: 8,
                           border: periodos[t.id] === n ? "2px solid #f59e0b" : "2px solid rgba(255,255,255,0.1)",

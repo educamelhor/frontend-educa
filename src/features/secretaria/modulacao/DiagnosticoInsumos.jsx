@@ -38,7 +38,7 @@ function exportToCSV(filename, rows) {
   URL.revokeObjectURL(url);
 }
 
-export default function DiagnosticoInsumos({ turnoInicial = "", semestreInicial = 1, anoInicial }) {
+export default function DiagnosticoInsumos({ turnoInicial = "", semestreInicial = 1, anoInicial, somenteAnual = false }) {
   const navigate = useNavigate();
 
   // ─────────────────────────────────────────────────────────────
@@ -46,7 +46,7 @@ export default function DiagnosticoInsumos({ turnoInicial = "", semestreInicial 
   // ─────────────────────────────────────────────────────────────
   const [turnos, setTurnos] = useState([]);
   const [turno, setTurno] = useState(turnoInicial || "");
-  const [semestre, setSemestre] = useState(semestreInicial || 1);
+  const [semestre, setSemestre] = useState(somenteAnual ? 1 : semestreInicial || 1);
   const [carregandoTurnos, setCarregandoTurnos] = useState(false);
   const [erroTurnos, setErroTurnos] = useState("");
 
@@ -66,7 +66,9 @@ export default function DiagnosticoInsumos({ turnoInicial = "", semestreInicial 
       setCarregandoTurnos(true);
       setErroTurnos("");
       try {
-        const { data } = await api.get("/api/turnos");
+        const { data } = await api.get("/api/turnos", {
+          params: anoInicial ? { ano_letivo: anoInicial } : undefined,
+        });
         setTurnos(Array.isArray(data) ? data : []);
       } catch {
         setErroTurnos("Não foi possível carregar os turnos.");
@@ -75,7 +77,7 @@ export default function DiagnosticoInsumos({ turnoInicial = "", semestreInicial 
       }
     }
     loadTurnos();
-  }, []);
+  }, [anoInicial]);
 
   useEffect(() => {
     if (turno) carregarDiagnostico(turno, semestre);
@@ -186,31 +188,37 @@ export default function DiagnosticoInsumos({ turnoInicial = "", semestreInicial 
                 </select>
               </div>
 
-              {/* Seletor de Semestre */}
-              <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setSemestre(1)}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    semestre === 1
-                      ? "bg-blue-600 text-white shadow-xs"
-                      : "text-slate-600 hover:text-blue-700"
-                  }`}
-                >
-                  1º Semestre
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSemestre(2)}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    semestre === 2
-                      ? "bg-blue-600 text-white shadow-xs"
-                      : "text-slate-600 hover:text-blue-700"
-                  }`}
-                >
-                  2º Semestre
-                </button>
-              </div>
+              {/* Seletor de Semestre (oculto quando todas as turmas são anuais) */}
+              {somenteAnual ? (
+                <span className="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200 uppercase">
+                  Regime Anual {anoInicial ? `• ${anoInicial}` : ""}
+                </span>
+              ) : (
+                <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setSemestre(1)}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      semestre === 1
+                        ? "bg-blue-600 text-white shadow-xs"
+                        : "text-slate-600 hover:text-blue-700"
+                    }`}
+                  >
+                    1º Semestre
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSemestre(2)}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      semestre === 2
+                        ? "bg-blue-600 text-white shadow-xs"
+                        : "text-slate-600 hover:text-blue-700"
+                    }`}
+                  >
+                    2º Semestre
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="text-sm text-gray-600">

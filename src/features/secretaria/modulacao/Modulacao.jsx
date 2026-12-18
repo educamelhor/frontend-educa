@@ -33,12 +33,14 @@ function naturalCompare(a, b) {
   return String(a).localeCompare(String(b), "pt-BR", { numeric: true, sensitivity: "base" });
 }
 
-// Retorna o ano letivo atual considerando que até 31/01 pertence ao ano letivo anterior
 function getAnoLetivoAtual() {
   const hoje = new Date();
   const ano = hoje.getFullYear();
-  // Janeiro é mês 0; consideramos ano anterior se for até 31 de janeiro
-  if (hoje.getMonth() === 0) {
+  const isStandaloneOrPriv =
+    typeof window !== "undefined" &&
+    (localStorage.getItem("modo_contratacao") === "HORARIOS_STANDALONE" ||
+      localStorage.getItem("escola_origem") === "particular");
+  if (!isStandaloneOrPriv && hoje.getMonth() === 0) {
     return ano - 1;
   }
   return ano;
@@ -144,11 +146,43 @@ export default function Modulacao() {
   const [anosDisponiveis, setAnosDisponiveis] = useState([anoAtual + 1, anoAtual]);
   const [turnoSelecionado, setTurnoSelecionado] = useState("");
   const [semestreSelecionado, setSemestreSelecionado] = useState(() => {
+    const isStandaloneOrPriv =
+      typeof window !== "undefined" &&
+      (localStorage.getItem("modo_contratacao") === "HORARIOS_STANDALONE" ||
+        localStorage.getItem("escola_origem") === "particular");
+    if (isStandaloneOrPriv) return 1;
     const m = new Date().getMonth() + 1;
     return m === 1 || m >= 7 ? 2 : 1;
-  }); // Inicializa automaticamente no semestre vigente (1º ou 2º Semestre)
+  });
+  // Estados p/ criação rápida de Vaga / Prof_1 direto na Modulação
+  const [disciplinasPicker, setDisciplinasPicker] = useState([]);
+  const [vagaDiscId, setVagaDiscId] = useState("");
+  const [vagaAulas, setVagaAulas] = useState(16);
+  const [vagaNomeCustom, setVagaNomeCustom] = useState("");
+  const [criandoVagaRapida, setCriandoVagaRapida] = useState(false);
   const [turmasTurno, setTurmasTurno] = useState([]);
   const [turmasAviso, setTurmasAviso] = useState("");
+
+  // Detecta automaticamente se o turno selecionado possui alguma turma de regime semestral
+  const turnoPossuiTurmaSemestral = useMemo(
+    () =>
+      Array.isArray(turmasTurno) &&
+      turmasTurno.some(
+        (t) => String(t?.regime || "anual").toLowerCase() === "semestral"
+      ),
+    [turmasTurno]
+  );
+  const turnoSomenteAnual =
+    Boolean(turnoSelecionado) &&
+    turmasTurno.length > 0 &&
+    !turnoPossuiTurmaSemestral;
+
+  // Quando o turno é 100% anual, mantém sempre semestre=1 internamente (evita confusão de 1º/2º sem.)
+  useEffect(() => {
+    if (turnoSomenteAnual && semestreSelecionado !== 1) {
+      setSemestreSelecionado(1);
+    }
+  }, [turnoSomenteAnual, semestreSelecionado]);
 
   // Tabela principal
   const [professoresTabela, setProfessoresTabela] = useState([]);
@@ -473,11 +507,12 @@ export default function Modulacao() {
   useEffect(() => {
     if (abrirPickerProf && turnoSelecionado) {
       setCarregandoProf(true);
+      api.get("/api/disciplinas").then((r) => setDisciplinasPicker(Array.isArray(r.data) ? r.data : [])).catch(() => {});
       carregarProfessoresDoTurno(turnoSelecionado).finally(() => {
         setCarregandoProf(false);
       });
     }
-  }, [turnoSelecionado, semestreSelecionado, abrirPickerProf]);
+  }, [turnoSelecionado, semestreSelecionado, anoSelecionado, abrirPickerProf]);
 
   // --------------------------------------------------------------------------
   // Busca professores do turno e cria um map { profId: aulasTotal } filtrado pelo semestre
@@ -485,10 +520,10 @@ export default function Modulacao() {
     try {
       let lista = [];
       try {
-        const { data } = await api.get(`/api/professores`, { params: { turno } });
+        const { data } = await api.get(`/api/professores`, { params: { turno, ano_letivo: anoSelecionado } });
         lista = Array.isArray(data) ? data : (Array.isArray(data?.professores) ? data.professores : []);
       } catch {
-        const { data } = await api.get(`/api/professores`);
+        const { data } = await api.get(`/api/professores`, { params: { ano_letivo: anoSelecionado } });
         lista = Array.isArray(data) ? data : (Array.isArray(data?.professores) ? data.professores : []);
       }
 
@@ -543,10 +578,10 @@ export default function Modulacao() {
     try {
       let lista = [];
       try {
-        const { data } = await api.get(`/api/professores`, { params: { turno } });
+        const { data } = await api.get(`/api/professores`, { params: { turno, ano_letivo: anoSelecionado } });
         lista = Array.isArray(data) ? data : Array.isArray(data?.professores) ? data.professores : [];
       } catch {
-        const { data } = await api.get(`/api/professores`);
+        const { data } = await api.get(`/api/professores`, { params: { ano_letivo: anoSelecionado } });
         const bruta = Array.isArray(data) ? data : Array.isArray(data?.professores) ? data.professores : [];
         lista = filtraPorTurno(bruta, turno);
       }
@@ -905,9 +940,12 @@ export default function Modulacao() {
 
       // 4) Sem mudanças em turmas regulares → confirma consistência e encerra
       if (novos.length === 0 && removidos.length === 0) {
+        const rotuloPeriodo = turnoSomenteAnual
+          ? `Regime Anual (${anoSelecionado})`
+          : `${semestreSelecionado}º Semestre (${anoSelecionado})`;
         setSaveBanner({
           type: "success",
-          text: `Grade horária do ${semestreSelecionado}º Semestre consistente e sincronizada!`,
+          text: `Grade horária do ${rotuloPeriodo} consistente e sincronizada!`,
         });
         setSaving(false);
         setTimeout(() => setSaveBanner(null), 4000);
@@ -1075,11 +1113,14 @@ export default function Modulacao() {
       } catch {}
 
       // 7) Finaliza UI
+      const rotuloSalvo = turnoSomenteAnual
+        ? `Regime Anual (${anoSelecionado})`
+        : `${semestreSelecionado}º Semestre (${anoSelecionado})`;
       setSaveStage("Concluído");
       setSavePercent(100);
       setSaveBanner({
         type: "success",
-        text: `Modulação do ${semestreSelecionado}º Semestre salva com sucesso! (+${novos.length} / -${removidos.length})`,
+        text: `Modulação — ${rotuloSalvo} salva com sucesso! (+${novos.length} / -${removidos.length})`,
       });
     } catch (err) {
       setSaveBanner({ type: "error", text: "Erro ao salvar horários. Tente novamente." });
@@ -1241,10 +1282,12 @@ export default function Modulacao() {
       detalhe = [];
     }
 
-    // 4) Tabela global de professores para fallback de nomes perfeito
+    // 4) Tabela global de professores do ano letivo selecionado para fallback de nomes perfeito
     const nomesProfGlobal = {};
     try {
-      const { data: listaProfs } = await api.get("/api/professores");
+      const { data: listaProfs } = await api.get("/api/professores", {
+        params: { ano_letivo: anoSelecionado },
+      });
       const arr = Array.isArray(listaProfs) ? listaProfs : (listaProfs?.professores || []);
       arr.forEach((p) => {
         if (p.id && p.nome) nomesProfGlobal[p.id] = p.nome;
@@ -1435,6 +1478,7 @@ export default function Modulacao() {
             onChange={(e) => {
               const novoAno = Number(e.target.value);
               setAnoSelecionado(novoAno);
+              if (novoAno > anoAtual) setSemestreSelecionado(1);
               setLinhasOcultadasManual(new Set());
               setChecarOpen(false);
             }}
@@ -1466,7 +1510,7 @@ export default function Modulacao() {
              className="absolute left-0 mt-1 w-48 rounded border bg-white shadow
                z-[300]"                 // ⬅️ antes era z-50; aumente para z-[300]
             >
-              {["Matutino", "Vespertino", "Noturno"].map((t) => (
+              {["Matutino", "Vespertino", "Noturno", "Integral"].map((t) => (
                 <button
                   key={t}
                   onClick={() => {
@@ -1484,39 +1528,55 @@ export default function Modulacao() {
          )}
         </div>
 
-        {/* Seletor de Semestre Moderno */}
-        <div className="flex items-center bg-white p-1 rounded-xl border border-blue-200 shadow-sm">
-          <button
-            type="button"
-            onClick={() => setSemestreSelecionado(1)}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              semestreSelecionado === 1
-                ? "bg-gradient-to-r from-blue-700 to-indigo-700 text-white shadow-sm"
-                : "text-slate-600 hover:text-blue-700 hover:bg-blue-50"
-            }`}
+        {/* Seletor de Semestre: exibido SOMENTE quando o turno possui turmas semestrais */}
+        {turnoPossuiTurmaSemestral && (
+          <div className="flex items-center bg-white p-1 rounded-xl border border-blue-200 shadow-sm">
+            <button
+              type="button"
+              onClick={() => setSemestreSelecionado(1)}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                semestreSelecionado === 1
+                  ? "bg-gradient-to-r from-blue-700 to-indigo-700 text-white shadow-sm"
+                  : "text-slate-600 hover:text-blue-700 hover:bg-blue-50"
+              }`}
+            >
+              <span className={`w-2 h-2 rounded-full ${semestreSelecionado === 1 ? "bg-emerald-400 animate-pulse" : "bg-slate-300"}`} />
+              <span>1º SEMESTRE</span>
+              <span className={`font-normal text-[10px] px-1.5 py-0.5 rounded ${semestreSelecionado === 1 ? "bg-white/20 text-white" : "bg-slate-100 text-slate-500"}`}>
+                1º e 2º Bim
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSemestreSelecionado(2)}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                semestreSelecionado === 2
+                  ? "bg-gradient-to-r from-blue-700 to-indigo-700 text-white shadow-sm"
+                  : "text-slate-600 hover:text-blue-700 hover:bg-blue-50"
+              }`}
+            >
+              <span className={`w-2 h-2 rounded-full ${semestreSelecionado === 2 ? "bg-purple-400 animate-pulse" : "bg-slate-300"}`} />
+              <span>2º SEMESTRE</span>
+              <span className={`font-normal text-[10px] px-1.5 py-0.5 rounded ${semestreSelecionado === 2 ? "bg-white/20 text-white" : "bg-slate-100 text-slate-500"}`}>
+                3º e 4º Bim
+              </span>
+            </button>
+          </div>
+        )}
+
+        {/* Indicador Limpo quando todas as turmas do turno são Anuais */}
+        {turnoSomenteAnual && (
+          <div
+            className="inline-flex items-center gap-2 bg-emerald-50 text-emerald-800 border border-emerald-200 px-3.5 py-2 rounded-xl shadow-2xs text-xs font-extrabold uppercase tracking-wide"
+            title="Todas as turmas deste turno operam em Regime Anual (única modulação para o ano inteiro)"
           >
-            <span className={`w-2 h-2 rounded-full ${semestreSelecionado === 1 ? "bg-emerald-400 animate-pulse" : "bg-slate-300"}`} />
-            <span>1º SEMESTRE</span>
-            <span className={`font-normal text-[10px] px-1.5 py-0.5 rounded ${semestreSelecionado === 1 ? "bg-white/20 text-white" : "bg-slate-100 text-slate-500"}`}>
-              1º e 2º Bim
+            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+            <span>Regime Anual</span>
+            <span className="font-semibold text-[10px] px-1.5 py-0.5 rounded bg-white text-emerald-700 border border-emerald-200">
+              Ano Inteiro
             </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSemestreSelecionado(2)}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              semestreSelecionado === 2
-                ? "bg-gradient-to-r from-blue-700 to-indigo-700 text-white shadow-sm"
-                : "text-slate-600 hover:text-blue-700 hover:bg-blue-50"
-            }`}
-          >
-            <span className={`w-2 h-2 rounded-full ${semestreSelecionado === 2 ? "bg-purple-400 animate-pulse" : "bg-slate-300"}`} />
-            <span>2º SEMESTRE</span>
-            <span className={`font-normal text-[10px] px-1.5 py-0.5 rounded ${semestreSelecionado === 2 ? "bg-white/20 text-white" : "bg-slate-100 text-slate-500"}`}>
-              3º e 4º Bim
-            </span>
-          </button>
-        </div>
+          </div>
+        )}
 
         {/* Inserir Professor */}
         <button
@@ -1705,6 +1765,7 @@ export default function Modulacao() {
   turnoInicial={checarTurnoAlvo}
   semestreInicial={semestreSelecionado}
   anoInicial={anoSelecionado}
+  somenteAnual={turnoSomenteAnual}
   onClose={() => setDiagOpen(false)}
 />
 
@@ -1774,7 +1835,7 @@ export default function Modulacao() {
 
             {mostrarMenuTurnoRelatorio && (
               <div className="absolute left-0 mt-1 w-48 rounded border bg-white shadow-xl z-[130]">
-                {["Matutino", "Vespertino", "Noturno"].map((t) => (
+                {["Matutino", "Vespertino", "Noturno", "Integral"].map((t) => (
                   <button
                     key={t}
                     onClick={() => {
@@ -1902,16 +1963,19 @@ export default function Modulacao() {
                     <UserPlusIcon className="w-7 h-7 text-white" />
                   </div>
                   <div>
-                    <h2 className="text-xl font-bold tracking-tight text-white flex items-center gap-2">
-                      Inserir Professor na Grade
+                    <h2 className="text-xl font-bold tracking-tight text-white flex items-center gap-2 flex-wrap">
+                      <span>Inserir Professor na Grade</span>
+                      <span className="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-white/20 text-white border border-white/30">
+                        ANO {anoSelecionado}
+                      </span>
                       <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/40 text-emerald-100 border border-emerald-400/30">
-                        {semestreSelecionado}º SEMESTRE
+                        {turnoSomenteAnual ? "REGIME ANUAL" : `${semestreSelecionado}º SEMESTRE`}
                       </span>
                     </h2>
                     <p className="text-emerald-100 text-xs mt-1 flex items-center gap-2">
                       <span>Turno: <strong className="uppercase font-bold text-white">{turnoSelecionado || "—"}</strong></span>
                       <span>•</span>
-                      <span>{professoresDisponiveis.length} vínculo{professoresDisponiveis.length !== 1 ? "s" : ""} apto{professoresDisponiveis.length !== 1 ? "s" : ""}</span>
+                      <span>{professoresDisponiveis.length} vínculo{professoresDisponiveis.length !== 1 ? "s" : ""} apto{professoresDisponiveis.length !== 1 ? "s" : ""} em {anoSelecionado}</span>
                     </p>
                   </div>
                 </div>
@@ -1922,6 +1986,82 @@ export default function Modulacao() {
                   title="Fechar"
                 >
                   <XMarkIcon className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Barra Rápida: Criar Professor/Vaga (ex: Prof_1) sem sair da Modulação */}
+              <div className="px-4 py-3 bg-indigo-50/70 border-b border-indigo-100 flex flex-wrap items-center gap-2 flex-shrink-0">
+                <span className="text-xs font-extrabold text-indigo-900 whitespace-nowrap">
+                  ⚡ Novo / Vaga:
+                </span>
+                <input
+                  type="text"
+                  placeholder="Nome ou vazio p/ Prof_N"
+                  value={vagaNomeCustom}
+                  onChange={(e) => setVagaNomeCustom(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs font-semibold text-slate-800 w-40 outline-none focus:border-indigo-500"
+                />
+                <select
+                  value={vagaDiscId}
+                  onChange={(e) => setVagaDiscId(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs font-semibold text-slate-800 flex-1 min-w-[140px] outline-none focus:border-indigo-500"
+                >
+                  <option value="">Disciplina...</option>
+                  {disciplinasPicker.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.nome}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  min={1}
+                  max={40}
+                  value={vagaAulas}
+                  onChange={(e) => setVagaAulas(Number(e.target.value) || 0)}
+                  className="px-2 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs font-bold text-center text-indigo-800 w-16 outline-none"
+                  title="Carga semanal de aulas no turno"
+                />
+                <button
+                  type="button"
+                  disabled={criandoVagaRapida || !vagaDiscId || !turnoSelecionado}
+                  onClick={async () => {
+                    if (!vagaDiscId || !turnoSelecionado) return;
+                    setCriandoVagaRapida(true);
+                    try {
+                      if (vagaNomeCustom.trim()) {
+                        await api.post("/api/professores", {
+                          nome: vagaNomeCustom.trim(),
+                          disciplina_id: Number(vagaDiscId),
+                          turno: turnoSelecionado,
+                          aulas: Number(vagaAulas) || 16,
+                          semestre: 0,
+                          ano_letivo: anoSelecionado,
+                        });
+                      } else {
+                        await api.post("/api/professores/gerar-vaga-rapida", {
+                          prefixo: "Prof",
+                          quantidade: 1,
+                          disciplina_id: Number(vagaDiscId),
+                          turno: turnoSelecionado,
+                          aulas: Number(vagaAulas) || 16,
+                          semestre: 0,
+                          ano_letivo: anoSelecionado,
+                        });
+                      }
+                      setVagaNomeCustom("");
+                      await carregarAulasTotaisDoTurno(turnoSelecionado, semestreSelecionado);
+                      await carregarProfessoresDoTurno(turnoSelecionado);
+                      showToast("ok", "Professor/vaga criado e pronto para inserir na grade!");
+                    } catch (err) {
+                      showToast("erro", err?.response?.data?.message || "Erro ao criar professor rápido.");
+                    } finally {
+                      setCriandoVagaRapida(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm transition cursor-pointer whitespace-nowrap"
+                >
+                  {criandoVagaRapida ? "Criando..." : "+ Criar s/ CPF"}
                 </button>
               </div>
 
@@ -1962,9 +2102,13 @@ export default function Modulacao() {
                 ) : professoresParaAdicionar.length === 0 ? (
                   <div className="py-16 text-center text-gray-400 flex flex-col items-center gap-2">
                     <UserPlusIcon className="w-12 h-12 opacity-30 text-gray-400" />
-                    <p className="text-sm font-semibold text-gray-600">Nenhum professor encontrado</p>
-                    <p className="text-xs text-gray-400 max-w-sm">
-                      Verifique se os professores possuem vínculos cadastrados para o turno <b>{turnoSelecionado}</b> no <b>{semestreSelecionado}º Semestre</b>.
+                    <p className="text-sm font-semibold text-gray-600">
+                      Nenhum vínculo docente encontrado em {anoSelecionado}
+                    </p>
+                    <p className="text-xs text-gray-500 max-w-md leading-relaxed">
+                      Cadastre os vínculos de <b>{anoSelecionado}</b> para o turno{" "}
+                      <b>{turnoSelecionado}</b> em <b>Secretaria → Professores ({anoSelecionado})</b>{" "}
+                      ou utilize a barra <b>⚡ Novo / Vaga</b> acima para criar rapidamente.
                     </p>
                   </div>
                 ) : (
@@ -2381,7 +2525,7 @@ export default function Modulacao() {
                     Remover Linha da Grade
                   </h3>
                   <p className="text-rose-100 text-xs mt-0.5">
-                    {semestreSelecionado}º Semestre • Turno {turnoSelecionado}
+                    {turnoSomenteAnual ? `Regime Anual • ${anoSelecionado}` : `${semestreSelecionado}º Semestre • ${anoSelecionado}`} • Turno {turnoSelecionado}
                   </p>
                 </div>
               </div>
@@ -2405,7 +2549,8 @@ export default function Modulacao() {
                 </span>
               </div>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Isso excluirá <strong>todas as marcações</strong> deste professor nesta disciplina no <strong>{semestreSelecionado}º Semestre</strong>. O professor voltará a ficar disponível para inserção.
+                Isso excluirá <strong>todas as marcações</strong> deste professor nesta disciplina em{" "}
+                <strong>{turnoSomenteAnual ? `${anoSelecionado} (Regime Anual)` : `${semestreSelecionado}º Semestre de ${anoSelecionado}`}</strong>. O professor voltará a ficar disponível para inserção.
               </p>
             </div>
 

@@ -67,6 +67,39 @@ function normalizarChaveComparacao(valor = "") {
     .trim();
 }
 
+function obterNomeTurma(t) {
+  return String(
+    t?.turma || t?.nome || t?.nome_oficial || (t?.id ? `Turma #${t.id}` : "")
+  ).trim();
+}
+
+function extrairSerieTurma(t) {
+  const serieExpl = String(t?.serie || "").replace(/\s+/g, " ").trim();
+  if (serieExpl) return serieExpl.toUpperCase();
+  const nome = obterNomeTurma(t).toUpperCase();
+  const m = nome.match(
+    /^(\d+[ºª°]?\s*(?:ANO|S[EÉ]RIE|PER[IÍ]ODO|SEGMENTO|ETAPA)|INFANTIL\s+(?:I{1,3}|IV|V))/i
+  );
+  return m ? m[1].replace(/\s+/g, " ").trim().toUpperCase() : "TURMAS";
+}
+
+function extrairRotuloCurtoTurma(turmaObj, serieLabel = "") {
+  const nome = obterNomeTurma(turmaObj);
+  if (!nome) return "";
+  if (serieLabel) {
+    const normNome = normalizarChaveComparacao(nome);
+    const normSerie = normalizarChaveComparacao(serieLabel);
+    if (normSerie && normNome.startsWith(normSerie)) {
+      const resto = nome
+        .slice(serieLabel.length)
+        .replace(/^[\s\-–—/]+/, "")
+        .trim();
+      if (resto) return resto;
+    }
+  }
+  return nome;
+}
+
 function extrairPrefixoBaseAgrupamento(nomeBruto = "", formatoSufixo = "T_NUM") {
   let texto = String(nomeBruto || "")
     .trim()
@@ -457,14 +490,111 @@ export default function AgrupamentoFormModal({
     setErroExecucaoLote("");
     setForm((prev) => ({ ...prev, nome: "" }));
     setDisciplinaIdInicial("");
+    setNumeroInicialLote(1);
+    setLetraInicialLote("A");
+    setTurmaIdsSelecionadas([]);
   };
 
-  const turmasFiltradasTurno = turmasEscola.filter(
-    (t) =>
-      (!t.ano || Number(t.ano) === Number(form.ano_letivo)) &&
-      (String(t.turno || "").toLowerCase() === String(form.turno || "").toLowerCase() ||
-        String(form.turno || "").toLowerCase() === "integral")
-  );
+  const handlePrepararProximoPolo = () => {
+    const qtdAtual = Math.max(1, Number(quantidadeLote) || 1);
+    setConfirmModalOpen(false);
+    setResultadoLote(null);
+    setErroExecucaoLote("");
+    if (formatoSufixo === "LETRA") {
+      const codeAtual = String(letraInicialLote || "A").toUpperCase().charCodeAt(0);
+      const proxCode = Math.min(90, codeAtual + qtdAtual);
+      setLetraInicialLote(String.fromCharCode(proxCode));
+    } else {
+      const numAtual = Math.max(1, Number(numeroInicialLote) || 1);
+      setNumeroInicialLote(Math.min(99, numAtual + qtdAtual));
+    }
+    setTurmaIdsSelecionadas([]);
+  };
+
+  const turmasFiltradasTurno = useMemo(() => {
+    const turnoFormNorm = String(form.turno || "").trim().toLowerCase();
+    const filtradas = turmasEscola.filter(
+      (t) =>
+        (!t.ano || Number(t.ano) === Number(form.ano_letivo)) &&
+        (String(t.turno || "").trim().toLowerCase() === turnoFormNorm ||
+          turnoFormNorm === "integral")
+    );
+    return [...filtradas].sort((a, b) => {
+      const ordA = Number(a.serie_ordem) || 99;
+      const ordB = Number(b.serie_ordem) || 99;
+      if (ordA !== ordB) return ordA - ordB;
+      return obterNomeTurma(a).localeCompare(obterNomeTurma(b), "pt-BR", {
+        numeric: true,
+        sensitivity: "base",
+      });
+    });
+  }, [turmasEscola, form.ano_letivo, form.turno]);
+
+  // Remove IDs órfãos caso o usuário troque Ano Letivo ou Turno após marcar turmas
+  useEffect(() => {
+    if (!open || turmasEscola.length === 0) return;
+    const validIds = new Set(turmasFiltradasTurno.map((t) => Number(t.id)));
+    setTurmaIdsSelecionadas((prev) => {
+      const next = prev.filter((id) => validIds.has(Number(id)));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [open, turmasEscola.length, turmasFiltradasTurno]);
+
+  // Atalhos inteligentes por Série e Polos (1ª metade / 2ª metade) para seleção em 1 clique
+  const atalhosPolosESeries = useMemo(() => {
+    if (turmasFiltradasTurno.length === 0) return [];
+    const gruposMap = new Map();
+    for (const t of turmasFiltradasTurno) {
+      const serieKey = extrairSerieTurma(t);
+      if (!gruposMap.has(serieKey)) {
+        gruposMap.set(serieKey, []);
+      }
+      gruposMap.get(serieKey).push(t);
+    }
+
+    const chips = [];
+    for (const [serieLabel, lista] of gruposMap.entries()) {
+      const idsSerie = lista.map((t) => Number(t.id));
+      chips.push({
+        key: `serie_${serieLabel}`,
+        label: `${serieLabel} (${lista.length})`,
+        ids: idsSerie,
+        isPolo: false,
+      });
+
+      if (lista.length >= 4) {
+        const meio = Math.ceil(lista.length / 2);
+        const polo1 = lista.slice(0, meio);
+        const polo2 = lista.slice(meio);
+        if (polo1.length >= 2 && polo2.length >= 2) {
+          const p1Ini = extrairRotuloCurtoTurma(polo1[0], serieLabel);
+          const p1Fim = extrairRotuloCurtoTurma(polo1[polo1.length - 1], serieLabel);
+          const p2Ini = extrairRotuloCurtoTurma(polo2[0], serieLabel);
+          const p2Fim = extrairRotuloCurtoTurma(polo2[polo2.length - 1], serieLabel);
+          chips.push({
+            key: `polo1_${serieLabel}`,
+            label: `Polo 1: ${serieLabel} (${p1Ini}–${p1Fim})`,
+            ids: polo1.map((t) => Number(t.id)),
+            isPolo: true,
+          });
+          chips.push({
+            key: `polo2_${serieLabel}`,
+            label: `Polo 2: ${serieLabel} (${p2Ini}–${p2Fim})`,
+            ids: polo2.map((t) => Number(t.id)),
+            isPolo: true,
+          });
+        }
+      }
+    }
+    return chips;
+  }, [turmasFiltradasTurno]);
+
+  const turmasSelecionadasNomes = useMemo(() => {
+    const selSet = new Set(turmaIdsSelecionadas.map(Number));
+    return turmasFiltradasTurno
+      .filter((t) => selSet.has(Number(t.id)))
+      .map((t) => obterNomeTurma(t));
+  }, [turmasFiltradasTurno, turmaIdsSelecionadas]);
 
   return ReactDOM.createPortal(
     <>
@@ -1016,21 +1146,67 @@ export default function AgrupamentoFormModal({
             </div>
 
             {/* Seletor Direto de Turmas Participantes (Sincronia de Horário mesmo com 0 alunos!) */}
-            <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
+            <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-2.5">
               <div className="flex items-center justify-between flex-wrap gap-1">
                 <label className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
                   Turmas Participantes no Horário Simultâneo (
                   {turmaIdsSelecionadas.length} selecionada
                   {turmaIdsSelecionadas.length === 1 ? "" : "s"})
                 </label>
-                <span className="text-[11px] text-indigo-600 font-semibold">
-                  Opcional · Sincroniza bloco no Gerador de Horários
-                </span>
+                <div className="flex items-center gap-2">
+                  {turmaIdsSelecionadas.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setTurmaIdsSelecionadas([])}
+                      className="text-[11px] font-bold text-rose-600 hover:text-rose-700 underline cursor-pointer"
+                    >
+                      Limpar seleção
+                    </button>
+                  )}
+                  <span className="text-[11px] text-indigo-600 font-semibold">
+                    Opcional · Sincroniza bloco no Gerador de Horários
+                  </span>
+                </div>
               </div>
-              <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pt-1">
+
+              {/* Atalhos em 1 clique por Série e Polos (ex.: Polo 1 A–E / Polo 2 F–J) */}
+              {atalhosPolosESeries.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pb-1.5 border-b border-slate-200/80">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mr-0.5">
+                    Seleção rápida:
+                  </span>
+                  {atalhosPolosESeries.map((chip) => {
+                    const exatoAtivo =
+                      turmaIdsSelecionadas.length === chip.ids.length &&
+                      chip.ids.every((id) => turmaIdsSelecionadas.includes(id));
+                    return (
+                      <button
+                        key={chip.key}
+                        type="button"
+                        onClick={() =>
+                          setTurmaIdsSelecionadas(exatoAtivo ? [] : chip.ids)
+                        }
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition cursor-pointer ${
+                          exatoAtivo
+                            ? "bg-emerald-600 text-white border-emerald-700 shadow-sm"
+                            : chip.isPolo
+                            ? "bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100"
+                            : "bg-white text-slate-700 border-slate-200 hover:border-indigo-300"
+                        }`}
+                      >
+                        {exatoAtivo ? "✓ " : "⚡ "}
+                        {chip.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pt-0.5">
                 {turmasFiltradasTurno.map((t) => {
                   const tid = Number(t.id);
                   const checked = turmaIdsSelecionadas.includes(tid);
+                  const nomeExibicao = obterNomeTurma(t);
                   return (
                     <button
                       key={tid}
@@ -1042,14 +1218,14 @@ export default function AgrupamentoFormModal({
                             : [...prev, tid]
                         )
                       }
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition cursor-pointer whitespace-nowrap ${
                         checked
                           ? "bg-indigo-600 text-white border-indigo-700 shadow-sm"
-                          : "bg-white text-slate-700 border-slate-300 hover:border-indigo-400"
+                          : "bg-white text-slate-800 border-slate-300 hover:border-indigo-400"
                       }`}
                     >
                       {checked ? "✓ " : ""}
-                      {t.nome}
+                      {nomeExibicao}
                     </button>
                   );
                 })}
@@ -1179,6 +1355,30 @@ export default function AgrupamentoFormModal({
                     </div>
                   </div>
 
+                  {/* Resumo das Turmas Simultâneas (Polo) */}
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                    <div className="text-[10px] font-bold uppercase text-slate-500 mb-1">
+                      Turmas Participantes no Bloco Simultâneo (
+                      {turmasSelecionadasNomes.length}):
+                    </div>
+                    {turmasSelecionadasNomes.length > 0 ? (
+                      <div className="flex flex-wrap gap-1">
+                        {turmasSelecionadasNomes.map((nm) => (
+                          <span
+                            key={nm}
+                            className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-900 border border-indigo-200 text-[11px] font-extrabold"
+                          >
+                            {nm}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-xs text-slate-400 italic">
+                        Nenhuma turma vinculada agora (pode ser vinculada depois ou na enturmação)
+                      </span>
+                    )}
+                  </div>
+
                   {/* Lista das Turmas de Agrupamento */}
                   <div className="p-3.5 rounded-2xl bg-indigo-50/50 border border-indigo-100">
                     <div className="text-xs font-bold text-indigo-950 mb-2">
@@ -1290,21 +1490,31 @@ export default function AgrupamentoFormModal({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2.5 pt-2">
-                    <button
-                      type="button"
-                      onClick={handlePrepararNovoLote}
-                      className="px-4 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-bold text-xs cursor-pointer"
-                    >
-                      + Criar Outro Lote
-                    </button>
+                  <div className="flex items-center justify-between flex-wrap gap-2 pt-2">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handlePrepararProximoPolo}
+                        className="px-3.5 py-2.5 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-extrabold text-xs cursor-pointer"
+                        title="Mantém a mesma disciplina e avança automaticamente a numeração (ex.: T06..T10) para selecionar o próximo Polo de turmas"
+                      >
+                        ⚡ Próximo Polo (Continuar Sequência)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handlePrepararNovoLote}
+                        className="px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-bold text-xs cursor-pointer"
+                      >
+                        + Outro Componente
+                      </button>
+                    </div>
                     <button
                       type="button"
                       onClick={() => {
                         setConfirmModalOpen(false);
                         onClose();
                       }}
-                      className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-md cursor-pointer"
+                      className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-md cursor-pointer"
                     >
                       Concluir e Ver Agrupamentos
                     </button>

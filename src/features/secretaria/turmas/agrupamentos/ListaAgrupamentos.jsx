@@ -35,6 +35,7 @@ const TIPO_BADGES = {
 
 export default function ListaAgrupamentos() {
   const [agrupamentos, setAgrupamentos] = useState([]);
+  const [turmasMap, setTurmasMap] = useState({});
   const [carregando, setCarregando] = useState(true);
 
   // Filtros
@@ -73,6 +74,19 @@ export default function ListaAgrupamentos() {
           });
         }
         setAnosLetivos(Array.from(set).sort((a, b) => b - a));
+      })
+      .catch(() => {});
+
+    api
+      .get("/api/turmas")
+      .then((res) => {
+        const lista = Array.isArray(res.data) ? res.data : [];
+        const mapa = {};
+        lista.forEach((t) => {
+          const nome = String(t?.turma || t?.nome || t?.nome_oficial || "").trim();
+          if (t?.id && nome) mapa[Number(t.id)] = nome;
+        });
+        setTurmasMap(mapa);
       })
       .catch(() => {});
   }, []);
@@ -411,6 +425,29 @@ export default function ListaAgrupamentos() {
                         {Number(agr.total_turmas || 0)} turma(s)
                       </span>
                     </div>
+                    {Array.isArray(agr.turma_ids) && agr.turma_ids.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {[...agr.turma_ids]
+                          .map((tid) => ({
+                            id: Number(tid),
+                            nome: turmasMap[Number(tid)] || `#${tid}`,
+                          }))
+                          .sort((a, b) =>
+                            a.nome.localeCompare(b.nome, "pt-BR", {
+                              numeric: true,
+                              sensitivity: "base",
+                            })
+                          )
+                          .map((tm) => (
+                            <span
+                              key={tm.id}
+                              className="px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-100 text-[10px] font-bold"
+                            >
+                              {tm.nome}
+                            </span>
+                          ))}
+                      </div>
+                    )}
                     {localStorage.getItem("modo_contratacao") !== "HORARIOS_STANDALONE" && (
                       <div className="flex justify-between text-xs font-semibold text-slate-600">
                         <span className="flex items-center gap-1">

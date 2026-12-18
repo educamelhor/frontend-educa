@@ -298,7 +298,7 @@ export default function AgrupamentoEnturmacaoModal({
               <p className="text-blue-100 text-xs mt-1">
                 Turma: <strong className="text-white">{agrupamento.nome}</strong> • Turno:{" "}
                 <span className="font-semibold text-white">{agrupamento.turno}</span> •{" "}
-                {agrupamento.semestre}º Semestre
+                {Number(agrupamento.semestre) === 0 ? "Anual" : `${agrupamento.semestre}º Semestre`}
               </p>
             </div>
           </div>

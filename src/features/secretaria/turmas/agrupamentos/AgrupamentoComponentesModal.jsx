@@ -189,7 +189,7 @@ export default function AgrupamentoComponentesModal({
                 Componentes e Atividades Curriculares
               </h2>
               <p className="text-teal-100 text-xs mt-1">
-                Turma: <strong className="text-white">{agrupamento.nome}</strong> • {agrupamento.turno} • {agrupamento.semestre}º Semestre
+                Turma: <strong className="text-white">{agrupamento.nome}</strong> • {agrupamento.turno} • {Number(agrupamento.semestre) === 0 ? "Anual" : `${agrupamento.semestre}º Semestre`}
               </p>
             </div>
           </div>

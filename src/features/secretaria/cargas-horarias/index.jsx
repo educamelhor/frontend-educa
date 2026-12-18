@@ -595,10 +595,11 @@ export default function CargasHorariasPage() {
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {agrupamentosFiltrados.map((agr) => {
                 const comps = Array.isArray(agr.componentes) ? agr.componentes : [];
-                const cargaTotalAgr = comps.reduce(
-                  (acc, c) => acc + (Number(c.carga_semanal) || 0),
-                  0
-                );
+                const cargaTotalAgr =
+                  comps.reduce((acc, c) => acc + (Number(c.carga_semanal) || 0), 0) ||
+                  Number(agr.carga_semanal_total) ||
+                  0;
+                const ehAnualAgr = Number(agr.semestre) === 0;
 
                 return (
                   <div
@@ -616,8 +617,14 @@ export default function CargasHorariasPage() {
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
                               {agr.turno}
                             </span>
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200">
-                              {agr.semestre}º Semestre
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${
+                                ehAnualAgr
+                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                  : "bg-blue-50 text-blue-700 border-blue-200"
+                              }`}
+                            >
+                              {ehAnualAgr ? "Anual" : `${agr.semestre}º Semestre`}
                             </span>
                           </div>
                           <h3 className="text-sm font-bold text-slate-900 mt-2 line-clamp-2">

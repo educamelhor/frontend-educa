@@ -37,7 +37,9 @@ export default function AgrupamentoModulacaoModal({
       const [resAgr, resMods, resProfs] = await Promise.all([
         api.get(`/api/agrupamentos/${agrupamento.id}`),
         api.get(`/api/agrupamentos/${agrupamento.id}/modulacao`),
-        api.get("/api/professores"),
+        api.get("/api/professores", {
+          params: agrupamento?.ano_letivo ? { ano_letivo: agrupamento.ano_letivo } : undefined,
+        }),
       ]);
 
       const comps = resAgr.data?.componentes || [];
@@ -134,7 +136,7 @@ export default function AgrupamentoModulacaoModal({
                 Modulação de Professores
               </h2>
               <p className="text-emerald-100 text-xs mt-1">
-                Turma: <strong className="text-white">{agrupamento.nome}</strong> • {agrupamento.turno} • {agrupamento.semestre}º Semestre
+                Turma: <strong className="text-white">{agrupamento.nome}</strong> • {agrupamento.turno} • {Number(agrupamento.semestre) === 0 ? "Anual" : `${agrupamento.semestre}º Semestre`}
               </p>
             </div>
           </div>

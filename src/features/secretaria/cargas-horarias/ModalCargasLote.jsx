@@ -61,9 +61,8 @@ export default function ModalCargasLote({ turno, turmas, onClose, onSaved }) {
       setErroDiscs("");
       try {
         const { data } = await api.get("/api/disciplinas", {
-          params: { 
-            escola_id, 
-            tipo: "REGULAR",
+          params: {
+            escola_id,
           },
         });
         const arr = Array.isArray(data) ? data : [];

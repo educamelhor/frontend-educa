@@ -694,20 +694,22 @@ export default function CargasHorariasPage() {
       )}
 
 
-      {/* Modal: Cadastrar em Lote Turmas Regulares */}
-      <Modal open={openModalLote} onClose={() => setOpenModalLote(false)}>
-        {openModalLote && turnoSelecionado && (
-          <ModalCargasLote
-            turno={turnoSelecionado}
-            turmas={turmasFiltradas}
-            onClose={() => setOpenModalLote(false)}
-            onSaved={() => {
-              setTurmaSelecionada(null);
-              setCargasTurma([]);
-            }}
-          />
-        )}
-      </Modal>
+      {/* Modal: Cadastrar em Lote Turmas Regulares (Portal Premium Amplo) */}
+      {openModalLote && turnoSelecionado && (
+        <ModalCargasLote
+          open={openModalLote}
+          turno={turnoSelecionado}
+          anoLetivo={anoLetivo}
+          semestre={semestreSelecionado}
+          turmas={turmasFiltradas}
+          onClose={() => setOpenModalLote(false)}
+          onSaved={() => {
+            if (turmaSelecionada?.id) {
+              recarregarCargasDaTurma(turmaSelecionada.id, semestreSelecionado);
+            }
+          }}
+        />
+      )}
 
       {/* Modal: Componentes e Carga Horária de Turma de Agrupamento */}
       {agrupamentoParaEditar && (

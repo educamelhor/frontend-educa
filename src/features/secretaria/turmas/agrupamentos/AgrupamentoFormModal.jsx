@@ -367,6 +367,91 @@ export default function AgrupamentoFormModal({
     agrupamentosExistentes,
   ]);
 
+  const turmasFiltradasTurno = useMemo(() => {
+    const turnoFormNorm = String(form.turno || "").trim().toLowerCase();
+    const filtradas = turmasEscola.filter(
+      (t) =>
+        (!t.ano || Number(t.ano) === Number(form.ano_letivo)) &&
+        (String(t.turno || "").trim().toLowerCase() === turnoFormNorm ||
+          turnoFormNorm === "integral")
+    );
+    return [...filtradas].sort((a, b) => {
+      const ordA = Number(a.serie_ordem) || 99;
+      const ordB = Number(b.serie_ordem) || 99;
+      if (ordA !== ordB) return ordA - ordB;
+      return obterNomeTurma(a).localeCompare(obterNomeTurma(b), "pt-BR", {
+        numeric: true,
+        sensitivity: "base",
+      });
+    });
+  }, [turmasEscola, form.ano_letivo, form.turno]);
+
+  // Remove IDs órfãos caso o usuário troque Ano Letivo ou Turno após marcar turmas
+  useEffect(() => {
+    if (!open || turmasEscola.length === 0) return;
+    const validIds = new Set(turmasFiltradasTurno.map((t) => Number(t.id)));
+    setTurmaIdsSelecionadas((prev) => {
+      const next = prev.filter((id) => validIds.has(Number(id)));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [open, turmasEscola.length, turmasFiltradasTurno]);
+
+  // Atalhos inteligentes por Série e Polos (1ª metade / 2ª metade) para seleção em 1 clique
+  const atalhosPolosESeries = useMemo(() => {
+    if (turmasFiltradasTurno.length === 0) return [];
+    const gruposMap = new Map();
+    for (const t of turmasFiltradasTurno) {
+      const serieKey = extrairSerieTurma(t);
+      if (!gruposMap.has(serieKey)) {
+        gruposMap.set(serieKey, []);
+      }
+      gruposMap.get(serieKey).push(t);
+    }
+
+    const chips = [];
+    for (const [serieLabel, lista] of gruposMap.entries()) {
+      const idsSerie = lista.map((t) => Number(t.id));
+      chips.push({
+        key: `serie_${serieLabel}`,
+        label: `${serieLabel} (${lista.length})`,
+        ids: idsSerie,
+        isPolo: false,
+      });
+
+      if (lista.length >= 4) {
+        const meio = Math.ceil(lista.length / 2);
+        const polo1 = lista.slice(0, meio);
+        const polo2 = lista.slice(meio);
+        if (polo1.length >= 2 && polo2.length >= 2) {
+          const p1Ini = extrairRotuloCurtoTurma(polo1[0], serieLabel);
+          const p1Fim = extrairRotuloCurtoTurma(polo1[polo1.length - 1], serieLabel);
+          const p2Ini = extrairRotuloCurtoTurma(polo2[0], serieLabel);
+          const p2Fim = extrairRotuloCurtoTurma(polo2[polo2.length - 1], serieLabel);
+          chips.push({
+            key: `polo1_${serieLabel}`,
+            label: `Polo 1: ${serieLabel} (${p1Ini}–${p1Fim})`,
+            ids: polo1.map((t) => Number(t.id)),
+            isPolo: true,
+          });
+          chips.push({
+            key: `polo2_${serieLabel}`,
+            label: `Polo 2: ${serieLabel} (${p2Ini}–${p2Fim})`,
+            ids: polo2.map((t) => Number(t.id)),
+            isPolo: true,
+          });
+        }
+      }
+    }
+    return chips;
+  }, [turmasFiltradasTurno]);
+
+  const turmasSelecionadasNomes = useMemo(() => {
+    const selSet = new Set(turmaIdsSelecionadas.map(Number));
+    return turmasFiltradasTurno
+      .filter((t) => selSet.has(Number(t.id)))
+      .map((t) => obterNomeTurma(t));
+  }, [turmasFiltradasTurno, turmaIdsSelecionadas]);
+
   if (!open) return null;
 
   const semestreLabel =
@@ -510,91 +595,6 @@ export default function AgrupamentoFormModal({
     }
     setTurmaIdsSelecionadas([]);
   };
-
-  const turmasFiltradasTurno = useMemo(() => {
-    const turnoFormNorm = String(form.turno || "").trim().toLowerCase();
-    const filtradas = turmasEscola.filter(
-      (t) =>
-        (!t.ano || Number(t.ano) === Number(form.ano_letivo)) &&
-        (String(t.turno || "").trim().toLowerCase() === turnoFormNorm ||
-          turnoFormNorm === "integral")
-    );
-    return [...filtradas].sort((a, b) => {
-      const ordA = Number(a.serie_ordem) || 99;
-      const ordB = Number(b.serie_ordem) || 99;
-      if (ordA !== ordB) return ordA - ordB;
-      return obterNomeTurma(a).localeCompare(obterNomeTurma(b), "pt-BR", {
-        numeric: true,
-        sensitivity: "base",
-      });
-    });
-  }, [turmasEscola, form.ano_letivo, form.turno]);
-
-  // Remove IDs órfãos caso o usuário troque Ano Letivo ou Turno após marcar turmas
-  useEffect(() => {
-    if (!open || turmasEscola.length === 0) return;
-    const validIds = new Set(turmasFiltradasTurno.map((t) => Number(t.id)));
-    setTurmaIdsSelecionadas((prev) => {
-      const next = prev.filter((id) => validIds.has(Number(id)));
-      return next.length === prev.length ? prev : next;
-    });
-  }, [open, turmasEscola.length, turmasFiltradasTurno]);
-
-  // Atalhos inteligentes por Série e Polos (1ª metade / 2ª metade) para seleção em 1 clique
-  const atalhosPolosESeries = useMemo(() => {
-    if (turmasFiltradasTurno.length === 0) return [];
-    const gruposMap = new Map();
-    for (const t of turmasFiltradasTurno) {
-      const serieKey = extrairSerieTurma(t);
-      if (!gruposMap.has(serieKey)) {
-        gruposMap.set(serieKey, []);
-      }
-      gruposMap.get(serieKey).push(t);
-    }
-
-    const chips = [];
-    for (const [serieLabel, lista] of gruposMap.entries()) {
-      const idsSerie = lista.map((t) => Number(t.id));
-      chips.push({
-        key: `serie_${serieLabel}`,
-        label: `${serieLabel} (${lista.length})`,
-        ids: idsSerie,
-        isPolo: false,
-      });
-
-      if (lista.length >= 4) {
-        const meio = Math.ceil(lista.length / 2);
-        const polo1 = lista.slice(0, meio);
-        const polo2 = lista.slice(meio);
-        if (polo1.length >= 2 && polo2.length >= 2) {
-          const p1Ini = extrairRotuloCurtoTurma(polo1[0], serieLabel);
-          const p1Fim = extrairRotuloCurtoTurma(polo1[polo1.length - 1], serieLabel);
-          const p2Ini = extrairRotuloCurtoTurma(polo2[0], serieLabel);
-          const p2Fim = extrairRotuloCurtoTurma(polo2[polo2.length - 1], serieLabel);
-          chips.push({
-            key: `polo1_${serieLabel}`,
-            label: `Polo 1: ${serieLabel} (${p1Ini}–${p1Fim})`,
-            ids: polo1.map((t) => Number(t.id)),
-            isPolo: true,
-          });
-          chips.push({
-            key: `polo2_${serieLabel}`,
-            label: `Polo 2: ${serieLabel} (${p2Ini}–${p2Fim})`,
-            ids: polo2.map((t) => Number(t.id)),
-            isPolo: true,
-          });
-        }
-      }
-    }
-    return chips;
-  }, [turmasFiltradasTurno]);
-
-  const turmasSelecionadasNomes = useMemo(() => {
-    const selSet = new Set(turmaIdsSelecionadas.map(Number));
-    return turmasFiltradasTurno
-      .filter((t) => selSet.has(Number(t.id)))
-      .map((t) => obterNomeTurma(t));
-  }, [turmasFiltradasTurno, turmaIdsSelecionadas]);
 
   return ReactDOM.createPortal(
     <>

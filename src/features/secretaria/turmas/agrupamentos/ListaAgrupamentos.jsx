@@ -33,13 +33,17 @@ const TIPO_BADGES = {
   OUTRO: "bg-slate-50 text-slate-700 border-slate-200",
 };
 
-export default function ListaAgrupamentos() {
+export default function ListaAgrupamentos({ anoInicial = null }) {
   const [agrupamentos, setAgrupamentos] = useState([]);
   const [turmasMap, setTurmasMap] = useState({});
   const [carregando, setCarregando] = useState(true);
 
   // Filtros
-  const [anoLetivo, setAnoLetivo] = useState(anoLetivoPadrao());
+  const [anoLetivo, setAnoLetivo] = useState(() =>
+    Number.isInteger(Number(anoInicial)) && Number(anoInicial) >= 2020
+      ? Number(anoInicial)
+      : anoLetivoPadrao()
+  );
   const [anosLetivos, setAnosLetivos] = useState(() => {
     const padrao = anoLetivoPadrao();
     return [padrao + 1, padrao];

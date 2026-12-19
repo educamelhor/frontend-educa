@@ -11,6 +11,7 @@
 
 import React, { useEffect, useMemo, useState, useRef } from "react";
 import ReactDOM from "react-dom";
+import { useNavigate } from "react-router-dom";
 import api from "../../../services/api";
 import {
   ChevronDownIcon,
@@ -31,6 +32,29 @@ const norm = (s) =>
 
 function naturalCompare(a, b) {
   return String(a).localeCompare(String(b), "pt-BR", { numeric: true, sensitivity: "base" });
+}
+
+function ordenarLinhasModulacao(lista = []) {
+  return [...lista].sort((x, y) => {
+    const cmpNome = naturalCompare(x.nome, y.nome);
+    if (cmpNome !== 0) return cmpNome;
+    if (Number(x.id) !== Number(y.id)) return Number(x.id) - Number(y.id);
+    const agrX = Boolean(x.isAgrupamento) ? 1 : 0;
+    const agrY = Boolean(y.isAgrupamento) ? 1 : 0;
+    if (agrX !== agrY) return agrX - agrY;
+    return naturalCompare(x.disciplina_nome, y.disciplina_nome);
+  });
+}
+
+function resumirRotuloAgrupamento(nomeAgr = "", nomeDisc = "") {
+  const n = String(nomeAgr || "").trim();
+  const d = String(nomeDisc || "").trim();
+  if (!n) return "";
+  if (d && norm(n).startsWith(norm(d))) {
+    const sufixo = n.slice(d.length).replace(/^[\s\-–—:/]+/, "").trim();
+    if (sufixo) return sufixo;
+  }
+  return n;
 }
 
 function getAnoLetivoAtual() {
@@ -141,6 +165,7 @@ function filtraPorTurno(lista, turnoAlvo) {
 // Componente
 // ============================================================================
 export default function Modulacao() {
+  const navigate = useNavigate();
   // Ano Letivo, Turno e Semestre
   const [anoSelecionado, setAnoSelecionado] = useState(anoAtual);
   const [anosDisponiveis, setAnosDisponiveis] = useState([anoAtual + 1, anoAtual]);
@@ -410,14 +435,32 @@ export default function Modulacao() {
         const mapAulasTotais = await carregarAulasTotaisDoTurno(turnoSelecionado, semestreSelecionado);
         // Carrega aulas alocadas em Turmas de Agrupamento (Eletivas / IFA) para comunicabilidade
         let agrItens = [];
+        let agrPorProfDisc = {};
         try {
           const { data: agrData } = await api.get("/api/agrupamentos/modulacao/resumo", {
             params: { turno: turnoSelecionado, semestre: semestreSelecionado, ano: anoSelecionado },
           });
-          setResumoAgrupamentos(agrData || { por_professor: {}, por_prof_disc: {}, por_prof_turno: {}, itens: [] });
+          setResumoAgrupamentos(
+            agrData || {
+              por_professor: {},
+              por_prof_disc: {},
+              por_prof_turno: {},
+              por_prof_disc_detalhes: {},
+              turmas_cobertas_por_disc: {},
+              itens: [],
+            }
+          );
           agrItens = Array.isArray(agrData?.itens) ? agrData.itens : [];
+          agrPorProfDisc = agrData?.por_prof_disc || {};
         } catch {
-          setResumoAgrupamentos({ por_professor: {}, por_prof_disc: {}, por_prof_turno: {}, itens: [] });
+          setResumoAgrupamentos({
+            por_professor: {},
+            por_prof_disc: {},
+            por_prof_turno: {},
+            por_prof_disc_detalhes: {},
+            turmas_cobertas_por_disc: {},
+            itens: [],
+          });
         }
 
         // MODULAÇÃO INTELIGENTE: carrega carga real por turma × disciplina para o semestre selecionado
@@ -446,7 +489,7 @@ export default function Modulacao() {
 
         // ── 1 linha por (professor_id × disciplina_id) ──────────────────
         const linhasMap = new Map();
-        // 1) Alocações regulares
+        // 1) Alocações regulares (sem fallback cruzado entre disciplinas!)
         for (const a of alocs) {
           const key = `${a.professor_id}|${a.disciplina_id}`;
           if (!linhasMap.has(key) && !linhasOcultadasManual.has(key)) {
@@ -456,16 +499,22 @@ export default function Modulacao() {
               nome: a.professor_nome || `Professor ${a.professor_id}`,
               disciplina_id: Number(a.disciplina_id),
               disciplina_nome: a.disciplina_nome || "—",
-              aulas: Number(mapAulasTotais[`${a.professor_id}|${a.disciplina_id}`] ?? mapAulasTotais[a.professor_id] ?? 0) || 0,
+              aulas: Number(mapAulasTotais[key] ?? 0) || 0,
               turno: a.turno || turnoSelecionado,
               semestre: Number(a.semestre ?? semestreSelecionado),
             });
           }
         }
 
-        // 2) Professores modulados em Turmas de Agrupamento / Eletivas no turno e semestre
+        // 2) Professores modulados em Turmas de Agrupamento no turno e semestre
         for (const agr of agrItens) {
           const key = `${agr.professor_id}|${agr.disciplina_id}`;
+          const somaAgrKey = Number(agrPorProfDisc[key] ?? agr.aulas_agrupamento ?? 0) || 0;
+          const vincEsp = mapAulasTotais[key];
+          const metaAgr =
+            vincEsp != null && Number(vincEsp) > 0
+              ? Math.max(Number(vincEsp), somaAgrKey)
+              : somaAgrKey;
           if (!linhasMap.has(key) && !linhasOcultadasManual.has(key)) {
             linhasMap.set(key, {
               rowKey: key,
@@ -473,7 +522,7 @@ export default function Modulacao() {
               nome: agr.professor_nome || `Professor ${agr.professor_id}`,
               disciplina_id: Number(agr.disciplina_id),
               disciplina_nome: agr.disciplina_nome || "—",
-              aulas: Number(mapAulasTotais[key] ?? mapAulasTotais[agr.professor_id] ?? agr.aulas_agrupamento ?? 0) || 0,
+              aulas: metaAgr,
               turno: agr.turno || turnoSelecionado,
               semestre: semestreSelecionado,
               isAgrupamento: true,
@@ -481,9 +530,7 @@ export default function Modulacao() {
           }
         }
 
-        const profs = Array.from(linhasMap.values()).sort((x, y) =>
-          naturalCompare(x.nome, y.nome) || naturalCompare(x.disciplina_nome, y.disciplina_nome)
-        );
+        const profs = ordenarLinhasModulacao(Array.from(linhasMap.values()));
 
         setProfessoresTabela(profs);
         // alocacoes agora inclui discId e semestre
@@ -546,7 +593,6 @@ export default function Modulacao() {
             const tot = Number(v.aulas ?? 0) || 0;
             const key = `${id}|${discId}`;
             map[key] = (map[key] || 0) + tot;
-            map[id] = (map[id] || 0) + tot;
           }
         } else {
           const tot =
@@ -639,49 +685,92 @@ export default function Modulacao() {
       // total de aulas por professor (por turno)
       const mapAulas = await carregarAulasTotaisDoTurno(turno);
 
-      // alocações do turno no ano letivo selecionado
-      const { data } = await api.get("/api/modulacao", { params: { turno, ano: anoSelecionado } });
+      // alocações regulares + turmas de agrupamento + cargas reais por turma do turno no ano selecionado
+      const [{ data }, { data: cargaTurmaRel }, { data: agrRel }] = await Promise.all([
+        api.get("/api/modulacao", { params: { turno, semestre: semestreSelecionado, ano: anoSelecionado } }),
+        api
+          .get("/api/modulacao/carga-turma", {
+            params: { turno, semestre: semestreSelecionado, ano: anoSelecionado },
+          })
+          .catch(() => ({ data: {} })),
+        api
+          .get("/api/agrupamentos/modulacao/resumo", {
+            params: { turno, semestre: semestreSelecionado, ano: anoSelecionado },
+          })
+          .catch(() => ({ data: { itens: [], por_prof_disc: {} } })),
+      ]);
       const alocs = normalizeAlocacoes(data);
 
       // 🔁 mapa id→nome das turmas (fallback se turma_nome não vier na API de horários)
       const mapaTurmas = await carregarMapaTurmasRelatorio(turno, anoSelecionado);
 
-      // agrega por professor + disciplina
+      // agrega por professor + disciplina (regulares)
       const byKey = new Map();
       for (const a of alocs) {
         const key = `${a.professor_id}|${a.disciplina_id}`;
+        const cargaRealTurma =
+          Number(cargaTurmaRel?.[a.turma_id]?.[a.disciplina_id]) ||
+          Number(cargaPorDisciplina[a.disciplina_id]) ||
+          1;
         if (!byKey.has(key)) {
           byKey.set(key, {
             professor_id: a.professor_id,
             professor_nome: a.professor_nome || `Professor ${a.professor_id}`,
             disciplina_id: a.disciplina_id,
             disciplina_nome: a.disciplina_nome || "—",
-            aulas: Number(mapAulas[`${a.professor_id}|${a.disciplina_id}`] ?? mapAulas[a.professor_id] ?? 0) || 0,
-            carga: Number(cargaPorDisciplina[a.disciplina_id]) || 0,
+            aulas: Number(mapAulas[key] ?? 0) || 0,
+            aulas_alocadas: 0,
+            carga: cargaRealTurma,
             turmas: new Set(),
           });
         }
-        // 🧠 nome da turma: usa o que vier da API OU o fallback pelo mapa
-        const nomeTurma = (a.turma_nome && String(a.turma_nome).toUpperCase())
-          || (a.turma_id != null ? mapaTurmas[Number(a.turma_id)] : "")
-          || "";
-        if (nomeTurma) byKey.get(key).turmas.add(nomeTurma);
+        const entry = byKey.get(key);
+        entry.aulas_alocadas += cargaRealTurma;
+        const nomeTurma =
+          (a.turma_nome && String(a.turma_nome).toUpperCase()) ||
+          (a.turma_id != null ? mapaTurmas[Number(a.turma_id)] : "") ||
+          "";
+        if (nomeTurma) entry.turmas.add(nomeTurma);
+      }
+
+      // agrega também Turmas de Agrupamento ativas no turno
+      for (const itemAgr of Array.isArray(agrRel?.itens) ? agrRel.itens : []) {
+        const key = `${itemAgr.professor_id}|${itemAgr.disciplina_id}`;
+        const somaAgr = Number(agrRel?.por_prof_disc?.[key] ?? itemAgr.aulas_agrupamento ?? 0) || 0;
+        const cargaItem = Number(itemAgr.aulas_agrupamento) || 0;
+        if (!byKey.has(key)) {
+          const vincEsp = mapAulas[key];
+          byKey.set(key, {
+            professor_id: itemAgr.professor_id,
+            professor_nome: itemAgr.professor_nome || `Professor ${itemAgr.professor_id}`,
+            disciplina_id: itemAgr.disciplina_id,
+            disciplina_nome: `${itemAgr.disciplina_nome || "Agrupamento"} (Agrup.)`,
+            aulas:
+              vincEsp != null && Number(vincEsp) > 0
+                ? Math.max(Number(vincEsp), somaAgr)
+                : somaAgr,
+            aulas_alocadas: 0,
+            carga: cargaItem,
+            turmas: new Set(),
+          });
+        }
+        const entry = byKey.get(key);
+        entry.aulas_alocadas += cargaItem;
+        if (itemAgr.agrupamento_nome) {
+          entry.turmas.add(String(itemAgr.agrupamento_nome).toUpperCase());
+        }
       }
 
       const arr = Array.from(byKey.values()).map((r) => ({
         ...r,
+        aulas: r.aulas || r.aulas_alocadas,
         turmas: Array.from(r.turmas).sort(naturalCompare),
       }));
-      arr.sort((x, y) =>
-        naturalCompare(x.professor_nome, y.professor_nome) ||
-        naturalCompare(x.disciplina_nome, y.disciplina_nome)
+      arr.sort(
+        (x, y) =>
+          naturalCompare(x.professor_nome, y.professor_nome) ||
+          naturalCompare(x.disciplina_nome, y.disciplina_nome)
       );
-
-      // garante/atualiza a carga pela disciplina
-      for (const r of arr) {
-        r.carga = Number(cargaPorDisciplina[r.disciplina_id]) || 0;
-      }
-
 
       setRelatorioDados(arr);
     } catch {
@@ -738,17 +827,10 @@ export default function Modulacao() {
   // --------------------------------------------------------------------------
   // Resumo de aulas por professor (total/usadas/restante)
   // --------------------------------------------------------------------------
-  // resumoAulas agora é por rowKey (prof_id|disc_id) para não misturar disciplinas
+  // resumoAulas agora é estritamente por rowKey (prof_id|disc_id) sem cruzamento entre disciplinas
   const resumoAulas = useMemo(() => {
     const map = {};
     for (const prof of professoresTabela) {
-      const total = Number(
-        aulasTotaisPorProfessor[prof.rowKey] ??
-        aulasTotaisPorProfessor[`${prof.id}|${prof.disciplina_id}`] ??
-        prof.aulas ??
-        aulasTotaisPorProfessor[prof.id] ??
-        0
-      ) || 0;
       // soma aulas usadas na FGB (turmas regulares)
       const usadasFgb = alocacoes
         .filter((a) => a.profId === prof.id && a.discId === prof.disciplina_id)
@@ -758,21 +840,87 @@ export default function Modulacao() {
           return soma + (carga || 1);
         }, 0);
 
-      // Comunicabilidade com Turmas de Agrupamento / Eletivas (por professor e disciplina)
-      const aulasAgr = Number(resumoAgrupamentos?.por_prof_disc?.[prof.rowKey] ?? 0);
+      // Comunicabilidade com Turmas de Agrupamento (por professor e disciplina)
+      const aulasAgr = Number(resumoAgrupamentos?.por_prof_disc?.[prof.rowKey] ?? 0) || 0;
+      const detalhesAgr = Array.isArray(resumoAgrupamentos?.por_prof_disc_detalhes?.[prof.rowKey])
+        ? resumoAgrupamentos.por_prof_disc_detalhes[prof.rowKey]
+        : [];
+
+      const turmasPoloSet = new Set();
+      const turmasPoloNomesAgr = {};
+      for (const det of detalhesAgr) {
+        for (const tid of det.turma_ids || []) {
+          const tNum = Number(tid);
+          if (!tNum) continue;
+          turmasPoloSet.add(tNum);
+          if (!turmasPoloNomesAgr[tNum]) turmasPoloNomesAgr[tNum] = [];
+          turmasPoloNomesAgr[tNum].push(`${det.agrupamento_nome} (${det.aulas}h)`);
+        }
+      }
+
       const usadasTotal = usadasFgb + aulasAgr;
+      const vinculoEspecifico =
+        aulasTotaisPorProfessor[prof.rowKey] ??
+        aulasTotaisPorProfessor[`${prof.id}|${prof.disciplina_id}`];
+      const baseMeta =
+        vinculoEspecifico != null ? Number(vinculoEspecifico) || 0 : Number(prof.aulas) || 0;
+      const total =
+        (prof.isAgrupamento || aulasAgr > 0) && usadasFgb === 0
+          ? Math.max(baseMeta, aulasAgr)
+          : baseMeta;
 
       map[prof.rowKey] = {
         total,
         usadas: usadasTotal,
         usadasFgb,
         aulasAgr,
+        detalhesAgr,
+        turmasPoloSet,
+        turmasPoloNomesAgr,
         restante: total - usadasTotal,
         carga: Number(cargaPorDisciplina[prof.disciplina_id]) || 1,
       };
     }
     return map;
   }, [professoresTabela, alocacoes, aulasTotaisPorProfessor, cargaPorDisciplina, cargaPorTurmaDisc, resumoAgrupamentos]);
+
+  // Consolidado por professor no turno inteiro (soma todas as disciplinas regulares + agrupamentos do docente no turno)
+  const resumoTurnoPorProfessor = useMemo(() => {
+    const porProf = {};
+    const discKeysProcessadas = new Set();
+
+    // 1) Soma todas as linhas visíveis na tabela
+    for (const prof of professoresTabela) {
+      const pid = Number(prof.id);
+      if (!pid) continue;
+      if (!porProf[pid]) {
+        porProf[pid] = { meta: 0, usadas: 0, usadasReg: 0, usadasAgr: 0, qtdLinhas: 0 };
+      }
+      const r = resumoAulas[prof.rowKey] || { total: 0, usadas: 0, usadasFgb: 0, aulasAgr: 0 };
+      porProf[pid].meta += Number(r.total) || 0;
+      porProf[pid].usadas += Number(r.usadas) || 0;
+      porProf[pid].usadasReg += Number(r.usadasFgb) || 0;
+      porProf[pid].usadasAgr += Number(r.aulasAgr) || 0;
+      porProf[pid].qtdLinhas += 1;
+      discKeysProcessadas.add(prof.rowKey);
+    }
+
+    // 2) Inclui vínculos do turno que o professor possui mas ainda não inseriu na tabela (transparência total)
+    for (const [key, val] of Object.entries(aulasTotaisPorProfessor || {})) {
+      if (!key.includes("|") || discKeysProcessadas.has(key)) continue;
+      const [pidStr] = key.split("|");
+      const pid = Number(pidStr);
+      if (!pid || !porProf[pid]) continue;
+      const metaVinc = Number(val) || 0;
+      const agrVinc = Number(resumoAgrupamentos?.por_prof_disc?.[key] ?? 0) || 0;
+      porProf[pid].meta += Math.max(metaVinc, agrVinc);
+      porProf[pid].usadas += agrVinc;
+      porProf[pid].usadasAgr += agrVinc;
+      discKeysProcessadas.add(key);
+    }
+
+    return porProf;
+  }, [professoresTabela, resumoAulas, aulasTotaisPorProfessor, resumoAgrupamentos]);
 
 
 
@@ -1035,17 +1183,35 @@ export default function Modulacao() {
         // atualiza map de aulas totais e remonta linhas da tabela
         const mapAulasTotais = await carregarAulasTotaisDoTurno(turnoSelecionado, semestreSelecionado);
         let agrItens2 = [];
+        let agrPorProfDisc2 = {};
         try {
           const { data: agrData } = await api.get("/api/agrupamentos/modulacao/resumo", {
             params: { turno: turnoSelecionado, semestre: semestreSelecionado, ano: anoSelecionado },
           });
-          setResumoAgrupamentos(agrData || { por_professor: {}, por_prof_disc: {}, por_prof_turno: {}, itens: [] });
+          setResumoAgrupamentos(
+            agrData || {
+              por_professor: {},
+              por_prof_disc: {},
+              por_prof_turno: {},
+              por_prof_disc_detalhes: {},
+              turmas_cobertas_por_disc: {},
+              itens: [],
+            }
+          );
           agrItens2 = Array.isArray(agrData?.itens) ? agrData.itens : [];
+          agrPorProfDisc2 = agrData?.por_prof_disc || {};
         } catch {
-          setResumoAgrupamentos({ por_professor: {}, por_prof_disc: {}, por_prof_turno: {}, itens: [] });
+          setResumoAgrupamentos({
+            por_professor: {},
+            por_prof_disc: {},
+            por_prof_turno: {},
+            por_prof_disc_detalhes: {},
+            turmas_cobertas_por_disc: {},
+            itens: [],
+          });
         }
 
-        // pós-save: reconstrói linhas por (prof × disciplina)
+        // pós-save: reconstrói linhas por (prof × disciplina) sem fallback cruzado entre disciplinas
         const linhasMap2 = new Map();
         // 1) Alocações regulares
         for (const a of alocs) {
@@ -1057,16 +1223,22 @@ export default function Modulacao() {
               nome: a.professor_nome || `Professor ${a.professor_id}`,
               disciplina_id: Number(a.disciplina_id),
               disciplina_nome: a.disciplina_nome || "—",
-              aulas: Number(mapAulasTotais[`${a.professor_id}|${a.disciplina_id}`] ?? mapAulasTotais[a.professor_id] ?? 0) || 0,
+              aulas: Number(mapAulasTotais[key] ?? 0) || 0,
               turno: a.turno || turnoSelecionado,
               semestre: Number(a.semestre ?? semestreSelecionado),
             });
           }
         }
 
-        // 2) Turmas de Agrupamento / Eletivas (comunicabilidade automática)
+        // 2) Turmas de Agrupamento (comunicabilidade automática)
         for (const agr of agrItens2) {
           const key = `${agr.professor_id}|${agr.disciplina_id}`;
+          const somaAgrKey = Number(agrPorProfDisc2[key] ?? agr.aulas_agrupamento ?? 0) || 0;
+          const vincEsp = mapAulasTotais[key];
+          const metaAgr =
+            vincEsp != null && Number(vincEsp) > 0
+              ? Math.max(Number(vincEsp), somaAgrKey)
+              : somaAgrKey;
           if (!linhasMap2.has(key) && !linhasOcultadasManual.has(key)) {
             linhasMap2.set(key, {
               rowKey: key,
@@ -1074,7 +1246,7 @@ export default function Modulacao() {
               nome: agr.professor_nome || `Professor ${agr.professor_id}`,
               disciplina_id: Number(agr.disciplina_id),
               disciplina_nome: agr.disciplina_nome || "—",
-              aulas: Number(mapAulasTotais[key] ?? mapAulasTotais[agr.professor_id] ?? agr.aulas_agrupamento ?? 0) || 0,
+              aulas: metaAgr,
               turno: agr.turno || turnoSelecionado,
               semestre: semestreSelecionado,
               isAgrupamento: true,
@@ -1082,19 +1254,17 @@ export default function Modulacao() {
           }
         }
 
-        // 3) Preserva quem já estava na grade antes do salvamento (ex: inseridos manualmente)
+        // 3) Preserva quem já estava na grade antes do salvamento (ex: inseridos manualmente ainda sem checkboxes)
         for (const pAnt of professoresTabela) {
           if (!linhasMap2.has(pAnt.rowKey) && !linhasOcultadasManual.has(pAnt.rowKey)) {
             linhasMap2.set(pAnt.rowKey, {
               ...pAnt,
-              aulas: Number(mapAulasTotais[pAnt.rowKey] ?? mapAulasTotais[pAnt.id] ?? pAnt.aulas ?? 0) || 0,
+              aulas: Number(mapAulasTotais[pAnt.rowKey] ?? pAnt.aulas ?? 0) || 0,
             });
           }
         }
 
-        const profs2 = Array.from(linhasMap2.values()).sort((x, y) =>
-          naturalCompare(x.nome, y.nome) || naturalCompare(x.disciplina_nome, y.disciplina_nome)
-        );
+        const profs2 = ordenarLinhasModulacao(Array.from(linhasMap2.values()));
 
         setProfessoresTabela(profs2);
         setAlocacoes(alocs.map((a) => ({
@@ -1336,18 +1506,38 @@ export default function Modulacao() {
     // ─────────────────────────────────────────────────────────────
     // (ii) TURMA SEM PROFESSOR EM DISCIPLINA OBRIGATÓRIA
     // ─────────────────────────────────────────────────────────────
-    // Base: detalhe_por_turma (de onde vêm as disciplinas/carga necessárias do semestre ativo)
-    // Também considera disciplinas moduladas via Turmas de Agrupamento (IFAs/Itinerários)
-    const setDiscAgrupamentoCobertas = new Set();
+    // Base: detalhe_por_turma + cobertura via Turmas de Agrupamento + carga real por turma
+    const setTDAgrupamentoCobertos = new Set();
+    const setDiscAgrupamentoSemTurmaExplicita = new Set();
+    let agrPorProfDiscCheck = {};
+    let cargaTurmaCheckMap = {};
     try {
-      const { data: resAgr } = await api.get("/api/agrupamentos/modulacao/resumo", {
-        params: { turno, semestre: semestreSelecionado, ano: anoSelecionado },
-      });
+      const [{ data: resAgr }, { data: resCargaTurma }] = await Promise.all([
+        api
+          .get("/api/agrupamentos/modulacao/resumo", {
+            params: { turno, semestre: semestreSelecionado, ano: anoSelecionado },
+          })
+          .catch(() => ({ data: null })),
+        api
+          .get("/api/modulacao/carga-turma", {
+            params: { turno, semestre: semestreSelecionado, ano: anoSelecionado },
+          })
+          .catch(() => ({ data: {} })),
+      ]);
+
+      cargaTurmaCheckMap = resCargaTurma || {};
+      agrPorProfDiscCheck = resAgr?.por_prof_disc || {};
       const itensAgr = Array.isArray(resAgr?.itens) ? resAgr.itens : [];
       for (const item of itensAgr) {
-        if (Number(item.total_professores) > 0) {
-          if (item.disciplina_id) setDiscAgrupamentoCobertas.add(Number(item.disciplina_id));
-          if (item.origem_disciplina_legada_id) setDiscAgrupamentoCobertas.add(Number(item.origem_disciplina_legada_id));
+        const temDocente = Number(item.professor_id) > 0 && Number(item.aulas_agrupamento) > 0;
+        if (!temDocente) continue;
+        const discAlvo = Number(item.disciplina_id) || Number(item.origem_disciplina_legada_id) || 0;
+        if (!discAlvo) continue;
+        const tIdsItem = Array.isArray(item.turma_ids) ? item.turma_ids.map(Number).filter(Boolean) : [];
+        if (tIdsItem.length > 0) {
+          tIdsItem.forEach((tid) => setTDAgrupamentoCobertos.add(keyTD(tid, discAlvo)));
+        } else {
+          setDiscAgrupamentoSemTurmaExplicita.add(discAlvo);
         }
       }
     } catch {
@@ -1360,7 +1550,9 @@ export default function Modulacao() {
       const tId = Number(d.turma_id);
       const dId = Number(d.disciplina_id);
       const k = keyTD(tId, dId);
-      if (!setTDComProfessor.has(k) && !setDiscAgrupamentoCobertas.has(dId)) {
+      const cobertoPorAgr =
+        setTDAgrupamentoCobertos.has(k) || setDiscAgrupamentoSemTurmaExplicita.has(dId);
+      if (!setTDComProfessor.has(k) && !cobertoPorAgr) {
         faltandoProfessor.push({
           turma_id: tId,
           turma_nome: String(d.turma_nome || "").toUpperCase(),
@@ -1375,23 +1567,30 @@ export default function Modulacao() {
     // ─────────────────────────────────────────────────────────────
     const usadoPorProfDisc = {};
     for (const a of alocs) {
-      const c = cargaDisc(a.disciplina_id);
+      const c =
+        Number(cargaTurmaCheckMap?.[a.turma_id]?.[a.disciplina_id]) ||
+        cargaDisc(a.disciplina_id);
       const k = `${a.professor_id}|${a.disciplina_id}`;
       usadoPorProfDisc[k] = (usadoPorProfDisc[k] || 0) + c;
+    }
+    for (const [kAgr, aulasAgrVal] of Object.entries(agrPorProfDiscCheck || {})) {
+      usadoPorProfDisc[kAgr] = (usadoPorProfDisc[kAgr] || 0) + (Number(aulasAgrVal) || 0);
     }
 
     const cargaRestante = [];
     const overbooking = [];
     const nomesProf = {}; // fallback de nomes a partir das alocações
     for (const a of alocs) {
-      if (!nomesProf[a.professor_id]) nomesProf[a.professor_id] = a.professor_nome || nomesProfGlobal[a.professor_id] || `Professor ${a.professor_id}`;
+      if (!nomesProf[a.professor_id]) {
+        nomesProf[a.professor_id] =
+          a.professor_nome || nomesProfGlobal[a.professor_id] || `Professor ${a.professor_id}`;
+      }
     }
 
-    // Também considerar professores do turno que estejam listados no picker/lista, mesmo sem alocação
+    // Considera vínculos específicos (profId|discId) do turno
     for (const [key, total] of Object.entries(mapAulas || {})) {
       const parts = key.split("|");
       const profId = Number(parts[0]);
-      // se a chave for antiga (só id), usa o id, mas o ideal é que seja profId|discId
       const usadas = Number(usadoPorProfDisc[key] || 0);
       const restante = Number(total) - usadas;
 
@@ -2202,24 +2401,26 @@ export default function Modulacao() {
                                     next.delete(p.rowKey);
                                     return next;
                                   });
-                                  setProfessoresTabela((prev) => [
-                                    ...prev,
-                                    {
-                                      rowKey: p.rowKey,
-                                      id: p.id,
-                                      nome: p.nome,
-                                      disciplina_id: p.disciplina_id,
-                                      disciplina_nome: p.disciplina_nome,
-                                      aulas: Number(
-                                        aulasTotaisPorProfessor[`${p.id}|${p.disciplina_id}`] ??
-                                        p.aulas ??
-                                        aulasTotaisPorProfessor[p.id] ??
-                                        0
-                                      ) || 0,
-                                      turno: turnoSelecionado,
-                                      semestre: semestreSelecionado,
-                                    },
-                                  ]);
+                                  setProfessoresTabela((prev) =>
+                                    ordenarLinhasModulacao([
+                                      ...prev,
+                                      {
+                                        rowKey: p.rowKey,
+                                        id: p.id,
+                                        nome: p.nome,
+                                        disciplina_id: p.disciplina_id,
+                                        disciplina_nome: p.disciplina_nome,
+                                        aulas:
+                                          Number(
+                                            aulasTotaisPorProfessor[`${p.id}|${p.disciplina_id}`] ??
+                                              p.aulas ??
+                                              0
+                                          ) || 0,
+                                        turno: turnoSelecionado,
+                                        semestre: semestreSelecionado,
+                                      },
+                                    ])
+                                  );
                                   showToast("success", `${p.nome} (${p.disciplina_nome}) adicionado à grade!`, 2000);
                                 }}
                                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-xs font-bold shadow-md shadow-emerald-500/20 active:scale-95 transition-all cursor-pointer"
@@ -2275,18 +2476,22 @@ export default function Modulacao() {
 
                 {/* Disciplina (coluna 2) */}
                 <th
-                  className="py-2 px-4 border text-blue-900 font-semibold text-center sticky top-0 z-50 bg-gray-100 w-[160px] border-b-2 border-b-blue-400"
+                  className="py-2 px-4 border text-blue-900 font-semibold text-center sticky top-0 z-50 bg-gray-100 w-[180px] border-b-2 border-b-blue-400"
                   style={{ left: 260 }} // 260 = largura da 1ª coluna
                 >
                   Disciplina
                 </th>
 
-                {/* Aulas (coluna 3) */}
+                {/* Aulas / Saldo Restante (coluna 3) */}
                 <th
-                  className="py-2 px-4 border text-blue-900 font-semibold text-center sticky top-0 z-50 bg-gray-100 w-[100px] border-b-2 border-b-blue-400"
-                  style={{ left: 260 + 160 }} // 420 = 260 + 160
+                  className="py-2 px-3 border text-blue-900 font-semibold text-center sticky top-0 z-50 bg-gray-100 w-[125px] border-b-2 border-b-blue-400"
+                  style={{ left: 260 + 180 }} // 440 = 260 + 180
+                  title="Contador regressivo de aulas restantes para alocar nesta disciplina"
                 >
-                  Aulas
+                  <div className="leading-tight">
+                    <div>Aulas</div>
+                    <div className="text-[10px] font-normal text-slate-500">saldo restante</div>
+                  </div>
                 </th>
 
                 {/* Colunas das turmas (1A…1T, 2A…2Q, etc.) */}
@@ -2361,143 +2566,317 @@ export default function Modulacao() {
                   </td>
                 </tr>
               ) : (
-                professoresTabela.map((prof) => {
+                professoresTabela.map((prof, idxLinha) => {
                   const r =
                     resumoAulas[prof.rowKey] || {
                       total: Number(prof.aulas) || 0,
                       usadas: 0,
+                      usadasFgb: 0,
+                      aulasAgr: 0,
+                      detalhesAgr: [],
+                      turmasPoloSet: new Set(),
+                      turmasPoloNomesAgr: {},
                       restante: Number(prof.aulas) || 0,
                     };
 
+                  const ehAgrupamento = Boolean(prof.isAgrupamento || Number(r.aulasAgr) > 0);
+                  const ehLinhaSomenteAgrupamento = Boolean(
+                    ehAgrupamento && Number(r.usadasFgb || 0) === 0
+                  );
+                  const prevProf = idxLinha > 0 ? professoresTabela[idxLinha - 1] : null;
+                  const nextProf =
+                    idxLinha < professoresTabela.length - 1
+                      ? professoresTabela[idxLinha + 1]
+                      : null;
+                  const mesmoProfAnterior =
+                    prevProf && Number(prevProf.id) === Number(prof.id);
+                  const mesmoProfProximo =
+                    nextProf && Number(nextProf.id) === Number(prof.id);
+                  const temMultiplasLinhasProf = mesmoProfAnterior || mesmoProfProximo;
+                  const infoTurnoProf = resumoTurnoPorProfessor[Number(prof.id)] || null;
+                  const turnoProfCompleto =
+                    infoTurnoProf &&
+                    infoTurnoProf.meta > 0 &&
+                    infoTurnoProf.usadas === infoTurnoProf.meta;
+
+                  const cardsAgrCurto = (r.detalhesAgr || [])
+                    .map((d) => {
+                      const curto = resumirRotuloAgrupamento(
+                        d.agrupamento_nome,
+                        prof.disciplina_nome
+                      );
+                      return `${curto} (${d.aulas}h)`;
+                    })
+                    .join(" · ");
+                  const cardsAgrCompleto = (r.detalhesAgr || [])
+                    .map((d) => `${d.agrupamento_nome} (${d.aulas}h)`)
+                    .join(", ");
+
+                  const bgStickyCell = ehLinhaSomenteAgrupamento ? "bg-purple-50/40" : "bg-white";
+
                   return (
-                    <tr key={prof.rowKey}>
+                    <tr
+                      key={prof.rowKey}
+                      className={ehLinhaSomenteAgrupamento ? "bg-purple-50/15" : ""}
+                    >
                       {/* Professor */}
-                      <td className="py-2 px-4 border sticky left-0 z-20 bg-white w-[260px]">
-                        {prof.nome}
+                      <td
+                        className={`py-2 px-3.5 border sticky left-0 z-20 ${bgStickyCell} w-[260px] ${
+                          temMultiplasLinhasProf ? "border-l-4 border-l-indigo-500" : ""
+                        }`}
+                      >
+                        <div className="flex flex-col gap-0.5">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span
+                              className={`truncate ${
+                                mesmoProfAnterior
+                                  ? "text-xs font-semibold text-slate-500 pl-2"
+                                  : "text-sm font-bold text-slate-800"
+                              }`}
+                              title={prof.nome}
+                            >
+                              {mesmoProfAnterior ? `↳ ${prof.nome}` : prof.nome}
+                            </span>
+
+                            {!mesmoProfAnterior && infoTurnoProf && infoTurnoProf.meta > 0 && (
+                              <span
+                                className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border whitespace-nowrap tabular-nums ${
+                                  turnoProfCompleto
+                                    ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                    : "bg-indigo-50 text-indigo-800 border-indigo-200"
+                                }`}
+                                title={`Carga consolidada de ${prof.nome} no turno: ${infoTurnoProf.usadas}h alocadas de ${infoTurnoProf.meta}h planejadas (${infoTurnoProf.usadasReg}h regulares + ${infoTurnoProf.usadasAgr}h agrupamento)`}
+                              >
+                                {turnoProfCompleto
+                                  ? `✓ Turno: ${infoTurnoProf.usadas}h`
+                                  : `Turno: ${infoTurnoProf.usadas}/${infoTurnoProf.meta}h`}
+                              </span>
+                            )}
+                          </div>
+
+                          {!mesmoProfAnterior &&
+                            infoTurnoProf &&
+                            infoTurnoProf.usadasReg > 0 &&
+                            infoTurnoProf.usadasAgr > 0 && (
+                              <span className="text-[10px] text-slate-500 font-medium">
+                                {infoTurnoProf.usadasReg}h reg. + {infoTurnoProf.usadasAgr}h agrup. ={" "}
+                                <strong className="text-slate-700">
+                                  {infoTurnoProf.usadas}h
+                                </strong>
+                              </span>
+                            )}
+                        </div>
                       </td>
 
                       {/* Disciplina */}
                       <td
-                        className="py-2 px-4 border sticky z-20 bg-white w-[160px]"
+                        className={`py-2 px-3.5 border sticky z-20 ${bgStickyCell} w-[180px]`}
                         style={{ left: 260 }}
                       >
                         <div className="flex flex-col">
-                          <span className="font-medium text-slate-800">
+                          <span className="font-semibold text-xs text-slate-800 leading-snug">
                             {prof.disciplina_nome || "—"}
                           </span>
-                          {(prof.isAgrupamento || Number(r.aulasAgr) > 0) && (
-                            <span className="text-[10px] font-bold text-purple-700 bg-purple-50 px-1.5 py-0.2 rounded border border-purple-200 mt-0.5 w-fit tracking-tight">
+                          {ehAgrupamento && (
+                            <span className="text-[10px] font-bold text-purple-700 bg-purple-100/80 px-1.5 py-0.2 rounded border border-purple-200 mt-0.5 w-fit tracking-tight">
                               Turma de Agrupamento
                             </span>
                           )}
-                        </div>
-                      </td>
-
-                      {/* Aulas (restante dinâmico com comunicabilidade FGB + Eletivas) */}
-                      <td
-                        className="py-2 px-4 border text-center sticky z-20 bg-white w-[110px]"
-                        style={{ left: 260 + 160 }}
-                      >
-                        <div className="flex flex-col items-center justify-center">
-                          <span
-                            className={
-                              r.restante < 0
-                                ? "text-red-600 font-bold"
-                                : r.restante === 0
-                                ? "text-amber-600 font-bold"
-                                : "text-gray-900 font-semibold"
-                            }
-                            title={`Contrato: ${r.total} aulas | Regulares (FGB): ${r.usadasFgb ?? r.usadas} | Agrupamento (Eletivas/IFA): ${r.aulasAgr || 0} | Saldo: ${r.restante}`}
-                          >
-                            {r.restante}
-                          </span>
-                          {Number(r.aulasAgr) > 0 && (
+                          {cardsAgrCurto && (
                             <span
-                              className="text-[10px] font-bold text-purple-700 bg-purple-50 px-1.5 py-0.2 rounded border border-purple-200 mt-0.5 tracking-tight"
-                              title={`${r.aulasAgr} aula(s) alocadas em Turmas de Agrupamento / Eletivas`}
+                              className="text-[10px] text-purple-900/80 font-semibold mt-0.5 truncate"
+                              title={`Turmas de Agrupamento: ${cardsAgrCompleto}`}
                             >
-                              +{r.aulasAgr} eletiva
+                              {cardsAgrCurto}
                             </span>
                           )}
                         </div>
                       </td>
 
-                      {/* Turmas — checkboxes com lógica inteligente de carga */}
+                      {/* Aulas (Contador regressivo preservado + status explícito de conclusão) */}
+                      <td
+                        className={`py-2 px-2.5 border text-center sticky z-20 ${bgStickyCell} w-[125px]`}
+                        style={{ left: 260 + 180 }}
+                      >
+                        <div
+                          className="flex flex-col items-center justify-center leading-tight"
+                          title={`Meta desta disciplina: ${r.total}h | Alocadas: ${r.usadas}h (${r.usadasFgb ?? 0}h regulares + ${r.aulasAgr || 0}h agrupamento) | Saldo restante: ${r.restante}h`}
+                        >
+                          <span
+                            className={`text-sm tabular-nums ${
+                              r.restante < 0
+                                ? "text-red-600 font-extrabold"
+                                : r.restante === 0
+                                ? ehLinhaSomenteAgrupamento
+                                  ? "text-purple-700 font-extrabold"
+                                  : "text-emerald-700 font-extrabold"
+                                : "text-slate-900 font-extrabold"
+                            }`}
+                          >
+                            {r.restante}
+                          </span>
+
+                          {r.restante < 0 ? (
+                            <span className="text-[10px] font-extrabold text-red-700 bg-red-50 px-1.5 py-0.2 rounded border border-red-200 mt-0.5 whitespace-nowrap">
+                              Excesso +{Math.abs(r.restante)}h
+                            </span>
+                          ) : ehLinhaSomenteAgrupamento && r.restante === 0 ? (
+                            <span
+                              className="text-[10px] font-extrabold text-purple-800 bg-purple-100/90 px-1.5 py-0.2 rounded border border-purple-200 mt-0.5 whitespace-nowrap"
+                              title={
+                                cardsAgrCompleto
+                                  ? `100% alocado em Agrupamentos: ${cardsAgrCompleto}`
+                                  : `${r.aulasAgr}h alocadas em Turmas de Agrupamento`
+                              }
+                            >
+                              ✓ {r.aulasAgr}h Agrup.
+                            </span>
+                          ) : r.restante === 0 && r.total > 0 ? (
+                            <span className="text-[10px] font-extrabold text-emerald-800 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200 mt-0.5 whitespace-nowrap">
+                              ✓ Completo ({r.total}h)
+                            </span>
+                          ) : r.total > 0 ? (
+                            <span className="text-[10px] font-semibold text-slate-500 mt-0.5 whitespace-nowrap tabular-nums">
+                              {r.usadas}/{r.total}h aloc.
+                            </span>
+                          ) : null}
+                        </div>
+                      </td>
+
+                      {/* Turmas — checkboxes com travamento automático ao zerar saldo + indicador de Polo para agrupamentos */}
                       {turmasTurno.map((turma) => {
-                        // ── NOVO: inclui discId na verificação para não confundir disciplinas ──
                         const isChecked = alocacoes.some(
-                          (a) => a.profId === prof.id && a.turmaId === turma.id && a.discId === prof.disciplina_id
+                          (a) =>
+                            a.profId === prof.id &&
+                            a.turmaId === turma.id &&
+                            a.discId === prof.disciplina_id
                         );
-                        const disciplinaNaGrade = cargaPorTurmaDisc[turma.id]?.[prof.disciplina_id] != null;
+                        const disciplinaNaGrade =
+                          cargaPorTurmaDisc[turma.id]?.[prof.disciplina_id] != null;
                         const cargaTurma =
                           cargaPorTurmaDisc[turma.id]?.[prof.disciplina_id] ??
                           Number(cargaPorDisciplina[prof.disciplina_id]) ??
                           1;
                         const restanteAtual = r.restante;
-                        const ehAgrupamento = Boolean(prof.isAgrupamento || Number(r.aulasAgr) > 0);
                         const semSaldo = !isChecked && restanteAtual < cargaTurma;
-                        const bloqueado = !isChecked && (ehAgrupamento || !disciplinaNaGrade || semSaldo);
+                        const bloqueado =
+                          !isChecked && (ehAgrupamento || !disciplinaNaGrade || semSaldo);
+
+                        const participaPoloAgr =
+                          ehLinhaSomenteAgrupamento &&
+                          !isChecked &&
+                          r.turmasPoloSet &&
+                          r.turmasPoloSet.has(Number(turma.id));
+                        const nomesAgrPoloTurma =
+                          participaPoloAgr && r.turmasPoloNomesAgr?.[Number(turma.id)]
+                            ? r.turmasPoloNomesAgr[Number(turma.id)].join(", ")
+                            : "";
 
                         const tooltipBloqueio = ehAgrupamento
                           ? isChecked
-                            ? `Clique para desmarcar. Esta é uma Turma de Agrupamento, sua modulação correta é via aba Turmas de Agrupamento.`
-                            : `Esta disciplina refere-se a uma Turma de Agrupamento / Eletiva. A modulação de professores é realizada diretamente no módulo de Agrupamentos e contabilizada via badge roxo (+${r.aulasAgr || 1} eletiva), sem marcação em turmas regulares.`
+                            ? `Clique para desmarcar alocação legada. Esta disciplina é gerenciada em Turmas de Agrupamento.`
+                            : participaPoloAgr
+                            ? `${turma.turma || turma.nome} participa do bloco simultâneo deste agrupamento (${nomesAgrPoloTurma}).`
+                            : `Disciplina gerenciada em Turmas de Agrupamento (${cardsAgrCompleto || `${r.aulasAgr || 0}h`}).`
                           : !disciplinaNaGrade && !isChecked
                           ? `A turma ${turma.turma || turma.nome} não possui ${prof.disciplina_nome} na sua grade regular.`
                           : semSaldo
                           ? restanteAtual <= 0
-                            ? `${prof.nome} está 100% modulado(a) (${r.usadasFgb ?? 0}h regulares + ${r.aulasAgr ?? 0}h em agrupamento). Saldo restante: 0.`
-                            : `Insuficiente: esta turma consome ${cargaTurma} aula(s), mas restam apenas ${restanteAtual}`
-                          : `Total: ${r.total} • Usadas: ${r.usadas} • Restante: ${restanteAtual} • Esta turma: ${cargaTurma} aula(s)`;
+                            ? `${prof.nome} já completou 100% da carga desta disciplina (${r.total}h). Demais turmas bloqueadas automaticamente.`
+                            : `Saldo insuficiente: esta turma consome ${cargaTurma}h, mas restam apenas ${restanteAtual}h.`
+                          : `Meta: ${r.total}h • Alocadas: ${r.usadas}h • Restam: ${restanteAtual}h • Esta turma: ${cargaTurma}h`;
 
                         return (
                           <td
                             key={turma.id}
-                            className={`py-2 px-4 border transition-colors ${
-                              turma.regime === "semestral" ? "bg-purple-50/20 hover:bg-purple-100/30" : "hover:bg-blue-50/20"
+                            title={ehLinhaSomenteAgrupamento && !isChecked ? tooltipBloqueio : undefined}
+                            className={`py-2 px-2 border transition-colors ${
+                              participaPoloAgr
+                                ? "bg-purple-100/50"
+                                : turma.regime === "semestral"
+                                ? "bg-purple-50/20 hover:bg-purple-100/30"
+                                : "hover:bg-blue-50/20"
                             }`}
                           >
-                            <div className="flex justify-center">
-                              <input
-                                type="checkbox"
-                                title={tooltipBloqueio}
-                                checked={isChecked}
-                                disabled={bloqueado}
-                                style={bloqueado ? { cursor: "not-allowed", opacity: 0.25 } : {}}
-                                onChange={(e) => {
-                                  if (bloqueado && e.target.checked) return;
-                                  if (e.target.checked) {
-                                    if (restanteAtual < cargaTurma) return;
-                                    setAlocacoes((prev) => [
-                                      ...prev,
-                                      { profId: prof.id, turmaId: turma.id, discId: prof.disciplina_id, semestre: semestreSelecionado },
-                                    ]);
-                                  } else {
-                                    setAlocacoes((prev) =>
-                                      prev.filter(
-                                        (a) => !(a.profId === prof.id && a.turmaId === turma.id && a.discId === prof.disciplina_id)
-                                      )
-                                    );
-                                  }
-                                }}
-                              />
+                            <div className="flex justify-center items-center">
+                              {ehLinhaSomenteAgrupamento && !isChecked ? (
+                                participaPoloAgr ? (
+                                  <span
+                                    className="px-1.5 py-0.5 rounded-md bg-purple-600 text-white text-[9px] font-extrabold tracking-tight select-none shadow-2xs"
+                                    title={tooltipBloqueio}
+                                  >
+                                    POLO
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-300 text-xs select-none">—</span>
+                                )
+                              ) : (
+                                <input
+                                  type="checkbox"
+                                  title={tooltipBloqueio}
+                                  checked={isChecked}
+                                  disabled={bloqueado}
+                                  style={bloqueado ? { cursor: "not-allowed", opacity: 0.25 } : {}}
+                                  onChange={(e) => {
+                                    if (bloqueado && e.target.checked) return;
+                                    if (e.target.checked) {
+                                      if (restanteAtual < cargaTurma) return;
+                                      setAlocacoes((prev) => [
+                                        ...prev,
+                                        {
+                                          profId: prof.id,
+                                          turmaId: turma.id,
+                                          discId: prof.disciplina_id,
+                                          semestre: semestreSelecionado,
+                                        },
+                                      ]);
+                                    } else {
+                                      setAlocacoes((prev) =>
+                                        prev.filter(
+                                          (a) =>
+                                            !(
+                                              a.profId === prof.id &&
+                                              a.turmaId === turma.id &&
+                                              a.discId === prof.disciplina_id
+                                            )
+                                        )
+                                      );
+                                    }
+                                  }}
+                                />
+                              )}
                             </div>
                           </td>
                         );
                       })}
 
                       {/* Ações */}
-                      <td className="py-2 px-4 border text-center w-[150px] min-w-[150px] whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => abrirRemoverLinha(prof)}
-                          className="px-3 py-1 rounded border hover:bg-gray-50 disabled:opacity-50"
-                          title={`Remover ${prof.disciplina_nome} de ${prof.nome}`}
-                          disabled={removerOpen || removendo}
-                        >
-                          Remover
-                        </button>
-                    </td>
+                      <td className="py-2 px-3 border text-center w-[150px] min-w-[150px] whitespace-nowrap">
+                        {ehLinhaSomenteAgrupamento ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              navigate(
+                                `/secretaria/turmas?aba=agrupamentos&ano=${anoSelecionado}`
+                              )
+                            }
+                            className="px-2.5 py-1 rounded-lg border border-purple-200 bg-purple-50 text-purple-800 hover:bg-purple-100 text-xs font-bold transition cursor-pointer"
+                            title="Esta alocação vem de Turmas de Agrupamento. Clique para abrir e gerenciar."
+                          >
+                            Agrupamentos ↗
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => abrirRemoverLinha(prof)}
+                            className="px-3 py-1 rounded border hover:bg-gray-50 disabled:opacity-50 text-xs font-medium cursor-pointer"
+                            title={`Remover ${prof.disciplina_nome} de ${prof.nome}`}
+                            disabled={removerOpen || removendo}
+                          >
+                            Remover
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   );
                 })

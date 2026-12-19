@@ -1,6 +1,7 @@
 
 // src/features/secretaria/turmas/index.jsx
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   BuildingOffice2Icon,
   UserGroupIcon,
@@ -9,7 +10,17 @@ import ListaTurmas from "./ListaTurmas";
 import ListaAgrupamentos from "./agrupamentos/ListaAgrupamentos";
 
 export default function Turmas() {
-  const [abaAtiva, setAbaAtiva] = useState("regulares"); // "regulares" | "agrupamentos"
+  const [searchParams] = useSearchParams();
+  const abaQuery = searchParams.get("aba");
+  const anoQuery = Number(searchParams.get("ano")) || null;
+  const [abaAtiva, setAbaAtiva] = useState(
+    abaQuery === "agrupamentos" ? "agrupamentos" : "regulares"
+  ); // "regulares" | "agrupamentos"
+
+  useEffect(() => {
+    if (abaQuery === "agrupamentos") setAbaAtiva("agrupamentos");
+    else if (abaQuery === "regulares") setAbaAtiva("regulares");
+  }, [abaQuery]);
 
   return (
     <div className="p-6 space-y-6">
@@ -70,7 +81,7 @@ export default function Turmas() {
       {abaAtiva === "regulares" ? (
         <ListaTurmas />
       ) : (
-        <ListaAgrupamentos />
+        <ListaAgrupamentos anoInicial={anoQuery} />
       )}
     </div>
   );

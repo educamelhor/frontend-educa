@@ -858,6 +858,13 @@ export default function Modulacao() {
         }
       }
 
+      const turmasCobertasDiscSet = new Set(
+        (resumoAgrupamentos?.turmas_cobertas_por_disc?.[prof.disciplina_id] || [])
+          .map(Number)
+          .filter(Boolean)
+      );
+      for (const tid of turmasPoloSet) turmasCobertasDiscSet.add(tid);
+
       const usadasTotal = usadasFgb + aulasAgr;
       const vinculoEspecifico =
         aulasTotaisPorProfessor[prof.rowKey] ??
@@ -865,7 +872,7 @@ export default function Modulacao() {
       const baseMeta =
         vinculoEspecifico != null ? Number(vinculoEspecifico) || 0 : Number(prof.aulas) || 0;
       const total =
-        (prof.isAgrupamento || aulasAgr > 0) && usadasFgb === 0
+        prof.isAgrupamento || aulasAgr > 0
           ? Math.max(baseMeta, aulasAgr)
           : baseMeta;
 
@@ -876,6 +883,7 @@ export default function Modulacao() {
         aulasAgr,
         detalhesAgr,
         turmasPoloSet,
+        turmasCobertasDiscSet,
         turmasPoloNomesAgr,
         restante: total - usadasTotal,
         carga: Number(cargaPorDisciplina[prof.disciplina_id]) || 1,
@@ -941,11 +949,18 @@ export default function Modulacao() {
       const profIdNum = Number(removerAlvo.id);
       const discIdNum = Number(removerAlvo.disciplina_id);
       const rowKeyStr = String(removerAlvo.rowKey);
+      const temAgrupamentoAtivoNaLinha =
+        Number(resumoAgrupamentos?.por_prof_disc?.[rowKeyStr] ?? 0) > 0;
 
-      // 1) Oculta a linha e remove alocações do estado local IMEDIATAMENTE na UI
-      setLinhasOcultadasManual((prev) => new Set([...prev, rowKeyStr]));
-      setProfessoresTabela((arr) => arr.filter((p) => String(p.rowKey) !== rowKeyStr));
-      setAlocacoes((arr) => arr.filter((a) => !(Number(a.profId) === profIdNum && Number(a.discId) === discIdNum)));
+      // 1) Se for linha híbrida (possui agrupamento ativo), mantém a linha visível e limpa apenas as marcações regulares;
+      //    se for linha 100% regular, oculta a linha e remove alocações imediatamente.
+      if (!temAgrupamentoAtivoNaLinha) {
+        setLinhasOcultadasManual((prev) => new Set([...prev, rowKeyStr]));
+        setProfessoresTabela((arr) => arr.filter((p) => String(p.rowKey) !== rowKeyStr));
+      }
+      setAlocacoes((arr) =>
+        arr.filter((a) => !(Number(a.profId) === profIdNum && Number(a.discId) === discIdNum))
+      );
 
       // 2) Identifica turmas associadas a essa linha
       const turmasDoProf = alocacoes
@@ -2575,13 +2590,19 @@ export default function Modulacao() {
                       aulasAgr: 0,
                       detalhesAgr: [],
                       turmasPoloSet: new Set(),
+                      turmasCobertasDiscSet: new Set(),
                       turmasPoloNomesAgr: {},
                       restante: Number(prof.aulas) || 0,
                     };
 
                   const ehAgrupamento = Boolean(prof.isAgrupamento || Number(r.aulasAgr) > 0);
-                  const ehLinhaSomenteAgrupamento = Boolean(
-                    ehAgrupamento && Number(r.usadasFgb || 0) === 0
+                  const temEscopoRegular =
+                    !ehAgrupamento ||
+                    Number(r.total || 0) > Number(r.aulasAgr || 0) ||
+                    Number(r.usadasFgb || 0) > 0;
+                  const ehLinhaSomenteAgrupamento = Boolean(ehAgrupamento && !temEscopoRegular);
+                  const ehLinhaHibrida = Boolean(
+                    Number(r.aulasAgr) > 0 && temEscopoRegular
                   );
                   const prevProf = idxLinha > 0 ? professoresTabela[idxLinha - 1] : null;
                   const nextProf =
@@ -2677,17 +2698,24 @@ export default function Modulacao() {
                           <span className="font-semibold text-xs text-slate-800 leading-snug">
                             {prof.disciplina_nome || "—"}
                           </span>
-                          {ehAgrupamento && (
+                          {ehLinhaHibrida ? (
+                            <span
+                              className="text-[10px] font-extrabold text-indigo-800 bg-gradient-to-r from-indigo-50 to-purple-100 px-1.5 py-0.2 rounded border border-indigo-200 mt-0.5 w-fit tracking-tight"
+                              title="Modo Híbrido: combina turmas regulares (checkbox) e Turma(s) de Agrupamento na mesma disciplina oficial"
+                            >
+                              Híbrida: Reg. + Agrup.
+                            </span>
+                          ) : ehAgrupamento ? (
                             <span className="text-[10px] font-bold text-purple-700 bg-purple-100/80 px-1.5 py-0.2 rounded border border-purple-200 mt-0.5 w-fit tracking-tight">
                               Turma de Agrupamento
                             </span>
-                          )}
+                          ) : null}
                           {cardsAgrCurto && (
                             <span
                               className="text-[10px] text-purple-900/80 font-semibold mt-0.5 truncate"
                               title={`Turmas de Agrupamento: ${cardsAgrCompleto}`}
                             >
-                              {cardsAgrCurto}
+                              {ehLinhaHibrida ? `Agrup.: ${cardsAgrCurto}` : cardsAgrCurto}
                             </span>
                           )}
                         </div>
@@ -2732,19 +2760,29 @@ export default function Modulacao() {
                               ✓ {r.aulasAgr}h Agrup.
                             </span>
                           ) : r.restante === 0 && r.total > 0 ? (
-                            <span className="text-[10px] font-extrabold text-emerald-800 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200 mt-0.5 whitespace-nowrap">
-                              ✓ Completo ({r.total}h)
-                            </span>
+                            <div className="flex flex-col items-center">
+                              <span className="text-[10px] font-extrabold text-emerald-800 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200 mt-0.5 whitespace-nowrap">
+                                ✓ Completo ({r.total}h)
+                              </span>
+                              {ehLinhaHibrida && (
+                                <span className="text-[9.5px] font-semibold text-purple-800 mt-0.5 whitespace-nowrap tabular-nums">
+                                  {r.usadasFgb}h reg + {r.aulasAgr}h agr
+                                </span>
+                              )}
+                            </div>
                           ) : r.total > 0 ? (
                             <span className="text-[10px] font-semibold text-slate-500 mt-0.5 whitespace-nowrap tabular-nums">
-                              {r.usadas}/{r.total}h aloc.
+                              {ehLinhaHibrida
+                                ? `${r.usadasFgb}h reg + ${r.aulasAgr}h agr / ${r.total}h`
+                                : `${r.usadas}/${r.total}h aloc.`}
                             </span>
                           ) : null}
                         </div>
                       </td>
 
-                      {/* Turmas — checkboxes com travamento automático ao zerar saldo + indicador de Polo para agrupamentos */}
+                      {/* Turmas — Modo Híbrido: trava apenas colunas de Polo/Agrupamento e libera checkboxes regulares nas demais */}
                       {turmasTurno.map((turma) => {
+                        const tidNum = Number(turma.id);
                         const isChecked = alocacoes.some(
                           (a) =>
                             a.profId === prof.id &&
@@ -2758,58 +2796,87 @@ export default function Modulacao() {
                           Number(cargaPorDisciplina[prof.disciplina_id]) ??
                           1;
                         const restanteAtual = r.restante;
-                        const semSaldo = !isChecked && restanteAtual < cargaTurma;
-                        const bloqueado =
-                          !isChecked && (ehAgrupamento || !disciplinaNaGrade || semSaldo);
 
                         const participaPoloAgr =
-                          ehLinhaSomenteAgrupamento &&
                           !isChecked &&
-                          r.turmasPoloSet &&
-                          r.turmasPoloSet.has(Number(turma.id));
+                          Boolean(r.turmasPoloSet && r.turmasPoloSet.has(tidNum));
+                        const cobertaPorOutroAgrupamentoDisc =
+                          !isChecked &&
+                          !participaPoloAgr &&
+                          Boolean(
+                            (r.turmasCobertasDiscSet && r.turmasCobertasDiscSet.has(tidNum)) ||
+                              (resumoAgrupamentos?.turmas_cobertas_por_disc?.[
+                                prof.disciplina_id
+                              ] || []).some((x) => Number(x) === tidNum)
+                          );
+                        const turmaGerenciadaPorAgrupamento =
+                          participaPoloAgr || cobertaPorOutroAgrupamentoDisc;
+
+                        const semSaldo = !isChecked && restanteAtual < cargaTurma;
+                        const bloqueado =
+                          !isChecked &&
+                          (ehLinhaSomenteAgrupamento ||
+                            turmaGerenciadaPorAgrupamento ||
+                            !disciplinaNaGrade ||
+                            semSaldo);
+
                         const nomesAgrPoloTurma =
-                          participaPoloAgr && r.turmasPoloNomesAgr?.[Number(turma.id)]
-                            ? r.turmasPoloNomesAgr[Number(turma.id)].join(", ")
+                          participaPoloAgr && r.turmasPoloNomesAgr?.[tidNum]
+                            ? r.turmasPoloNomesAgr[tidNum].join(", ")
                             : "";
 
-                        const tooltipBloqueio = ehAgrupamento
-                          ? isChecked
-                            ? `Clique para desmarcar alocação legada. Esta disciplina é gerenciada em Turmas de Agrupamento.`
-                            : participaPoloAgr
-                            ? `${turma.turma || turma.nome} participa do bloco simultâneo deste agrupamento (${nomesAgrPoloTurma}).`
-                            : `Disciplina gerenciada em Turmas de Agrupamento (${cardsAgrCompleto || `${r.aulasAgr || 0}h`}).`
+                        const tooltipBloqueio = isChecked && turmaGerenciadaPorAgrupamento
+                          ? `Clique para desmarcar alocação regular duplicada. Esta turma já participa de Turma de Agrupamento.`
+                          : participaPoloAgr
+                          ? `${turma.turma || turma.nome} participa do bloco simultâneo deste docente (${nomesAgrPoloTurma}).`
+                          : cobertaPorOutroAgrupamentoDisc
+                          ? `${turma.turma || turma.nome} cursa ${prof.disciplina_nome} via Turma de Agrupamento (Polo Simultâneo), não como turma regular.`
+                          : ehLinhaSomenteAgrupamento
+                          ? `Carga deste docente em ${prof.disciplina_nome} é 100% de Turma de Agrupamento (${cardsAgrCompleto || `${r.aulasAgr || 0}h`}). Para somar turmas regulares na mesma disciplina, amplie o Vínculo do professor.`
                           : !disciplinaNaGrade && !isChecked
-                          ? `A turma ${turma.turma || turma.nome} não possui ${prof.disciplina_nome} na sua grade regular.`
+                          ? `A turma ${turma.turma || turma.nome} não possui ${prof.disciplina_nome} na sua Carga Horária.`
                           : semSaldo
                           ? restanteAtual <= 0
                             ? `${prof.nome} já completou 100% da carga desta disciplina (${r.total}h). Demais turmas bloqueadas automaticamente.`
                             : `Saldo insuficiente: esta turma consome ${cargaTurma}h, mas restam apenas ${restanteAtual}h.`
-                          : `Meta: ${r.total}h • Alocadas: ${r.usadas}h • Restam: ${restanteAtual}h • Esta turma: ${cargaTurma}h`;
+                          : `Meta: ${r.total}h • Alocadas: ${r.usadas}h (${r.usadasFgb}h reg + ${r.aulasAgr || 0}h agr) • Restam: ${restanteAtual}h • Esta turma: ${cargaTurma}h`;
 
                         return (
                           <td
                             key={turma.id}
-                            title={ehLinhaSomenteAgrupamento && !isChecked ? tooltipBloqueio : undefined}
+                            title={
+                              (ehLinhaSomenteAgrupamento || turmaGerenciadaPorAgrupamento) &&
+                              !isChecked
+                                ? tooltipBloqueio
+                                : undefined
+                            }
                             className={`py-2 px-2 border transition-colors ${
                               participaPoloAgr
                                 ? "bg-purple-100/50"
+                                : cobertaPorOutroAgrupamentoDisc
+                                ? "bg-purple-50/40"
                                 : turma.regime === "semestral"
                                 ? "bg-purple-50/20 hover:bg-purple-100/30"
                                 : "hover:bg-blue-50/20"
                             }`}
                           >
                             <div className="flex justify-center items-center">
-                              {ehLinhaSomenteAgrupamento && !isChecked ? (
-                                participaPoloAgr ? (
-                                  <span
-                                    className="px-1.5 py-0.5 rounded-md bg-purple-600 text-white text-[9px] font-extrabold tracking-tight select-none shadow-2xs"
-                                    title={tooltipBloqueio}
-                                  >
-                                    POLO
-                                  </span>
-                                ) : (
-                                  <span className="text-slate-300 text-xs select-none">—</span>
-                                )
+                              {!isChecked && participaPoloAgr ? (
+                                <span
+                                  className="px-1.5 py-0.5 rounded-md bg-purple-600 text-white text-[9px] font-extrabold tracking-tight select-none shadow-2xs"
+                                  title={tooltipBloqueio}
+                                >
+                                  POLO
+                                </span>
+                              ) : !isChecked && cobertaPorOutroAgrupamentoDisc ? (
+                                <span
+                                  className="px-1 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 text-[8.5px] font-extrabold tracking-tight select-none"
+                                  title={tooltipBloqueio}
+                                >
+                                  AGRUP.
+                                </span>
+                              ) : !isChecked && ehLinhaSomenteAgrupamento ? (
+                                <span className="text-slate-300 text-xs select-none">—</span>
                               ) : (
                                 <input
                                   type="checkbox"
@@ -2851,7 +2918,7 @@ export default function Modulacao() {
                       })}
 
                       {/* Ações */}
-                      <td className="py-2 px-3 border text-center w-[150px] min-w-[150px] whitespace-nowrap">
+                      <td className="py-2 px-2 border text-center w-[150px] min-w-[150px] whitespace-nowrap">
                         {ehLinhaSomenteAgrupamento ? (
                           <button
                             type="button"
@@ -2865,6 +2932,30 @@ export default function Modulacao() {
                           >
                             Agrupamentos ↗
                           </button>
+                        ) : ehLinhaHibrida ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                navigate(
+                                  `/secretaria/turmas?aba=agrupamentos&ano=${anoSelecionado}`
+                                )
+                              }
+                              className="px-2 py-1 rounded-lg border border-purple-200 bg-purple-50 text-purple-800 hover:bg-purple-100 text-[11px] font-bold transition cursor-pointer"
+                              title="Gerenciar parte de Agrupamento desta disciplina híbrida"
+                            >
+                              Agrup. ↗
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => abrirRemoverLinha(prof)}
+                              className="px-2 py-1 rounded-lg border hover:bg-gray-50 disabled:opacity-50 text-[11px] font-medium cursor-pointer"
+                              title={`Limpar turmas regulares de ${prof.disciplina_nome} (${prof.nome})`}
+                              disabled={removerOpen || removendo}
+                            >
+                              Limpar Reg.
+                            </button>
+                          </div>
                         ) : (
                           <button
                             type="button"

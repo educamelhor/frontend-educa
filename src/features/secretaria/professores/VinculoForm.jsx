@@ -120,6 +120,29 @@ export default function VinculoForm({ open, onClose, onSalvar, professor, anoLet
     [disciplinas, form.disciplina_id]
   );
 
+  // Detecta se o professor já possui horas alocadas em Turmas de Agrupamento para o (turno, disciplina, semestre) selecionado (Modo Híbrido)
+  const agrupamentoExistenteInfo = useMemo(() => {
+    const listaAgr = Array.isArray(professor?.agrupamentos_vinculos)
+      ? professor.agrupamentos_vinculos
+      : [];
+    if (!form.disciplina_id || listaAgr.length === 0) return null;
+    const turnoSel = norm(form.turno);
+    const semSel = Number(form.semestre) || 0;
+    const matches = listaAgr.filter((ag) => {
+      if (Number(ag.disciplina_id) !== Number(form.disciplina_id)) return false;
+      if (turnoSel && norm(ag.turno) && norm(ag.turno) !== turnoSel) return false;
+      const agSem = Number(ag.semestre) || 0;
+      return semSel === 0 || agSem === 0 || agSem === semSel;
+    });
+    if (matches.length === 0) return null;
+    const horasAgr = matches.reduce((acc, x) => acc + (Number(x.aulas) || 0), 0);
+    const nomes = matches
+      .map((x) => x.agrupamentos_nomes)
+      .filter(Boolean)
+      .join(", ");
+    return horasAgr > 0 ? { horasAgr, nomes } : null;
+  }, [professor, form.disciplina_id, form.turno, form.semestre]);
+
   useEffect(() => {
     if (!open) return;
     setForm({ turno: "", disciplina_id: "", aulas: 2, semestre: 0 });
@@ -255,7 +278,7 @@ export default function VinculoForm({ open, onClose, onSalvar, professor, anoLet
           </div>
 
           {/* Aulas */}
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700 ml-1">
               <AcademicCapIcon className="w-4 h-4 text-emerald-600" /> Carga horária semanal (aulas)
             </label>
@@ -267,6 +290,27 @@ export default function VinculoForm({ open, onClose, onSalvar, professor, anoLet
               className="w-full px-3 border outline-none h-11 rounded-xl shadow-sm border-gray-200 focus:ring-2 focus:ring-emerald-500 font-bold text-center text-emerald-700"
             />
             {erros.aulas && <p className="text-red-500 text-xs mt-1 ml-1 italic">{erros.aulas}</p>}
+
+            {agrupamentoExistenteInfo && (
+              <div className="p-3 rounded-xl bg-purple-50 border border-purple-200 text-xs text-purple-950 space-y-1">
+                <div className="font-extrabold text-purple-800">
+                  👥 Modo Híbrido (Turmas Regulares + Agrupamento na mesma disciplina)
+                </div>
+                <p className="text-[11px] text-purple-900 leading-snug">
+                  Este docente já possui <strong>{agrupamentoExistenteInfo.horasAgr}h</strong> em Turma(s) de Agrupamento
+                  {agrupamentoExistenteInfo.nomes ? ` (${agrupamentoExistenteInfo.nomes})` : ""}. Informe acima a{" "}
+                  <strong>carga total da disciplina no turno</strong> (regulares + {agrupamentoExistenteInfo.horasAgr}h do agrupamento).
+                </p>
+                <div className="text-[11px] font-bold text-indigo-900 bg-white/80 px-2.5 py-1 rounded-lg border border-purple-200">
+                  Divisão com {Number(form.aulas) || 0}h:{" "}
+                  <span className="text-emerald-700">
+                    {Math.max(0, (Number(form.aulas) || 0) - agrupamentoExistenteInfo.horasAgr)}h p/ turmas regulares
+                  </span>{" "}
+                  + <span className="text-purple-700">{agrupamentoExistenteInfo.horasAgr}h em Agrupamento</span> ={" "}
+                  <strong>{Math.max(Number(form.aulas) || 0, agrupamentoExistenteInfo.horasAgr)}h totais</strong>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Rodapé */}

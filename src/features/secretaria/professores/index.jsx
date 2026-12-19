@@ -220,10 +220,16 @@ export default function Professores() {
   };
 
   // ─────────────────────────────────────────────────────────────
-  // Busca/filtragem (inclui turno e disciplinas dos vínculos)
+  // Busca/filtragem (inclui turno e disciplinas dos vínculos regulares e turmas de agrupamento)
   const filteredProfessores = professores.filter((p) => {
     const termo = (searchTerm || "").toLowerCase();
-    const vinculosStr = (p.vinculos || []).map(v => `${v.turno} ${v.disciplina_nome}`).join(" ").toLowerCase();
+    const vinculosStr = [
+      ...(p.vinculos || []),
+      ...(p.agrupamentos_vinculos || []),
+    ]
+      .map((v) => `${v.turno} ${v.disciplina_nome} ${v.agrupamentos_nomes || ""}`)
+      .join(" ")
+      .toLowerCase();
     return (
       (p.cpf || "").toLowerCase().includes(termo) ||
       (p.nome || "").toLowerCase().includes(termo) ||

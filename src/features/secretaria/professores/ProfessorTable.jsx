@@ -69,6 +69,127 @@ function SemestreTag({ semestre }) {
   );
 }
 
+/**
+ * Calcula (ou reutiliza do backend) a carga semanal consolidada do professor
+ * somando vínculos regulares + turmas de agrupamento sem duplicar a mesma disciplina/turno
+ * e respeitando regime semestral (1º vs 2º semestre).
+ */
+function resolverResumoCargaProfessor(p) {
+  if (p?.resumo_carga && typeof p.resumo_carga.carga_total === "number") {
+    return p.resumo_carga;
+  }
+
+  const vinculos = Array.isArray(p?.vinculos) ? p.vinculos : [];
+  const agrupamentos = Array.isArray(p?.agrupamentos_vinculos) ? p.agrupamentos_vinculos : [];
+  const buckets = new Map();
+
+  const getBucket = (turnoRaw, discIdRaw, discNomeRaw) => {
+    const turnoKey = String(turnoRaw || "MATUTINO").trim().toUpperCase();
+    const discIdNum = Number(discIdRaw) || 0;
+    const discKey =
+      discIdNum > 0
+        ? `ID_${discIdNum}`
+        : `NM_${String(discNomeRaw || "SEM_DISC").trim().toUpperCase()}`;
+    const key = `${turnoKey}|${discKey}`;
+    if (!buckets.has(key)) {
+      buckets.set(key, {
+        turno: turnoKey,
+        disciplina_id: discIdNum || null,
+        disciplina_nome: discNomeRaw || "—",
+        vincAnual: 0,
+        vincSem1: 0,
+        vincSem2: 0,
+        agrAnual: 0,
+        agrSem1: 0,
+        agrSem2: 0,
+        agrupamentosItens: [],
+      });
+    }
+    return buckets.get(key);
+  };
+
+  for (const v of vinculos) {
+    if (!v || String(v.vinculo_status || "ativo").toLowerCase() === "inativo") continue;
+    const aulas = Math.max(0, Number(v.aulas) || 0);
+    const sem = Number(v.semestre) || 0;
+    const b = getBucket(v.turno, v.disciplina_id, v.disciplina_nome);
+    if (sem === 1) b.vincSem1 += aulas;
+    else if (sem === 2) b.vincSem2 += aulas;
+    else b.vincAnual += aulas;
+  }
+
+  for (const ag of agrupamentos) {
+    if (!ag) continue;
+    const aulas = Math.max(0, Number(ag.aulas) || 0);
+    if (aulas <= 0) continue;
+    const sem = Number(ag.semestre) || 0;
+    const b = getBucket(ag.turno, ag.disciplina_id, ag.disciplina_nome);
+    if (sem === 1) b.agrSem1 += aulas;
+    else if (sem === 2) b.agrSem2 += aulas;
+    else b.agrAnual += aulas;
+    b.agrupamentosItens.push(ag);
+  }
+
+  let totalSem1 = 0;
+  let totalSem2 = 0;
+  let vinculosSem1 = 0;
+  let vinculosSem2 = 0;
+  let agrExtrasSem1 = 0;
+  let agrExtrasSem2 = 0;
+  const agrupamentosExtrasVisuais = [];
+
+  for (const b of buckets.values()) {
+    const v1 = b.vincAnual + b.vincSem1;
+    const v2 = b.vincAnual + b.vincSem2;
+    const a1 = b.agrAnual + b.agrSem1;
+    const a2 = b.agrAnual + b.agrSem2;
+
+    totalSem1 += Math.max(v1, a1);
+    totalSem2 += Math.max(v2, a2);
+    vinculosSem1 += v1;
+    vinculosSem2 += v2;
+    agrExtrasSem1 += Math.max(0, a1 - v1);
+    agrExtrasSem2 += Math.max(0, a2 - v2);
+
+    const temVinculoRegular = b.vincAnual + b.vincSem1 + b.vincSem2 > 0;
+    if (!temVinculoRegular && b.agrupamentosItens.length > 0) {
+      for (const item of b.agrupamentosItens) {
+        agrupamentosExtrasVisuais.push({
+          ...item,
+          aulas_exibicao: Number(item.aulas) || 0,
+          is_excedente_parcial: false,
+        });
+      }
+    } else if (temVinculoRegular && Math.max(a1 - v1, a2 - v2) > 0) {
+      const excedente = Math.max(a1 - v1, a2 - v2);
+      const ref = b.agrupamentosItens[0] || {};
+      agrupamentosExtrasVisuais.push({
+        turno: b.turno,
+        semestre: ref.semestre ?? 0,
+        disciplina_id: b.disciplina_id,
+        disciplina_nome: b.disciplina_nome,
+        aulas: excedente,
+        aulas_exibicao: excedente,
+        agrupamentos_nomes: b.agrupamentosItens
+          .map((x) => x.agrupamentos_nomes)
+          .filter(Boolean)
+          .join(", "),
+        is_excedente_parcial: true,
+      });
+    }
+  }
+
+  return {
+    carga_total: Math.max(totalSem1, totalSem2),
+    carga_sem1: totalSem1,
+    carga_sem2: totalSem2,
+    carga_vinculos: Math.max(vinculosSem1, vinculosSem2),
+    carga_agrupamentos_extras: Math.max(agrExtrasSem1, agrExtrasSem2),
+    semestres_distintos: totalSem1 !== totalSem2 && totalSem1 > 0 && totalSem2 > 0,
+    agrupamentos_extras_visuais: agrupamentosExtrasVisuais,
+  };
+}
+
 // ─────────────────────────────────────────────────────────────
 export default function ProfessorTable({
   professores = [],
@@ -112,8 +233,35 @@ export default function ProfessorTable({
     <div className="grid grid-cols-1 gap-3 mt-4">
       {professores.map((p) => {
         const vinculos = p.vinculos || [];
+        const resumoCarga = resolverResumoCargaProfessor(p);
+        const agrupamentosExtras = resumoCarga.agrupamentos_extras_visuais || [];
+        const tagsCombinadas = [
+          ...vinculos.map((v) => ({ tipoTag: "vinculo", data: v })),
+          ...agrupamentosExtras.map((ag, idx) => ({
+            tipoTag: "agrupamento",
+            data: ag,
+            key: `agr-${ag.turno}-${ag.semestre}-${ag.disciplina_id ?? idx}`,
+          })),
+        ];
         const isInativo = p.status === "inativo";
         const isExpanded = expanded.has(p.id);
+
+        const partesTooltipCarga = [];
+        if (resumoCarga.carga_vinculos > 0) {
+          partesTooltipCarga.push(`Vínculos regulares: ${resumoCarga.carga_vinculos}h`);
+        }
+        if (resumoCarga.carga_agrupamentos_extras > 0) {
+          partesTooltipCarga.push(
+            `Turmas de Agrupamento: +${resumoCarga.carga_agrupamentos_extras}h`
+          );
+        }
+        const tooltipCarga = resumoCarga.semestres_distintos
+          ? `Carga semanal por semestre — 1º Sem: ${resumoCarga.carga_sem1}h · 2º Sem: ${resumoCarga.carga_sem2}h${
+              partesTooltipCarga.length ? ` (${partesTooltipCarga.join(" | ")})` : ""
+            }`
+          : partesTooltipCarga.length > 0
+          ? `Carga semanal total: ${resumoCarga.carga_total}h (${partesTooltipCarga.join(" + ")})`
+          : "Nenhuma carga vinculada neste ano letivo";
 
         return (
           <div
@@ -157,39 +305,71 @@ export default function ProfessorTable({
                   {p.cpf ? formatarCPF(p.cpf) : "Sem CPF vinculado (clique no lápis para nomear titular)"}
                 </p>
 
-                {/* Vínculos como tags (até 3 visíveis, resto recolhido) */}
+                {/* Vínculos regulares + Turmas de Agrupamento como tags (até 3 visíveis, resto recolhido) */}
                 <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
-                  {vinculos.length === 0 ? (
+                  {tagsCombinadas.length === 0 ? (
                     <span className="text-xs text-gray-400 italic">Sem vínculos</span>
                   ) : (
                     <>
-                      {(isExpanded ? vinculos : vinculos.slice(0, 3)).map((v) => (
-                        <div key={v.id ?? `${v.turno}-${v.disciplina_id}`} className="flex items-center gap-1 bg-blue-50 border border-blue-100 rounded-lg px-2 py-0.5 group">
-                          <TurnoTag turno={v.turno} />
-                          <SemestreTag semestre={v.semestre} />
-                          <span className="text-[11px] font-semibold text-blue-700 truncate max-w-[120px]">
-                            {(v.disciplina_nome || "—").toUpperCase()}
-                          </span>
-                          {v.aulas > 0 && (
-                            <span className="text-[10px] text-blue-400">· {v.aulas}h</span>
-                          )}
-                          {onRemoverVinculo && v.id && (
-                            <button
-                              title="Remover vínculo"
-                              onClick={() => onRemoverVinculo(p.id, v.id)}
-                              className="opacity-0 group-hover:opacity-100 transition-opacity text-red-400 hover:text-red-600 ml-0.5"
+                      {(isExpanded ? tagsCombinadas : tagsCombinadas.slice(0, 3)).map((item) => {
+                        if (item.tipoTag === "agrupamento") {
+                          const ag = item.data;
+                          const horasAg = Number(ag.aulas_exibicao ?? ag.aulas) || 0;
+                          const titleAgr = ag.agrupamentos_nomes
+                            ? `Modulado em Turma(s) de Agrupamento: ${ag.agrupamentos_nomes}`
+                            : "Carga modulada via Turmas de Agrupamento";
+                          return (
+                            <div
+                              key={item.key}
+                              title={titleAgr}
+                              className="flex items-center gap-1 bg-purple-50 border border-purple-200 rounded-lg px-2 py-0.5"
                             >
-                              <XCircleIcon className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                      {vinculos.length > 3 && (
+                              <TurnoTag turno={ag.turno} />
+                              <SemestreTag semestre={ag.semestre} />
+                              <span className="text-[11px] font-semibold text-purple-800 truncate max-w-[140px]">
+                                {(ag.disciplina_nome || "AGRUPAMENTO").toUpperCase()}
+                              </span>
+                              {horasAg > 0 && (
+                                <span className="text-[10px] font-bold text-purple-700">
+                                  · {ag.is_excedente_parcial ? `+${horasAg}h` : `${horasAg}h`}
+                                </span>
+                              )}
+                              <span className="text-[9px] font-extrabold px-1 py-0.2 rounded bg-purple-200/70 text-purple-900 uppercase">
+                                Agrup.
+                              </span>
+                            </div>
+                          );
+                        }
+
+                        const v = item.data;
+                        return (
+                          <div key={v.id ?? `${v.turno}-${v.disciplina_id}`} className="flex items-center gap-1 bg-blue-50 border border-blue-100 rounded-lg px-2 py-0.5 group">
+                            <TurnoTag turno={v.turno} />
+                            <SemestreTag semestre={v.semestre} />
+                            <span className="text-[11px] font-semibold text-blue-700 truncate max-w-[130px]">
+                              {(v.disciplina_nome || "—").toUpperCase()}
+                            </span>
+                            {v.aulas > 0 && (
+                              <span className="text-[10px] font-bold text-blue-600">· {v.aulas}h</span>
+                            )}
+                            {onRemoverVinculo && v.id && (
+                              <button
+                                title="Remover vínculo"
+                                onClick={() => onRemoverVinculo(p.id, v.id)}
+                                className="opacity-0 group-hover:opacity-100 transition-opacity text-red-400 hover:text-red-600 ml-0.5"
+                              >
+                                <XCircleIcon className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                      {tagsCombinadas.length > 3 && (
                         <button
                           onClick={() => toggleExpand(p.id)}
                           className="text-[11px] text-blue-500 hover:text-blue-700 font-bold transition-colors"
                         >
-                          {isExpanded ? "▲ menos" : `+${vinculos.length - 3} mais`}
+                          {isExpanded ? "▲ menos" : `+${tagsCombinadas.length - 3} mais`}
                         </button>
                       )}
                     </>
@@ -199,6 +379,25 @@ export default function ProfessorTable({
 
               {/* Ações */}
               <div className="flex items-center gap-1.5 flex-shrink-0">
+                {/* Badge Somatório de Carga Total (Vínculos + Agrupamentos) */}
+                <span
+                  title={tooltipCarga}
+                  className={`inline-flex items-center gap-1 font-extrabold text-xs px-2.5 py-1.5 rounded-xl border tabular-nums select-none ${
+                    resumoCarga.carga_total === 0
+                      ? "bg-slate-50 text-slate-400 border-slate-200"
+                      : resumoCarga.carga_agrupamentos_extras > 0
+                      ? "bg-purple-50 text-purple-800 border-purple-200"
+                      : "bg-indigo-50 text-indigo-800 border-indigo-200"
+                  }`}
+                >
+                  <span>
+                    Carga total ={" "}
+                    {resumoCarga.semestres_distintos
+                      ? `${resumoCarga.carga_sem1}/${resumoCarga.carga_sem2}`
+                      : resumoCarga.carga_total}
+                  </span>
+                </span>
+
                 {/* + Vínculo */}
                 {onAdicionarVinculo && !isInativo && (
                   <button

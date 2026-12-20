@@ -560,6 +560,7 @@ function buildPeriodosPorDia(grade, diasPadrao = [1, 2, 3, 4, 5], maxPeriodosPad
 export default function GerarHorarioPage({
   config,
   turnoInicial,
+  modoGuiado = false,
   onAtualizarConfig,
   onAbrirReconfiguracao,
   onIrParaCenarios,
@@ -1848,10 +1849,10 @@ export default function GerarHorarioPage({
           <span style={{ fontSize: 22 }}>⚡</span>
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: "#1e3a5f" }}>
+              <h2 style={{ margin: 0, fontSize: 16.5, fontWeight: 700, color: "#1e3a5f" }}>
                 Gerar Horário
               </h2>
-              <BadgeVigenciaHorario config={config} variant="inline" showSubtext={false} />
+              {!modoGuiado && <BadgeVigenciaHorario config={config} variant="inline" showSubtext={false} />}
               {resultado && !rodando && (
                 <span style={{
                   fontSize: 11,
@@ -1943,25 +1944,27 @@ export default function GerarHorarioPage({
             </select>
           </div>
 
-          {/* Seletor de turno */}
-          <div style={{ display: "flex", gap: 0, borderRadius: 8, overflow: "hidden", border: "1px solid #e2e8f0" }}>
-            {turnos.map(t => (
-              <button
-                key={t}
-                disabled={rodando}
-                onClick={() => setTurno(t)}
-                style={{
-                  padding: "8px 16px", border: "none", cursor: rodando ? "not-allowed" : "pointer",
-                  background: turno === t ? "#2563eb" : "#fff",
-                  color:      turno === t ? "#fff"    : "#64748b",
-                  fontWeight: 700, fontSize: 12, textTransform: "uppercase",
-                  letterSpacing: 0.5, transition: "all 0.18s",
-                }}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
+          {/* Seletor de turno (exibido apenas fora do modo guiado) */}
+          {!modoGuiado && (
+            <div style={{ display: "flex", gap: 0, borderRadius: 8, overflow: "hidden", border: "1px solid #e2e8f0" }}>
+              {turnos.map(t => (
+                <button
+                  key={t}
+                  disabled={rodando}
+                  onClick={() => setTurno(t)}
+                  style={{
+                    padding: "8px 16px", border: "none", cursor: rodando ? "not-allowed" : "pointer",
+                    background: turno === t ? "#2563eb" : "#fff",
+                    color:      turno === t ? "#fff"    : "#64748b",
+                    fontWeight: 700, fontSize: 12, textTransform: "uppercase",
+                    letterSpacing: 0.5, transition: "all 0.18s",
+                  }}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Botão principal: Gerar / Recalcular */}
           <button

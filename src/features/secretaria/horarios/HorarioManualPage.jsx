@@ -738,12 +738,18 @@ function SlotTurmaCombobox({
 }
 
 // ── Componente Principal da Página ──────────────────────────────
-export default function HorarioManualPage({ config, turnoInicial }) {
+export default function HorarioManualPage({ config, turnoInicial, modoGuiado = false }) {
   const turnos           = config?.turnos      || ["matutino", "vespertino"];
   const diasLetivos      = config?.dias_semana || [1, 2, 3, 4, 5];
   const periodosPorTurno = config?.periodos    || { matutino: 5, vespertino: 5 };
 
   const [turno, setTurno]             = useState(turnoInicial || turnos[0] || "matutino");
+
+  useEffect(() => {
+    if (turnoInicial && turnoInicial !== turno) {
+      setTurno(turnoInicial);
+    }
+  }, [turnoInicial]); // eslint-disable-line react-hooks/exhaustive-deps
   const [professores, setProfessores] = useState([]);
   const [turmasTurno, setTurmasTurno] = useState([]);
   const [disciplinas, setDisciplinas] = useState([]);
@@ -1444,10 +1450,10 @@ export default function HorarioManualPage({ config, turnoInicial }) {
           <span style={{ fontSize: 20 }}>✍️</span>
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: "#1e3a5f" }}>
+              <h2 style={{ margin: 0, fontSize: 16.5, fontWeight: 700, color: "#1e3a5f" }}>
                 Horário Manual dos Professores
               </h2>
-              <BadgeVigenciaHorario config={config} variant="inline" showSubtext={false} />
+              {!modoGuiado && <BadgeVigenciaHorario config={config} variant="inline" showSubtext={false} />}
             </div>
             <div style={{ fontSize: 11, color: "#64748b", fontWeight: 500 }}>
               Espelha o último horário salvo • Ajuste aulas manualmente ou clique em <b>📌 Fixar Horário</b> para blindar o professor no Solver
@@ -1456,24 +1462,26 @@ export default function HorarioManualPage({ config, turnoInicial }) {
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          {/* Seletor de turno */}
-          <div style={{ display: "flex", gap: 0, borderRadius: 8, overflow: "hidden", border: "1px solid #e2e8f0" }}>
-            {turnos.map(t => (
-              <button
-                key={t}
-                onClick={() => setTurno(t)}
-                style={{
-                  padding: "8px 18px", border: "none", cursor: "pointer",
-                  background: turno === t ? "#2563eb" : "#fff",
-                  color:      turno === t ? "#fff"    : "#64748b",
-                  fontWeight: 700, fontSize: 12, textTransform: "uppercase",
-                  letterSpacing: 0.5, transition: "all 0.18s",
-                }}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
+          {/* Seletor de turno (exibido apenas fora do modo guiado) */}
+          {!modoGuiado && (
+            <div style={{ display: "flex", gap: 0, borderRadius: 8, overflow: "hidden", border: "1px solid #e2e8f0" }}>
+              {turnos.map(t => (
+                <button
+                  key={t}
+                  onClick={() => setTurno(t)}
+                  style={{
+                    padding: "8px 18px", border: "none", cursor: "pointer",
+                    background: turno === t ? "#2563eb" : "#fff",
+                    color:      turno === t ? "#fff"    : "#64748b",
+                    fontWeight: 700, fontSize: 12, textTransform: "uppercase",
+                    letterSpacing: 0.5, transition: "all 0.18s",
+                  }}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Central de Impressão e Exportação PDF em Lote (Todos os Professores / Turmas / Mural) */}
           <button

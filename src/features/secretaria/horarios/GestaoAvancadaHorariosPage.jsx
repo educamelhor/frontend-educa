@@ -141,6 +141,7 @@ function buildPeriodosSimples(diasSemana = [1, 2, 3, 4, 5], periodosPorDia = 6) 
 export default function GestaoAvancadaHorariosPage({
   config,
   turnoInicial,
+  modoGuiado = false,
   subAbaInicial = "comparar",
   onIrParaGerar,
 }) {
@@ -675,10 +676,10 @@ export default function GestaoAvancadaHorariosPage({
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <span style={{ fontSize: 22 }}>🗂️</span>
-            <h2 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: "#0f172a" }}>
+            <h2 style={{ margin: 0, fontSize: 16.5, fontWeight: 800, color: "#0f172a" }}>
               Cenários A-B-C, Qualidade Pedagógica & Substituições
             </h2>
-            <BadgeVigenciaHorario config={config} variant="inline" showSubtext={false} />
+            {!modoGuiado && <BadgeVigenciaHorario config={config} variant="inline" showSubtext={false} />}
           </div>
           <p style={{ margin: "4px 0 0", fontSize: 12, color: "#64748b", fontWeight: 500 }}>
             Simule alternativas de grade sem sobrescrever o horário oficial, compare ergonomia docente e substitua professores preservando 100% dos diários.
@@ -686,29 +687,31 @@ export default function GestaoAvancadaHorariosPage({
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          {/* Seletor de Turno */}
-          <div style={{ display: "flex", borderRadius: 8, overflow: "hidden", border: "1px solid #cbd5e1" }}>
-            {turnos.map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setTurno(t)}
-                style={{
-                  padding: "8px 15px",
-                  border: "none",
-                  cursor: "pointer",
-                  background: turno === t ? "#1e40af" : "#fff",
-                  color: turno === t ? "#fff" : "#475569",
-                  fontWeight: 700,
-                  fontSize: 12,
-                  textTransform: "uppercase",
-                  letterSpacing: 0.4,
-                }}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
+          {/* Seletor de Turno (exibido apenas fora do modo guiado) */}
+          {!modoGuiado && (
+            <div style={{ display: "flex", borderRadius: 8, overflow: "hidden", border: "1px solid #cbd5e1" }}>
+              {turnos.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setTurno(t)}
+                  style={{
+                    padding: "8px 15px",
+                    border: "none",
+                    cursor: "pointer",
+                    background: turno === t ? "#1e40af" : "#fff",
+                    color: turno === t ? "#fff" : "#475569",
+                    fontWeight: 700,
+                    fontSize: 12,
+                    textTransform: "uppercase",
+                    letterSpacing: 0.4,
+                  }}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          )}
 
           <button
             type="button"

@@ -34,12 +34,24 @@ function proxStatus(s) {
 }
 
 // ── Componente principal ───────────────────────────────────────
-export default function DisponibilidadePage({ config, turnoInicial, highlightProfId = null }) {
+export default function DisponibilidadePage({
+  config,
+  turnoInicial,
+  modoGuiado = false,
+  highlightProfId = null,
+  onAvancarDiagnostico = null,
+}) {
   const turnos           = config?.turnos      || ["matutino", "vespertino"];
   const diasLetivos      = config?.dias_semana || [1, 2, 3, 4, 5];
   const periodosPorTurno = config?.periodos    || { matutino: 5, vespertino: 5 };
 
   const [turno, setTurno]             = useState(turnoInicial || turnos[0] || "matutino");
+
+  useEffect(() => {
+    if (turnoInicial && turnoInicial !== turno) {
+      setTurno(turnoInicial);
+    }
+  }, [turnoInicial]); // eslint-disable-line react-hooks/exhaustive-deps
   const [professores, setProfessores] = useState([]);
   const [profSel, setProfSel]         = useState(null);   // professor selecionado
   const [grid, setGrid]               = useState({});     // { profId: { dia: { ordem: status } } }
@@ -341,36 +353,45 @@ export default function DisponibilidadePage({ config, turnoInicial, highlightPro
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <span style={{ fontSize: 20 }}>📅</span>
-            <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: "#1e3a5f" }}>
-              Disponibilidade dos Professores
-            </h2>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 16.5, fontWeight: 700, color: "#1e3a5f" }}>
+                Disponibilidade dos Professores
+              </h2>
+              {modoGuiado && (
+                <div style={{ fontSize: 11.5, color: "#64748b", fontWeight: 500 }}>
+                  Clique nos horários para alternar entre Livre (verde), Evitar (laranja) e Excluir (vermelho)
+                </div>
+              )}
+            </div>
           </div>
-          <BadgeVigenciaHorario config={config} variant="inline" />
+          {!modoGuiado && <BadgeVigenciaHorario config={config} variant="inline" />}
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          {/* Seletor de turno */}
-          <div style={{ display: "flex", gap: 0, borderRadius: 8, overflow: "hidden", border: "1px solid #e2e8f0" }}>
-            {turnos.map(t => (
-              <button key={t} onClick={() => setTurno(t)} style={{
-                padding: "8px 18px", border: "none", cursor: "pointer",
-                background: turno === t ? "#2563eb" : "#fff",
-                color:      turno === t ? "#fff"    : "#64748b",
-                fontWeight: 700, fontSize: 12, textTransform: "uppercase",
-                letterSpacing: 0.5, transition: "all 0.18s",
-              }}>
-                {t}
-              </button>
-            ))}
-          </div>
+          {/* Seletor de turno (exibido apenas fora do modo guiado) */}
+          {!modoGuiado && (
+            <div style={{ display: "flex", gap: 0, borderRadius: 8, overflow: "hidden", border: "1px solid #e2e8f0" }}>
+              {turnos.map(t => (
+                <button key={t} onClick={() => setTurno(t)} style={{
+                  padding: "8px 18px", border: "none", cursor: "pointer",
+                  background: turno === t ? "#2563eb" : "#fff",
+                  color:      turno === t ? "#fff"    : "#64748b",
+                  fontWeight: 700, fontSize: 12, textTransform: "uppercase",
+                  letterSpacing: 0.5, transition: "all 0.18s",
+                }}>
+                  {t}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Limpar Tudo */}
           <button onClick={() => setShowModalLimpar(true)} disabled={salvando} title="Apaga todas as marcações e inicializa todos os professores como Livre" style={{
-            padding: "8px 18px", borderRadius: 8,
+            padding: "8px 16px", borderRadius: 8,
             border: "1px solid #fca5a5",
             background: salvando ? "#e2e8f0" : "#fff1f2",
             color: salvando ? "#94a3b8" : "#dc2626",
-            fontWeight: 700, fontSize: 13,
+            fontWeight: 700, fontSize: 12.5,
             cursor: salvando ? "not-allowed" : "pointer",
             transition: "all 0.18s",
           }}
@@ -382,14 +403,42 @@ export default function DisponibilidadePage({ config, turnoInicial, highlightPro
 
           {/* Salvar */}
           <button onClick={salvarTudo} disabled={salvando || !temDirty} style={{
-            padding: "8px 20px", borderRadius: 8, border: "none",
+            padding: "8px 18px", borderRadius: 8, border: "none",
             background: temDirty ? "#2563eb" : "#e2e8f0",
             color: temDirty ? "#fff" : "#94a3b8",
-            fontWeight: 700, fontSize: 13, cursor: temDirty ? "pointer" : "not-allowed",
+            fontWeight: 700, fontSize: 12.5, cursor: temDirty ? "pointer" : "not-allowed",
             transition: "all 0.18s",
           }}>
             {salvando ? "Salvando…" : "💾 Salvar Tudo"}
           </button>
+
+          {/* Avanço Guiado para Etapa 2 (Diagnóstico) */}
+          {typeof onAvancarDiagnostico === "function" && (
+            <button
+              type="button"
+              onClick={() => {
+                if (temDirty) {
+                  setMsg("⚠️ Salve as alterações de disponibilidade antes de avançar para o Diagnóstico.");
+                  return;
+                }
+                onAvancarDiagnostico();
+              }}
+              style={{
+                padding: "8px 16px",
+                borderRadius: 8,
+                border: "1px solid #cbd5e1",
+                background: temDirty ? "#f8fafc" : "#0f172a",
+                color: temDirty ? "#64748b" : "#ffffff",
+                fontWeight: 700,
+                fontSize: 12.5,
+                cursor: "pointer",
+                transition: "all 0.18s",
+              }}
+              title="Seguir para a Etapa 2: Diagnóstico de Prontidão"
+            >
+              Diagnóstico →
+            </button>
+          )}
         </div>
 
         {msg && (

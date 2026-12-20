@@ -55,6 +55,7 @@ export default function Sidebar({ isOpen, onClose }) {
   const [openGabaritoPed, setOpenGabaritoPed] = useState(false);
   const [openEscolasSub, setOpenEscolasSub] = useState(true);
   const [openRegionaisSub, setOpenRegionaisSub] = useState(true);
+  const [openBaseStandalone, setOpenBaseStandalone] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -303,6 +304,9 @@ export default function Sidebar({ isOpen, onClose }) {
     const p = location.pathname;
     if (p.startsWith('/secretaria')) {
       setOpenGroup('secretaria');
+      if (!p.startsWith('/secretaria/horarios')) {
+        setOpenBaseStandalone(true);
+      }
     }
     else if (p.startsWith('/disciplinar') && !/^\/(disciplinar\/(regimentos|manual|suporte))/.test(p)) setOpenGroup('disciplinar');
     else if (p.startsWith('/pedagogico')) {
@@ -902,10 +906,24 @@ export default function Sidebar({ isOpen, onClose }) {
             </div>
 
             <Link
+              to="/secretaria/horarios"
+              className={getMainLinkClasses('/secretaria/horarios')}
+              style={{
+                marginBottom: 6,
+                background: isActive('/secretaria/horarios')
+                  ? 'linear-gradient(90deg, rgba(99,102,241,0.38), transparent)'
+                  : 'rgba(255,255,255,0.07)',
+              }}
+            >
+              <ClockIcon className="h-5 w-5 mr-2 text-cyan-300" />
+              <span className="flex-1 text-left font-extrabold">Painel de Horários</span>
+            </Link>
+
+            <Link
               to="/horarios/setup"
               className={getMainLinkClasses('/horarios/setup')}
               style={{
-                marginBottom: 4,
+                marginBottom: 6,
                 background: isActive('/horarios/setup')
                   ? 'linear-gradient(90deg, rgba(245,158,11,0.25), transparent)'
                   : undefined,
@@ -915,50 +933,64 @@ export default function Sidebar({ isOpen, onClose }) {
               <span className="flex-1 text-left font-bold">Setup Rápido BNCC</span>
             </Link>
 
-            <Link to="/secretaria/etapas" className={getMainLinkClasses('/secretaria/etapas')} style={{ marginBottom: 2 }}>
-              <TableCellsIcon className="h-5 w-5 mr-2" />
-              <span className="flex-1 text-left">1. Etapas</span>
-            </Link>
-
-            <Link to="/secretaria/disciplinas" className={getMainLinkClasses('/secretaria/disciplinas')} style={{ marginBottom: 2 }}>
-              <BookOpenIcon className="h-5 w-5 mr-2" />
-              <span className="flex-1 text-left">2. Disciplinas</span>
-            </Link>
-
-            <Link to="/secretaria/turmas" className={getMainLinkClasses('/secretaria/turmas')} style={{ marginBottom: 2 }}>
-              <AcademicCapIcon className="h-5 w-5 mr-2" />
-              <span className="flex-1 text-left">3. Turmas & Eletivas</span>
-            </Link>
-
-            <Link to="/secretaria/cargas-horarias" className={getMainLinkClasses('/secretaria/cargas-horarias')} style={{ marginBottom: 2 }}>
-              <ClipboardDocumentListIcon className="h-5 w-5 mr-2" />
-              <span className="flex-1 text-left">4. Cargas Horárias</span>
-            </Link>
-
-            <Link to="/secretaria/professores" className={getMainLinkClasses('/secretaria/professores')} style={{ marginBottom: 2 }}>
-              <UsersIcon className="h-5 w-5 mr-2" />
-              <span className="flex-1 text-left">5. Professores & Vagas</span>
-            </Link>
-
-            <Link to="/secretaria/modulacao" className={getMainLinkClasses('/secretaria/modulacao')} style={{ marginBottom: 2 }}>
-              <WrenchIcon className="h-5 w-5 mr-2" />
-              <span className="flex-1 text-left">6. Modulação</span>
-            </Link>
-
-            <Link
-              to="/secretaria/horarios"
-              className={getMainLinkClasses('/secretaria/horarios')}
+            <button
+              type="button"
+              onClick={() => setOpenBaseStandalone((v) => !v)}
+              className="flex items-center w-full py-2 px-3 rounded hover:bg-blue-700 transition"
               style={{
-                marginTop: 4,
-                marginBottom: 8,
-                background: isActive('/secretaria/horarios')
-                  ? 'linear-gradient(90deg, rgba(99,102,241,0.35), transparent)'
-                  : 'rgba(255,255,255,0.06)',
+                marginBottom: 4,
+                background: openBaseStandalone ? 'rgba(255,255,255,0.06)' : undefined,
               }}
             >
-              <ClockIcon className="h-5 w-5 mr-2 text-cyan-300" />
-              <span className="flex-1 text-left font-extrabold">7. Gerador de Horários</span>
-            </Link>
+              <TableCellsIcon className="h-5 w-5 mr-2 text-blue-200" />
+              <span className="flex-1 text-left font-semibold">Cadastros da Base</span>
+              {openBaseStandalone ? (
+                <ChevronDownIcon className="h-4 w-4" />
+              ) : (
+                <ChevronRightIcon className="h-4 w-4" />
+              )}
+            </button>
+
+            {openBaseStandalone && (
+              <ul className="ml-2 mb-2 space-y-0.5">
+                <li>
+                  <Link to="/secretaria/etapas" className={getSubmenuLinkClasses('/secretaria/etapas')}>
+                    <TableCellsIcon className="h-4 w-4 mr-2" />
+                    <span className="flex-1 text-left text-sm">1. Etapas</span>
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/secretaria/disciplinas" className={getSubmenuLinkClasses('/secretaria/disciplinas')}>
+                    <BookOpenIcon className="h-4 w-4 mr-2" />
+                    <span className="flex-1 text-left text-sm">2. Disciplinas</span>
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/secretaria/turmas" className={getSubmenuLinkClasses('/secretaria/turmas')}>
+                    <AcademicCapIcon className="h-4 w-4 mr-2" />
+                    <span className="flex-1 text-left text-sm">3. Turmas & Eletivas</span>
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/secretaria/cargas-horarias" className={getSubmenuLinkClasses('/secretaria/cargas-horarias')}>
+                    <ClipboardDocumentListIcon className="h-4 w-4 mr-2" />
+                    <span className="flex-1 text-left text-sm">4. Cargas Horárias</span>
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/secretaria/professores" className={getSubmenuLinkClasses('/secretaria/professores')}>
+                    <UsersIcon className="h-4 w-4 mr-2" />
+                    <span className="flex-1 text-left text-sm">5. Professores & Vagas</span>
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/secretaria/modulacao" className={getSubmenuLinkClasses('/secretaria/modulacao')}>
+                    <WrenchIcon className="h-4 w-4 mr-2" />
+                    <span className="flex-1 text-left text-sm">6. Modulação</span>
+                  </Link>
+                </li>
+              </ul>
+            )}
 
             <Link
               to="/horarios/assinatura"

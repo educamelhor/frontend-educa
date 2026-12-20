@@ -614,10 +614,28 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
 // ─── Página Principal ─────────────────────────────────────────────────────────
 const TURNOS = ["Matutino", "Vespertino", "Noturno"];
 
-export default function DiagnosticoPreGeracaoPage({ config, onIrParaDisponibilidade, onIrParaGerar }) {
-  const [abaAtiva, setAbaAtiva] = useState("Matutino");
+function capitalizarTurno(t) {
+  const s = String(t || "").trim().toLowerCase();
+  if (!s) return "Matutino";
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+export default function DiagnosticoPreGeracaoPage({
+  config,
+  turnoInicial = null,
+  modoGuiado = false,
+  onIrParaDisponibilidade,
+  onIrParaGerar,
+}) {
+  const [abaAtiva, setAbaAtiva] = useState(() => capitalizarTurno(turnoInicial || "Matutino"));
   const [turnos, setTurnos] = useState(TURNOS);
   const vigencia = resolverVigenciaFrontend(config);
+
+  useEffect(() => {
+    if (turnoInicial) {
+      setAbaAtiva(capitalizarTurno(turnoInicial));
+    }
+  }, [turnoInicial]);
 
   // Opcional: buscar turnos reais da API para o ano letivo selecionado
   useEffect(() => {
@@ -629,45 +647,48 @@ export default function DiagnosticoPreGeracaoPage({ config, onIrParaDisponibilid
           ).filter(Boolean);
           if (nomes.length > 0) {
             setTurnos(nomes);
-            setAbaAtiva(nomes[0]);
+            if (!turnoInicial) {
+              setAbaAtiva(nomes[0]);
+            }
           }
         }
       })
       .catch(() => {}); // fallback para TURNOS padrão
-  }, [vigencia.ano_letivo]);
+  }, [vigencia.ano_letivo, turnoInicial]);
 
   return (
     <div className="p-6 bg-slate-50 min-h-screen">
       {/* Cabeçalho */}
-      <div className="mb-6">
+      <div className="mb-5">
         <div className="flex items-center gap-3 flex-wrap">
-          <h1 className="text-2xl font-bold text-slate-800">
-            🔍 Diagnóstico Pré-Geração de Horários
+          <h1 className="text-xl font-bold text-slate-800">
+            🔍 Diagnóstico de Prontidão do Turno
           </h1>
-          <BadgeVigenciaHorario config={config} variant="inline" />
+          {!modoGuiado && <BadgeVigenciaHorario config={config} variant="inline" />}
         </div>
-        <p className="text-sm text-slate-500 mt-1">
-          Verifique a prontidão de cada turno antes de gerar o quadro de horários.
-          O sistema bloqueia a geração quando o <strong>Índice de Prontidão for inferior a 50%</strong>.
+        <p className="text-xs text-slate-500 mt-1">
+          Confirme se cargas, professores e disponibilidades fecham matematicamente antes de rodar o motor (mínimo de <strong>50%</strong> de prontidão).
         </p>
       </div>
 
-      {/* Abas por Turno */}
-      <div className="flex gap-2 mb-6 flex-wrap">
-        {turnos.map((t) => (
-          <button
-            key={t}
-            onClick={() => setAbaAtiva(t)}
-            className={`px-5 py-2 rounded-xl font-semibold text-sm transition-all border ${
-              abaAtiva === t
-                ? "bg-blue-600 text-white border-blue-600 shadow-md"
-                : "bg-white text-slate-600 border-slate-200 hover:border-blue-300 hover:text-blue-600"
-            }`}
-          >
-            {t}
-          </button>
-        ))}
-      </div>
+      {/* Abas por Turno (exibidas apenas fora do modo guiado) */}
+      {!modoGuiado && (
+        <div className="flex gap-2 mb-6 flex-wrap">
+          {turnos.map((t) => (
+            <button
+              key={t}
+              onClick={() => setAbaAtiva(t)}
+              className={`px-5 py-2 rounded-xl font-semibold text-sm transition-all border ${
+                abaAtiva === t
+                  ? "bg-blue-600 text-white border-blue-600 shadow-md"
+                  : "bg-white text-slate-600 border-slate-200 hover:border-blue-300 hover:text-blue-600"
+              }`}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Conteúdo da aba */}
       <DiagnosticoTurno 

@@ -2923,6 +2923,7 @@ export default function GerarHorarioPage({
                                 config?.horarios_por_turno?.[String(turno || "").toLowerCase()]
                               )}
                               maps={{ disciplinaById: nomesDisciplinas, professorById: nomesProfessores }}
+                              dispoIndex={dispoIndex}
                               layoutMode="dias-colunas"
                               interativo={true}
                               selecao={selecao}
@@ -2954,6 +2955,7 @@ export default function GerarHorarioPage({
                       const isProfAtivo = selecao && Number(selecao.professor_id) === Number(profId);
                       let totalAlocadasProf = 0;
                       let totalFixasProf = 0;
+                      let totalConflitosDispoProf = 0;
                       for (const diaKey of diasPadrao) {
                         const row = grade?.[diaKey] || grade?.[String(diaKey)] || {};
                         for (let ord = 1; ord <= periodosPadrao; ord++) {
@@ -2961,6 +2963,9 @@ export default function GerarHorarioPage({
                           if (cell && (cell.turma_id || cell.disciplina_id)) {
                             totalAlocadasProf++;
                             if (cell.locked) totalFixasProf++;
+                            if (dispoIndex.get(`${Number(profId)}|${Number(diaKey)}|${Number(ord)}`) === "indisponivel") {
+                              totalConflitosDispoProf++;
+                            }
                           }
                         }
                       }
@@ -2973,18 +2978,28 @@ export default function GerarHorarioPage({
                           key={profId}
                           style={{
                             background: "#fff",
-                            border: isProfAtivo ? "2px solid #2563eb" : "1px solid #e2e8f0",
+                            border: isProfAtivo
+                              ? "2px solid #2563eb"
+                              : totalConflitosDispoProf > 0
+                                ? "2px solid #ef4444"
+                                : "1px solid #e2e8f0",
                             borderRadius: 12,
                             overflow: "hidden",
                             boxShadow: isProfAtivo
                               ? "0 4px 20px rgba(37,99,235,0.15)"
-                              : "0 1px 3px rgba(0,0,0,0.06)",
+                              : totalConflitosDispoProf > 0
+                                ? "0 4px 16px rgba(239,68,68,0.14)"
+                                : "0 1px 3px rgba(0,0,0,0.06)",
                           }}
                         >
                           <div style={{
                             padding: "10px 16px",
                             borderBottom: "1px solid #e2e8f0",
-                            background: isProfAtivo ? "#eff6ff" : "#f8fafc",
+                            background: isProfAtivo
+                              ? "#eff6ff"
+                              : totalConflitosDispoProf > 0
+                                ? "#fef2f2"
+                                : "#f8fafc",
                             fontWeight: 700,
                             fontSize: 14,
                             color: "#1e3a5f",
@@ -3024,6 +3039,22 @@ export default function GerarHorarioPage({
                                   }}
                                 >
                                   📌 {todasFixasProf ? `FIXADO (${totalFixasProf}/${totalAlocadasProf})` : `${totalFixasProf} fixa(s)`}
+                                </span>
+                              )}
+                              {totalConflitosDispoProf > 0 && (
+                                <span
+                                  style={{
+                                    fontSize: 10.5,
+                                    fontWeight: 800,
+                                    padding: "2px 10px",
+                                    borderRadius: 999,
+                                    background: "#dc2626",
+                                    color: "#fff",
+                                    border: "1px solid #b91c1c",
+                                  }}
+                                  title="A disponibilidade deste professor foi alterada após este rascunho. Clique em '⚡ Gerar Novamente' para realocar."
+                                >
+                                  ⛔ {totalConflitosDispoProf} em horário EXCLUÍDO (clique em ⚡ Gerar Novamente)
                                 </span>
                               )}
                             </div>
@@ -3076,6 +3107,7 @@ export default function GerarHorarioPage({
                                 config?.horarios_por_turno?.[String(turno || "").toLowerCase()]
                               )}
                               maps={{ disciplinaById: nomesDisciplinas, turmaById: nomesTurmas }}
+                              dispoIndex={dispoIndex}
                               layoutMode="dias-colunas"
                               interativo={true}
                               selecao={selecao}

@@ -12,6 +12,7 @@ export default function GradeProfessor({
   resultado,
   periodosPorDia,
   maps = {},
+  dispoIndex = null,
   layoutMode,
   interativo = false,
   selecao = null,
@@ -165,6 +166,21 @@ export default function GradeProfessor({
         }
       }
 
+      const dispoVazio =
+        dispoIndex instanceof Map
+          ? dispoIndex.get(`${Number(professor.id)}|${Number(dia)}|${Number(ordem)}`)
+          : null;
+      if (dispoVazio === "indisponivel") {
+        return (
+          <div
+            title="Horário marcado como EXCLUIR na Disponibilidade deste professor"
+            className="rounded-lg py-1.5 px-1 text-center border border-dashed border-red-200 bg-red-50/50 text-red-400 text-[10px] font-semibold select-none"
+          >
+            🚫 Bloqueado
+          </div>
+        );
+      }
+
       return <div className="text-gray-300 text-xs py-2 text-center select-none">—</div>;
     }
 
@@ -196,12 +212,25 @@ export default function GradeProfessor({
     const { bg, text, ring } = corDisciplina(discId);
     const isLocked = Boolean(slot.locked);
     const isBlocoSimultaneo = Boolean(turmasUnidasIds || slot.bloco_simultaneo_id || slot.permitir_turmas_unidas);
+    const dispoStatus =
+      dispoIndex instanceof Map
+        ? dispoIndex.get(`${Number(professor.id)}|${Number(dia)}|${Number(ordem)}`)
+        : null;
+    const isViolacaoIndispo = dispoStatus === "indisponivel";
 
     const isSelectedOrigin =
       selecaoNesteProf &&
       Number(selecao.dia) === Number(dia) &&
       Number(selecao.ordem) === Number(ordem) &&
       Number(selecao.turmaId) === Number(turmaId);
+
+    const cellBg = isViolacaoIndispo && !isSelectedOrigin ? "bg-red-50" : bg;
+    const cellText = isViolacaoIndispo && !isSelectedOrigin ? "text-red-900" : text;
+    const cellRing = isViolacaoIndispo && !isSelectedOrigin
+      ? "ring-2 ring-red-500 shadow-sm"
+      : isLocked
+        ? "ring-2 ring-amber-500/90 shadow-sm"
+        : `ring-1 ${ring}`;
 
     let extraClasses = interativo
       ? "cursor-pointer hover:ring-2 hover:ring-blue-400 transition-all group"
@@ -218,6 +247,15 @@ export default function GradeProfessor({
         </div>
       );
       tooltipText = "Clique novamente para cancelar a seleção";
+    } else if (isViolacaoIndispo) {
+      statusBadge = (
+        <div className="text-[9px] font-extrabold uppercase tracking-wider text-white bg-red-600 rounded px-1.5 py-0.5 mb-0.5 inline-block shadow-sm">
+          {isLocked ? "⛔ Fixo em Excluído" : "⛔ Excluído • Regerar"}
+        </div>
+      );
+      tooltipText = isLocked
+        ? `⛔ ATENÇÃO: ${turmaNomeFull} (${discNome}) está FIXADA (📌) em um horário marcado como EXCLUIR na Disponibilidade deste professor.`
+        : `⛔ RASCUNHO DEFASADO: ${turmaNomeFull} (${discNome}) está em horário marcado como EXCLUIR na Disponibilidade. Clique em "⚡ Gerar Novamente" para realocar.`;
     } else if (interativo) {
       tooltipText += " — Clique para mover para outro horário livre do professor";
     }
@@ -234,7 +272,7 @@ export default function GradeProfessor({
             slot,
           })
         }
-        className={`relative rounded-xl px-2 py-1.5 text-center ${bg} ${text} ${isLocked ? "ring-2 ring-amber-500/90 shadow-sm" : `ring-1 ${ring}`} shadow-[inset_0_0_0_1px_rgba(255,255,255,0.6)] ${extraClasses}`}
+        className={`relative rounded-xl px-2 py-1.5 text-center ${cellBg} ${cellText} ${cellRing} shadow-[inset_0_0_0_1px_rgba(255,255,255,0.6)] ${extraClasses}`}
         title={tooltipText}
       >
         {(isLocked || (interativo && !selecaoNesteProf)) && (

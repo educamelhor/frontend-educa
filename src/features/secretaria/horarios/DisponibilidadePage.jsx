@@ -208,6 +208,7 @@ export default function DisponibilidadePage({ config, turnoInicial, highlightPro
     setSalvando(true);
     setMsg("");
     let erros = 0;
+    const profsComErro = {};
     for (const profId of ids) {
       for (const d of dias) {
         const periodos = [];
@@ -223,13 +224,20 @@ export default function DisponibilidadePage({ config, turnoInicial, highlightPro
             status_padrao: "livre",
             periodos,
           });
-        } catch { erros++; }
+        } catch {
+          erros++;
+          profsComErro[profId] = true;
+        }
       }
     }
     setSalvando(false);
-    setDirty({});
-    setMsg(erros > 0 ? `⚠️ ${erros} erros ao salvar.` : "✅ Salvo com sucesso!");
-    setTimeout(() => setMsg(""), 3000);
+    setDirty(profsComErro);
+    if (erros > 0) {
+      setMsg(`⚠️ Falha ao salvar ${erros} registro(s). O botão "Salvar Tudo" permanece ativo para nova tentativa.`);
+    } else {
+      setMsg("✅ Salvo com sucesso!");
+      setTimeout(() => setMsg(""), 3000);
+    }
   }
 
   // ── Limpar Tudo ───────────────────────────────────────────────
@@ -260,6 +268,7 @@ export default function DisponibilidadePage({ config, turnoInicial, highlightPro
     setMsg("🧹 Limpando e salvando todos os professores…");
     let erros = 0;
     let salvos = 0;
+    const profsComErro = {};
     for (const p of professores) {
       for (const d of dias) {
         const periodos = [];
@@ -274,16 +283,21 @@ export default function DisponibilidadePage({ config, turnoInicial, highlightPro
             periodos,
           });
           salvos++;
-        } catch { erros++; }
+        } catch {
+          erros++;
+          profsComErro[p.id] = true;
+        }
       }
     }
     setSalvando(false);
-    setDirty({});
+    setDirty(profsComErro);
     const msg = erros > 0
-      ? `⚠️ Concluído com ${erros} erros. ${salvos} registros salvos.`
+      ? `⚠️ Concluído com ${erros} erro(s) (${salvos} registros salvos). Clique em "Salvar Tudo" para reenviar os pendentes.`
       : `✅ ${total} professores inicializados como Livre!`;
     setMsg(msg);
-    setTimeout(() => setMsg(""), 4000);
+    if (erros === 0) {
+      setTimeout(() => setMsg(""), 4000);
+    }
   }
 
   // ── Helpers ───────────────────────────────────────────────────

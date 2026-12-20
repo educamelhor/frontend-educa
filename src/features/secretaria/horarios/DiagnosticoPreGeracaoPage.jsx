@@ -12,6 +12,9 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../../../services/api";
 import BadgeVigenciaHorario, { resolverVigenciaFrontend } from "./BadgeVigenciaHorario";
+import { auditarImpossibilidadeMatematicaLocal } from "./solverEngine";
+
+const DIAS_LABEL_DIAG = { 1: "Segunda-feira", 2: "Terça-feira", 3: "Quarta-feira", 4: "Quinta-feira", 5: "Sexta-feira", 6: "Sábado" };
 
 // ─── Paleta por severidade ───────────────────────────────────────────────────
 const SEV = {
@@ -242,6 +245,7 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
   const [turmasDiscRaw, setTurmasDiscRaw] = useState(null);
   const [modTurno, setModTurno] = useState(null);
   const [agrResumo, setAgrResumo] = useState(null);
+  const [solverPl, setSolverPl] = useState(null);
   const [loadC, setLoadC] = useState(true);
   const [loadD, setLoadD] = useState(true);
   const [loadT, setLoadT] = useState(true);
@@ -262,6 +266,11 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
       api.get("/api/modulacao/diagnostico/disponibilidade", { params: { turno, semestre, ano: anoParam } })
         .then(({ data }) => { if (!cancelled) { setDisponib(data); setLoadD(false); } })
         .catch(() => { if (!cancelled) { setDisponib(null); setLoadD(false); } });
+
+      // Payload matemático completo do turno para auditoria antecipada (Teorema de Hall + Polos × 30/30)
+      api.get("/api/grade/solver-payload", { params: { turno, semestre, ano: anoParam } })
+        .then(({ data }) => { if (!cancelled) setSolverPl(data?.payload || null); })
+        .catch(() => { if (!cancelled) setSolverPl(null); });
 
       // Turmas descobertas + cruzamento com Modulação do semestre e Agrupamentos (IFA/Eletivas)
       Promise.all([
@@ -410,6 +419,26 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
     disponib?.conflitos_polos_simultaneos ||
     disponib?.etapa3_resumo?.conflitos_polos_simultaneos ||
     [];
+
+  const auditoriaMatematica = React.useMemo(() => {
+    if (!solverPl) return null;
+    try {
+      const aud = auditarImpossibilidadeMatematicaLocal(solverPl);
+      const tMap = {};
+      for (const t of solverPl.turmas || []) tMap[t.id] = t.nome || `Turma ${t.id}`;
+      const pMap = {};
+      for (const p of solverPl.professores || []) pMap[p.id] = p.apelido || p.nome || `Prof ${p.id}`;
+      for (const m of solverPl.modulacao || []) {
+        if (m.professor_id && m.professor_nome && !pMap[m.professor_id]) {
+          pMap[m.professor_id] = m.professor_nome;
+        }
+      }
+      return { ...aud, tMap, pMap, periodosPorDia: Number(solverPl.periodos_por_dia) || 6 };
+    } catch {
+      return null;
+    }
+  }, [solverPl]);
+
   const podereGerar =
     score !== null && score >= 50 && conflitosPolosSimultaneos.length === 0;
 
@@ -495,6 +524,63 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
                 {cp.mensagem}
               </li>
             ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Auditoria Matemática Antecipada (Teorema de Hall Coletivo + Modulação 30/30 × Polo Simultâneo) */}
+      {auditoriaMatematica?.impossibilidades_hard?.length > 0 && (
+        <div className="bg-rose-50 rounded-2xl border-2 border-rose-300 p-4 text-xs text-rose-950 space-y-2 shadow-sm">
+          <div className="font-extrabold text-sm text-rose-800 flex items-center gap-2">
+            <span>🔎</span>
+            <span>Auditoria Matemática Urânia+ — Bloqueios Rígidos que Impedem Fechar 100%</span>
+          </div>
+          <p className="text-rose-800 leading-relaxed">
+            Você ainda pode gerar um rascunho parcial, mas matematicamente o horário <strong>não fechará 100%</strong> enquanto os pontos abaixo persistirem:
+          </p>
+          <ul className="list-disc pl-5 space-y-1.5 leading-relaxed">
+            {auditoriaMatematica.impossibilidades_hard.map((imp, idx) => {
+              const { tMap, pMap, periodosPorDia } = auditoriaMatematica;
+              if (imp.tipo === "CONFLITO_MODULACAO_POLO_SIMULTANEO") {
+                const pNome = pMap[imp.professor_id] || `Prof ${imp.professor_id}`;
+                const turmasTxt = (imp.turmas_professor_no_polo || []).map((id) => tMap[id] || `Turma ${id}`).join(", ");
+                const poloTxt = (imp.bloco_nomes || []).join(" + ") || "Polo Simultâneo";
+                return (
+                  <li key={`pre-mp-${idx}`}>
+                    <strong>Conflito Modulação × Polo ({pNome}):</strong> possui <strong>{imp.aulas_exigidas} aulas</strong> ({imp.slots_disponiveis} horários livres), mas suas turmas ({turmasTxt}) ficam todas ocupadas durante as <strong>{imp.aulas_polo} aula(s)</strong> de <strong>{poloTxt}</strong> (máximo possível: <strong>{imp.maximo_possivel_com_polo} aulas</strong> • faltam <strong>{imp.deficit}</strong>). <strong>Solução:</strong> permute na Modulação pelo menos 1 turma de {pNome} com uma turma de fora desse Polo.
+                  </li>
+                );
+              }
+              if (imp.tipo === "GARGALO_COLETIVO_HALL") {
+                const dNome = DIAS_LABEL_DIAG[imp.dia] || `Dia ${imp.dia}`;
+                const perTxt = imp.periodos?.length === periodosPorDia
+                  ? `1º ao ${periodosPorDia}º horário`
+                  : `${(imp.periodos || []).map((p) => `${p}º`).join(", ")} horário`;
+                const profsBlq = (imp.professores_bloqueados_excluir || []).map((id) => pMap[id] || `Prof ${id}`).join(", ");
+                return (
+                  <li key={`pre-hall-${idx}`}>
+                    <strong>Falta Coletiva de Professores na {dNome} ({perTxt}):</strong> <strong>{imp.turmas_exigidas_simultaneas} turmas</strong> precisam de aula ao mesmo tempo, mas só há <strong>{imp.professores_disponiveis} professores disponíveis</strong> (faltam <strong>{imp.deficit_por_horario} por horário</strong>).{profsBlq ? ` Marcados com Excluir na ${dNome}: ${profsBlq}.` : ""}
+                  </li>
+                );
+              }
+              if (imp.tipo === "POLO_SEM_JANELA_COMUM") {
+                const profsBlq = (imp.professores_bloqueados || []).map((id) => pMap[id] || `Prof ${id}`).join(", ");
+                return (
+                  <li key={`pre-polo-${idx}`}>
+                    <strong>Polo sem janela comum ({imp.bloco_nome}):</strong> exige <strong>{imp.aulas_exigidas} horários simultâneos</strong>, mas só há <strong>{imp.janelas_comuns_livres}</strong> livres para todos os professores.{profsBlq ? ` Com bloqueios: ${profsBlq}.` : ""}
+                  </li>
+                );
+              }
+              if (imp.tipo === "DEFICIT_PROFESSOR_SLOTS") {
+                const pNome = pMap[imp.professor_id] || `Prof ${imp.professor_id}`;
+                return (
+                  <li key={`pre-def-${idx}`}>
+                    <strong>Déficit de disponibilidade ({pNome}):</strong> possui <strong>{imp.aulas_exigidas} aulas</strong> para apenas <strong>{imp.slots_disponiveis} horários livres</strong> (faltam <strong>{imp.deficit}</strong>).
+                  </li>
+                );
+              }
+              return null;
+            })}
           </ul>
         </div>
       )}

@@ -635,6 +635,9 @@ export default function GerarHorarioPage({
   // 🧠 Modal Premium de Viabilidade e Sugestões de Ajuste (Padrão Urânia+)
   const [showModalDiagnosticoUrania, setShowModalDiagnosticoUrania] = useState(false);
   const [aplicandoSugestoesUrania, setAplicandoSugestoesUrania] = useState(false);
+  const [showModalProtegerVersao100, setShowModalProtegerVersao100] = useState(false);
+  const [salvandoAntesDeRegerar, setSalvandoAntesDeRegerar] = useState(false);
+  const [versaoAnteriorProtegida, setVersaoAnteriorProtegida] = useState(null);
   const [sugestoesSelecionadas, setSugestoesSelecionadas] = useState({
     flexibilizar_obrigatorios: true,
     bloquear_recreio_pos_recreio: true,
@@ -739,6 +742,8 @@ export default function GerarHorarioPage({
     setUndoStack([]);
     setRedoStack([]);
     setTemAlteracoesNaoSalvas(false);
+    setVersaoAnteriorProtegida(null);
+    setShowModalProtegerVersao100(false);
     setSelecao(null);
     return true;
   }, []);
@@ -752,6 +757,8 @@ export default function GerarHorarioPage({
     setUndoStack([]);
     setRedoStack([]);
     setTemAlteracoesNaoSalvas(false);
+    setVersaoAnteriorProtegida(null);
+    setShowModalProtegerVersao100(false);
 
     try {
       const hoje = new Date();
@@ -857,6 +864,10 @@ export default function GerarHorarioPage({
     const tempoEfetivoMs = opts?.maxTimeMs ?? tempoMaximoMs;
     const respeitarManualEfetivo =
       opts?.respeitarHorarioManual !== undefined ? opts.respeitarHorarioManual : respeitarHorarioManual;
+    const forcarNovaVariacaoEfetivo =
+      opts?.forcarNovaVariacao !== undefined ? Boolean(opts.forcarNovaVariacao) : Boolean(resultado);
+    const gradeAnteriorRef =
+      opts?.gradeAnterior !== undefined ? opts.gradeAnterior : resultado?.grade_por_turma || null;
 
     setRodando(true);
     setErroSolver(null);
@@ -920,6 +931,8 @@ export default function GerarHorarioPage({
         const { promise, stop } = runSolverInWebWorker({
           payload: payloadData.payload,
           maxTimeMs: tempoEfetivoMs,
+          forcarNovaVariacao: forcarNovaVariacaoEfetivo,
+          gradeAnterior: gradeAnteriorRef,
           onProgress: (prog) => {
             setProgressoSolver(prog);
           },
@@ -989,6 +1002,125 @@ export default function GerarHorarioPage({
     } finally {
       stopWorkerRef.current = null;
       setRodando(false);
+    }
+  }
+
+  // ── Proteção de Versão 100% + Geração de Nova Combinação Inédita + Retorno em 1 Clique ──
+  function capturarSnapshotVersaoAtual(salvaNoBanco = false, slotsPreExtraidos = null) {
+    if (!resultado) return null;
+    const slotsSnap = slotsPreExtraidos || extrairSlotsDaGradeAtual();
+    const resultadoClone = JSON.parse(JSON.stringify(resultado));
+    if (salvaNoBanco) {
+      resultadoClone.origem_carregamento = resultado.origem_carregamento === "publicado" ? "publicado" : "rascunho";
+    }
+    return {
+      resultado: resultadoClone,
+      slots: slotsSnap,
+      salvaNoBanco,
+      horarioLabel: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+      alocadas: resultado?.metrics?.aulas_alocadas ?? 0,
+      demanda: resultado?.metrics?.aulas_demanda ?? 0,
+      paresGeminados: resultado?.metrics?.pares_geminados ?? 0,
+      janelasDocentes: resultado?.metrics?.janelas_docentes ?? 0,
+    };
+  }
+
+  function solicitarGeracaoHorario() {
+    if (rodando || carregandoInicial || turmas.length === 0) return;
+    if (!resultado) {
+      executarSolver({ forcarNovaVariacao: false, gradeAnterior: null });
+      return;
+    }
+    const aloc = Number(resultado?.metrics?.aulas_alocadas || 0);
+    const pend = Number(resultado?.metrics?.aulas_nao_alocadas ?? 0);
+    const fechou100 = aloc > 0 && pend === 0;
+
+    if (fechou100) {
+      setShowModalProtegerVersao100(true);
+      return;
+    }
+
+    executarSolver({
+      forcarNovaVariacao: true,
+      gradeAnterior: resultado?.grade_por_turma || null,
+    });
+  }
+
+  async function confirmarSalvarEGerarNovaVersao() {
+    if (!resultado) return;
+    const gradeRef = resultado.grade_por_turma || null;
+
+    // Caso 2 do usuário: a versão 100% atual já está salva no banco (Rascunho ou Publicado)
+    if (!temAlteracoesNaoSalvas) {
+      const snap = capturarSnapshotVersaoAtual(true);
+      setVersaoAnteriorProtegida(snap);
+      setShowModalProtegerVersao100(false);
+      await executarSolver({ forcarNovaVariacao: true, gradeAnterior: gradeRef });
+      return;
+    }
+
+    // Caso 1 do usuário: salva a versão 100% atual antes de gerar a nova combinação
+    setSalvandoAntesDeRegerar(true);
+    try {
+      const slots = extrairSlotsDaGradeAtual();
+      let salvaOk = false;
+      try {
+        await api.post("/api/grade/rascunho", {
+          turno: turno.toLowerCase(),
+          ano_letivo: vigencia.ano_letivo,
+          turma_ids: turmas.map((t) => t.id),
+          slots,
+        });
+        salvaOk = true;
+        setDadosRascunhoSalvo({ turno: turno.toLowerCase(), slots });
+        setTemAlteracoesNaoSalvas(false);
+        setPaywallMsg("");
+      } catch (errSave) {
+        console.warn("[Horários] Falha ao persistir rascunho no servidor, mantendo snapshot protegido na sessão:", errSave?.message);
+      }
+
+      const snap = capturarSnapshotVersaoAtual(salvaOk, slots);
+      setVersaoAnteriorProtegida(snap);
+      setShowModalProtegerVersao100(false);
+      await executarSolver({ forcarNovaVariacao: true, gradeAnterior: gradeRef });
+    } finally {
+      setSalvandoAntesDeRegerar(false);
+    }
+  }
+
+  function gerarNovaVersaoSemSalvarNoBanco() {
+    const gradeRef = resultado?.grade_por_turma || null;
+    setShowModalProtegerVersao100(false);
+    executarSolver({ forcarNovaVariacao: true, gradeAnterior: gradeRef });
+  }
+
+  async function restaurarVersaoAnteriorProtegida() {
+    if (!versaoAnteriorProtegida?.resultado) return;
+    const snap = versaoAnteriorProtegida;
+    setResultado(snap.resultado);
+    setUndoStack([]);
+    setRedoStack([]);
+    setSelecao(null);
+    setTemAlteracoesNaoSalvas(!snap.salvaNoBanco);
+    setVersaoAnteriorProtegida(null);
+    setMsgAcao(
+      snap.salvaNoBanco
+        ? `✅ Versão 100% anterior (${snap.horarioLabel}) restaurada em 1 clique!`
+        : `✅ Versão 100% anterior (${snap.horarioLabel}) restaurada na tela!`
+    );
+    setTimeout(() => setMsgAcao(""), 5500);
+
+    if (snap.salvaNoBanco && Array.isArray(snap.slots) && snap.slots.length > 0) {
+      try {
+        await api.post("/api/grade/rascunho", {
+          turno: turno.toLowerCase(),
+          ano_letivo: vigencia.ano_letivo,
+          turma_ids: turmas.map((t) => t.id),
+          slots: snap.slots,
+        });
+      } catch {
+        /* silencioso: snapshot já restaurado na tela */
+      }
     }
   }
 
@@ -1756,6 +1888,7 @@ export default function GerarHorarioPage({
         slots,
       });
       setTemAlteracoesNaoSalvas(false);
+      setVersaoAnteriorProtegida(null);
       setResultado((prev) => (prev ? { ...prev, origem_carregamento: "rascunho" } : prev));
       setPaywallMsg("");
       setMsgAcao("✅ Rascunho salvo com sucesso!");
@@ -1801,6 +1934,7 @@ export default function GerarHorarioPage({
         descricao: `Grade ${turno} (${vigencia.ano_letivo}) — publicada em ${new Date().toLocaleDateString("pt-BR")}`,
       });
       setTemAlteracoesNaoSalvas(false);
+      setVersaoAnteriorProtegida(null);
       setResultado((prev) => (prev ? { ...prev, origem_carregamento: "publicado" } : prev));
       setPaywallMsg("");
       setMsgAcao("🎉 Grade publicada com sucesso!");
@@ -2065,7 +2199,7 @@ export default function GerarHorarioPage({
 
           {/* Botão principal: Gerar / Recalcular */}
           <button
-            onClick={executarSolver}
+            onClick={solicitarGeracaoHorario}
             disabled={rodando || carregandoInicial || turmas.length === 0}
             style={{
               padding: "9px 18px", borderRadius: 8, border: "none",
@@ -2083,6 +2217,30 @@ export default function GerarHorarioPage({
               </>
             ) : resultado ? "⚡ Gerar Novamente" : "⚡ Gerar Horário"}
           </button>
+
+          {versaoAnteriorProtegida && !rodando && (
+            <button
+              type="button"
+              onClick={restaurarVersaoAnteriorProtegida}
+              title={`Voltar em 1 clique para a versão 100% salva às ${versaoAnteriorProtegida.horarioLabel}`}
+              style={{
+                padding: "9px 14px",
+                borderRadius: 8,
+                border: "1.5px solid #16a34a",
+                background: "#f0fdf4",
+                color: "#15803d",
+                fontWeight: 800,
+                fontSize: 12.5,
+                cursor: "pointer",
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                boxShadow: "0 2px 8px rgba(22, 163, 74, 0.14)",
+              }}
+            >
+              ⏪ Voltar Versão Anterior (100%)
+            </button>
+          )}
 
           {/* Ações pós-geração */}
           {resultado && !rodando && (
@@ -2533,6 +2691,74 @@ export default function GerarHorarioPage({
         {/* Resultado */}
         {resultado && !rodando && (
           <>
+            {/* ── Faixa Clean de Comparação & Retorno em 1 Clique para a Versão 100% Salva ── */}
+            {versaoAnteriorProtegida && (
+              <div
+                style={{
+                  background: "linear-gradient(135deg, #f0fdf4 0%, #eff6ff 100%)",
+                  border: "1.5px solid #86efac",
+                  borderRadius: 12,
+                  padding: "13px 18px",
+                  marginBottom: 18,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 12,
+                  boxShadow: "0 3px 10px rgba(22, 163, 74, 0.08)",
+                }}
+              >
+                <div style={{ flex: 1, minWidth: 260, fontSize: 12.5, color: "#1e293b", lineHeight: 1.5 }}>
+                  <div style={{ fontWeight: 800, fontSize: 13.5, color: "#14532d", marginBottom: 2 }}>
+                    🔄 Nova distribuição gerada{metrics.variacao_percentual_anterior ? ` (${metrics.variacao_percentual_anterior}% das aulas em posições novas)` : ""} — Sua versão 100% anterior está protegida!
+                  </div>
+                  <span style={{ color: "#334155" }}>
+                    <strong>Atual na tela:</strong> {coberturaVal}% • {metrics.pares_geminados ?? 0} duplas • {metrics.janelas_docentes ?? 0} janelas{" "}
+                    <span style={{ color: "#94a3b8", margin: "0 6px" }}>|</span>{" "}
+                    <strong>Anterior salva ({versaoAnteriorProtegida.horarioLabel}):</strong> 100% • {versaoAnteriorProtegida.paresGeminados} duplas • {versaoAnteriorProtegida.janelasDocentes} janelas
+                  </span>
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    onClick={restaurarVersaoAnteriorProtegida}
+                    style={{
+                      padding: "9px 16px",
+                      borderRadius: 9,
+                      border: "none",
+                      background: "linear-gradient(135deg, #16a34a, #15803d)",
+                      color: "#fff",
+                      fontWeight: 800,
+                      fontSize: 12.5,
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                      boxShadow: "0 4px 12px rgba(22, 163, 74, 0.25)",
+                    }}
+                  >
+                    ⏪ Voltar para Versão Anterior (1 Clique)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVersaoAnteriorProtegida(null)}
+                    style={{
+                      padding: "8px 12px",
+                      borderRadius: 8,
+                      border: "1px solid #cbd5e1",
+                      background: "#ffffff",
+                      color: "#475569",
+                      fontWeight: 700,
+                      fontSize: 12,
+                      cursor: "pointer",
+                    }}
+                    title="Manter esta nova versão e ocultar este aviso"
+                  >
+                    Manter Nova
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* ── Métricas ── */}
             <div style={{
               display: "flex", alignItems: "center", gap: 20,
@@ -4050,6 +4276,178 @@ export default function GerarHorarioPage({
                     </button>
                   )}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 🛡️ Modal Clean Premium: Proteger Versão 100% Antes de Buscar Nova Combinação */}
+      {showModalProtegerVersao100 && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.55)",
+            backdropFilter: "blur(4px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 10000,
+            padding: 20,
+          }}
+        >
+          <div
+            style={{
+              background: "#ffffff",
+              width: "100%",
+              maxWidth: 500,
+              borderRadius: 18,
+              padding: "24px 28px",
+              boxShadow: "0 24px 40px -10px rgba(15, 23, 42, 0.24)",
+              border: "1px solid #e2e8f0",
+              animation: "modalFadeIn 0.2s ease-out forwards",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 13, marginBottom: 14 }}>
+              <div
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: 14,
+                  background: temAlteracoesNaoSalvas ? "#dcfce7" : "#dbeafe",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontSize: 24,
+                  flexShrink: 0,
+                }}
+              >
+                {temAlteracoesNaoSalvas ? "🏆" : "🛡️"}
+              </div>
+              <div>
+                <span
+                  style={{
+                    display: "inline-block",
+                    fontSize: 10.5,
+                    fontWeight: 800,
+                    textTransform: "uppercase",
+                    letterSpacing: 0.5,
+                    padding: "2px 8px",
+                    borderRadius: 999,
+                    background: temAlteracoesNaoSalvas ? "#f0fdf4" : "#eff6ff",
+                    color: temAlteracoesNaoSalvas ? "#15803d" : "#1d4ed8",
+                    border: `1px solid ${temAlteracoesNaoSalvas ? "#bbf7d0" : "#bfdbfe"}`,
+                    marginBottom: 4,
+                  }}
+                >
+                  {temAlteracoesNaoSalvas ? "Horário 100% Fechado • Não Salvo" : "Horário 100% Já Salvo"}
+                </span>
+                <h3 style={{ margin: 0, color: "#0f172a", fontSize: 17.5, fontWeight: 800, lineHeight: 1.25 }}>
+                  {temAlteracoesNaoSalvas
+                    ? "Salvar esta versão 100% antes de gerar outra?"
+                    : "Sua versão 100% atual já está salva!"}
+                </h3>
+              </div>
+            </div>
+
+            <div
+              style={{
+                background: "#f8fafc",
+                border: "1px solid #e2e8f0",
+                borderRadius: 12,
+                padding: "10px 14px",
+                marginBottom: 14,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 8,
+                fontSize: 12,
+                color: "#334155",
+              }}
+            >
+              <span>
+                <strong>✅ {metrics.aulas_alocadas}/{metrics.aulas_demanda} aulas</strong> (100%)
+              </span>
+              <span>
+                <strong>🔗 {metrics.pares_geminados ?? 0}</strong> duplas geminadas
+              </span>
+              <span>
+                <strong>⏱️ {metrics.janelas_docentes ?? 0}</strong> janelas docentes
+              </span>
+            </div>
+
+            <p style={{ margin: "0 0 22px", color: "#475569", fontSize: 13.5, lineHeight: 1.55 }}>
+              {temAlteracoesNaoSalvas
+                ? "O motor vai explorar uma combinação inédita diferente da atual. Salvando esta versão agora, se você gostar menos da nova distribuição, volta para esta em 1 clique."
+                : "Este horário atual já está salvo com segurança. O motor vai buscar uma nova combinação distinta para você comparar — e, se preferir a atual, você volta para ela em 1 clique."}
+            </p>
+
+            <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 9, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                disabled={salvandoAntesDeRegerar}
+                onClick={() => setShowModalProtegerVersao100(false)}
+                style={{
+                  padding: "10px 14px",
+                  borderRadius: 9,
+                  border: "1px solid #cbd5e1",
+                  background: "#ffffff",
+                  color: "#475569",
+                  fontWeight: 700,
+                  fontSize: 13,
+                  cursor: "pointer",
+                }}
+              >
+                Cancelar
+              </button>
+
+              {temAlteracoesNaoSalvas && (
+                <button
+                  type="button"
+                  disabled={salvandoAntesDeRegerar}
+                  onClick={gerarNovaVersaoSemSalvarNoBanco}
+                  style={{
+                    padding: "10px 14px",
+                    borderRadius: 9,
+                    border: "1px solid #cbd5e1",
+                    background: "#f8fafc",
+                    color: "#334155",
+                    fontWeight: 700,
+                    fontSize: 13,
+                    cursor: "pointer",
+                  }}
+                >
+                  Gerar sem Salvar
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={salvandoAntesDeRegerar}
+                onClick={confirmarSalvarEGerarNovaVersao}
+                style={{
+                  padding: "10px 18px",
+                  borderRadius: 9,
+                  border: "none",
+                  background: temAlteracoesNaoSalvas
+                    ? "linear-gradient(135deg, #16a34a, #15803d)"
+                    : "linear-gradient(135deg, #2563eb, #1d4ed8)",
+                  color: "#ffffff",
+                  fontWeight: 800,
+                  fontSize: 13,
+                  cursor: salvandoAntesDeRegerar ? "wait" : "pointer",
+                  boxShadow: temAlteracoesNaoSalvas
+                    ? "0 4px 12px rgba(22, 163, 74, 0.25)"
+                    : "0 4px 12px rgba(37, 99, 235, 0.25)",
+                }}
+              >
+                {salvandoAntesDeRegerar
+                  ? "⏳ Salvando e iniciando…"
+                  : temAlteracoesNaoSalvas
+                    ? "💾 Salvar Atual e Gerar Nova"
+                    : "⚡ Buscar Nova Versão Distinta"}
+              </button>
             </div>
           </div>
         </div>

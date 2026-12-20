@@ -1098,7 +1098,17 @@ function solverWorkerBootstrap(workerScope) {
       }
     }
 
-    score += dia * 0.04;
+    const dayRank = regrasGerais?._dayRankMap ? (regrasGerais._dayRankMap.get(dia) ?? dia) : dia;
+    score += dayRank * (regrasGerais?._randomizeActive ? 2.2 : 0.04);
+    if (regrasGerais?._randomizeActive) {
+      score += (Math.random() - 0.5) * 32;
+    }
+    if (regrasGerais?._prevGradeIndex && turmaGrade?._turmaId) {
+      const prevEntry = regrasGerais._prevGradeIndex.get(`${turmaGrade._turmaId}|${dia}|${periodo}`);
+      if (prevEntry && prevEntry.disciplina_id === Number(disciplinaId)) {
+        score += 145;
+      }
+    }
 
     if (regrasGerais) {
       if (evitaSepararRecreio && intAfter > 0) {
@@ -1312,24 +1322,24 @@ function solverWorkerBootstrap(workerScope) {
           ? Math.min(baseSlack, ...coProfs.map(cp => profSlackMap.get(cp) ?? 30)) - 8
           : baseSlack;
       const pTurmas = profTurmasCount.get(d.professor_id)?.size || 1;
-      const groupJitter = randomize ? Math.random() * 5.0 : 0;
+      const groupJitter = randomize ? Math.random() * 14.0 : 0;
 
       for (let i = 0; i < count; i++) {
         let weight = 0;
-        const lessonJitter = randomize ? Math.random() * 1.5 : 0;
+        const lessonJitter = randomize ? Math.random() * 3.5 : 0;
 
         if (strategy === "dsatur_slack") {
-          weight = (40 - pSlack) * 500 + pTurmas * 80 + count * 15 + groupJitter * 20;
+          weight = (40 - pSlack) * 500 + pTurmas * 80 + count * 15 + groupJitter * 42;
         } else if (strategy === "group_turma") {
-          weight = pLoad * 250 + (d.turma_id % 50) * 10 + groupJitter * 10 + count;
+          weight = pLoad * 250 + (d.turma_id % 50) * 10 + groupJitter * 25 + count;
         } else if (strategy === "weight_desc") {
-          weight = count * 100 + pLoad * 2 + lessonJitter;
+          weight = count * 100 + pLoad * 2 + groupJitter * 18 + lessonJitter;
         } else if (strategy === "reverse_weight") {
-          weight = (20 - count) * 100 + pLoad * 2 + lessonJitter;
+          weight = (20 - count) * 100 + pLoad * 2 + groupJitter * 18 + lessonJitter;
         } else if (strategy === "random") {
           weight = Math.random() * 1000;
         } else {
-          weight = pLoad * 120 + (35 - pSlack) * 80 + count * 10 + lessonJitter;
+          weight = pLoad * 120 + (35 - pSlack) * 80 + count * 10 + groupJitter * 20 + lessonJitter;
         }
 
         lessons.push({
@@ -1364,8 +1374,55 @@ function solverWorkerBootstrap(workerScope) {
 
   function initGradePorTurma(turmaIds, diasList, periodosPorDia) {
     const out = {};
-    for (const id of turmaIds) out[id] = initEmptyGridForEntity(diasList, periodosPorDia);
+    for (const id of turmaIds) {
+      const g = initEmptyGridForEntity(diasList, periodosPorDia);
+      Object.defineProperty(g, "_turmaId", { value: Number(id), enumerable: false });
+      out[id] = g;
+    }
     return out;
+  }
+
+  function buildPrevGradeIndex(gradeAnterior) {
+    const map = new Map();
+    if (!gradeAnterior || typeof gradeAnterior !== "object") return map;
+    for (const [tIdStr, diasObj] of Object.entries(gradeAnterior)) {
+      const tId = toInt(tIdStr, 0);
+      if (!tId || !diasObj) continue;
+      for (const [dStr, perObj] of Object.entries(diasObj)) {
+        const d = toInt(dStr, 0);
+        if (!d || !perObj) continue;
+        for (const [pStr, cell] of Object.entries(perObj)) {
+          const p = toInt(pStr, 0);
+          if (!p || !cell || !cell.disciplina_id) continue;
+          map.set(`${tId}|${d}|${p}`, {
+            disciplina_id: Number(cell.disciplina_id),
+            professor_id: Number(cell.professor_id || 0),
+            locked: Boolean(cell.locked),
+          });
+        }
+      }
+    }
+    return map;
+  }
+
+  function computeGradeDiffRatio(gradePorTurma, prevIdx) {
+    if (!prevIdx || prevIdx.size === 0 || !gradePorTurma) return 0;
+    let comparable = 0;
+    let different = 0;
+    for (const [key, prevCell] of prevIdx.entries()) {
+      if (prevCell.locked) continue;
+      const [tStr, dStr, pStr] = key.split("|");
+      const curCell = gradePorTurma?.[tStr]?.[dStr]?.[pStr] || gradePorTurma?.[Number(tStr)]?.[Number(dStr)]?.[Number(pStr)] || null;
+      comparable++;
+      if (
+        !curCell ||
+        Number(curCell.disciplina_id) !== prevCell.disciplina_id ||
+        Number(curCell.professor_id) !== prevCell.professor_id
+      ) {
+        different++;
+      }
+    }
+    return comparable > 0 ? different / comparable : 0;
   }
 
   function initGradePorProfessor(profIds, diasList, periodosPorDia) {
@@ -4596,6 +4653,23 @@ function solverWorkerBootstrap(workerScope) {
       ? { ...rawRegrasGerais, _turno: turno, _pairGov: pairGov, _excludentesMap: exclMapRoot, _recursosIdx: recIdxRoot, _recursosFisicosIdx: recIdxRoot }
       : { _turno: turno, _pairGov: pairGov, _excludentesMap: exclMapRoot, _recursosIdx: recIdxRoot, _recursosFisicosIdx: recIdxRoot };
 
+    if (randomize) {
+      const diasShuffled = [...diasList];
+      for (let i = diasShuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = diasShuffled[i];
+        diasShuffled[i] = diasShuffled[j];
+        diasShuffled[j] = tmp;
+      }
+      regrasGerais._dayRankMap = new Map(diasShuffled.map((d, idx) => [d, idx + 1]));
+      regrasGerais._randomizeActive = true;
+    }
+    if (payload?._prevGradeIdx instanceof Map && payload._prevGradeIdx.size > 0) {
+      regrasGerais._prevGradeIndex = payload._prevGradeIdx;
+    } else if (payload?._grade_anterior) {
+      regrasGerais._prevGradeIndex = buildPrevGradeIndex(payload._grade_anterior);
+    }
+
     const turmaIds = normalizeTurmaIds(payload);
     const demandasNorm = normalizeDemandas(payload);
     const dispoIdx = buildDisponibilidadeIndex(
@@ -5995,7 +6069,13 @@ function solverWorkerBootstrap(workerScope) {
 
       if (msg.type === "start") {
         stopRequested = false;
-        const payload = msg.payload;
+        const rawPayload = msg.payload || {};
+        const forcarNovaVariacao = Boolean(msg.forcarNovaVariacao || rawPayload._forcar_nova_variacao);
+        const prevGradeIdx = buildPrevGradeIndex(msg.gradeAnterior || rawPayload._grade_anterior);
+        const payload =
+          prevGradeIdx.size > 0 && forcarNovaVariacao
+            ? { ...rawPayload, _prevGradeIdx: prevGradeIdx }
+            : rawPayload;
         const maxTimeMs = Number(msg.maxTimeMs) || 15000;
         const startTime = Date.now();
 
@@ -6008,6 +6088,7 @@ function solverWorkerBootstrap(workerScope) {
           "reverse_weight",
           "random",
         ];
+        const strategyOffset = forcarNovaVariacao ? Math.floor(Math.random() * strategies.length) : 0;
 
         let iter = 0;
         let maxQualidade = -Infinity;
@@ -6015,13 +6096,26 @@ function solverWorkerBootstrap(workerScope) {
         let lastProgressAt = 0;
         let cleanPerfectFoundCount = 0;
 
+        function finalizeResultWithDiff(resObj) {
+          if (resObj && prevGradeIdx.size > 0) {
+            const diffRatio = computeGradeDiffRatio(resObj.grade_por_turma, prevGradeIdx);
+            resObj.metrics = {
+              ...(resObj.metrics || {}),
+              variacao_percentual_anterior: Math.round(diffRatio * 1000) / 10,
+            };
+          }
+          return resObj;
+        }
+
         function stepBatch() {
           const batchStart = Date.now();
 
           // Roda em pequenos slices de 45ms para permitir que mensagens 'stop' sejam processadas imediatamente
           while (Date.now() - batchStart < 45) {
             if (stopRequested || Date.now() - startTime >= maxTimeMs) {
-              const finalResult = bestResult || runGreedySolver(payload, false, "dsatur_slack");
+              const finalResult = finalizeResultWithDiff(
+                bestResult || runGreedySolver(payload, forcarNovaVariacao, "dsatur_slack")
+              );
               const temPendenciaFinal =
                 toInt(finalResult?.metrics?.aulas_nao_alocadas, 0) > 0 ||
                 toInt(finalResult?.metrics?.pares_obrigatorios_faltantes, 0) > 0;
@@ -6038,7 +6132,7 @@ function solverWorkerBootstrap(workerScope) {
                   fixas: finalResult?.metrics?.aulas_fixas_manuais || 0,
                   cobertura: finalResult?.metrics?.cobertura_percentual || 0,
                 });
-                finalResult.diagnostico_certeiro = buildDiagnosticoCerteiroUrania(payload, finalResult);
+                finalResult.diagnostico_certeiro = buildDiagnosticoCerteiroUrania(rawPayload, finalResult);
               }
 
               workerScope.postMessage({
@@ -6051,13 +6145,20 @@ function solverWorkerBootstrap(workerScope) {
               return;
             }
 
-            const strategy = strategies[iter % strategies.length];
-            const isRandomized = iter > 0;
+            const strategy = strategies[(iter + strategyOffset) % strategies.length];
+            const isRandomized = forcarNovaVariacao ? true : iter > 0;
             const res = runGreedySolver(payload, isRandomized, strategy);
 
             const alocadas = res.metrics.aulas_alocadas || 0;
             const demanda = res.metrics.aulas_demanda || 1;
-            const qScore = res.metrics.qualidade_score ?? alocadas * 1000000;
+            const baseQScore = res.metrics.qualidade_score ?? alocadas * 1000000;
+            const diffRatio =
+              forcarNovaVariacao && prevGradeIdx.size > 0
+                ? computeGradeDiffRatio(res.grade_por_turma, prevGradeIdx)
+                : 0;
+            const diversityBonus =
+              forcarNovaVariacao && prevGradeIdx.size > 0 ? Math.round(diffRatio * 650) : 0;
+            const qScore = baseQScore + diversityBonus;
 
             if (qScore > maxQualidade) {
               maxQualidade = qScore;
@@ -6085,6 +6186,7 @@ function solverWorkerBootstrap(workerScope) {
                 (cleanPerfectFoundCount >= 8 && (bestResult?.metrics?.janelas_docentes || 0) === 0) ||
                 cleanPerfectFoundCount >= 25
               ) {
+                finalizeResultWithDiff(bestResult);
                 workerScope.postMessage({
                   type: "done",
                   iter,
@@ -6123,7 +6225,7 @@ function solverWorkerBootstrap(workerScope) {
     };
   }
 
-  return { runGreedySolver, auditarImpossibilidadeMatematica, buildDiagnosticoCerteiroUrania };
+  return { runGreedySolver, auditarImpossibilidadeMatematica, buildDiagnosticoCerteiroUrania, computeGradeDiffRatio, buildPrevGradeIndex };
 }
 
 const localInstance = solverWorkerBootstrap(null);
@@ -6135,12 +6237,29 @@ export const buildDiagnosticoCerteiroUraniaLocal = localInstance.buildDiagnostic
  * Executa o Motor Solver 2.0 em um Web Worker real (Blob Worker),
  * retornando { promise, stop } para controle interativo na UI.
  */
-export function runSolverInWebWorker({ payload, maxTimeMs = 15000, onProgress }) {
+export function runSolverInWebWorker({
+  payload,
+  maxTimeMs = 15000,
+  forcarNovaVariacao = false,
+  gradeAnterior = null,
+  onProgress,
+}) {
   if (typeof window === "undefined" || typeof Worker === "undefined" || typeof Blob === "undefined") {
     const start = Date.now();
-    const res = runGreedySolverLocal(payload, false, "dsatur_slack");
+    const plEff =
+      forcarNovaVariacao && gradeAnterior
+        ? { ...payload, _grade_anterior: gradeAnterior, _forcar_nova_variacao: true }
+        : payload;
+    const res = runGreedySolverLocal(plEff, Boolean(forcarNovaVariacao), "dsatur_slack");
     if ((res.metrics?.aulas_nao_alocadas || 0) > 0 || (res.metrics?.pares_obrigatorios_faltantes || 0) > 0) {
       res.diagnostico_certeiro = buildDiagnosticoCerteiroUraniaLocal(payload, res);
+    }
+    if (gradeAnterior) {
+      const prevIdx = localInstance.buildPrevGradeIndex(gradeAnterior);
+      res.metrics = {
+        ...(res.metrics || {}),
+        variacao_percentual_anterior: Math.round(localInstance.computeGradeDiffRatio(res.grade_por_turma, prevIdx) * 1000) / 10,
+      };
     }
     return {
       stop: () => {},
@@ -6201,6 +6320,8 @@ export function runSolverInWebWorker({ payload, maxTimeMs = 15000, onProgress })
       type: "start",
       payload,
       maxTimeMs,
+      forcarNovaVariacao: Boolean(forcarNovaVariacao),
+      gradeAnterior: gradeAnterior || null,
     });
   });
 

@@ -95,9 +95,32 @@ function normalizarPreferenciaProf(raw, escolaPrefereDuplas = true) {
       ? Boolean(regrasObj.autorizar_dupla_recreio ?? raw?.autorizar_dupla_recreio ?? false)
       : false;
 
+  const folga_pares_obrigatorios =
+    modo_aulas_duplas === "obrigatorio"
+      ? Math.max(0, Number(regrasObj.folga_pares_obrigatorios ?? raw?.folga_pares_obrigatorios ?? 0) || 0)
+      : 0;
+  const turmas_folga_dupla =
+    modo_aulas_duplas === "obrigatorio" && Array.isArray(regrasObj.turmas_folga_dupla ?? raw?.turmas_folga_dupla)
+      ? (regrasObj.turmas_folga_dupla ?? raw?.turmas_folga_dupla).map(Number).filter((x) => x > 0)
+      : [];
+  const max_duplas_recreio =
+    modo_aulas_duplas === "obrigatorio" && autorizar_dupla_recreio
+      ? Math.max(0, Number(regrasObj.max_duplas_recreio ?? raw?.max_duplas_recreio ?? 0) || 0)
+      : 0;
+  const turmas_dupla_recreio =
+    modo_aulas_duplas === "obrigatorio" &&
+    autorizar_dupla_recreio &&
+    Array.isArray(regrasObj.turmas_dupla_recreio ?? raw?.turmas_dupla_recreio)
+      ? (regrasObj.turmas_dupla_recreio ?? raw?.turmas_dupla_recreio).map(Number).filter((x) => x > 0)
+      : [];
+
   return {
     modo_aulas_duplas,
     autorizar_dupla_recreio,
+    folga_pares_obrigatorios,
+    turmas_folga_dupla,
+    max_duplas_recreio,
+    turmas_dupla_recreio,
     prefere_aula_unica: modo_aulas_duplas === "simples" ? 1 : 0,
     prefere_aula_dupla: modo_aulas_duplas !== "simples" ? 1 : 0,
     evitar_janela_interna: raw?.evitar_janela_interna ? 1 : 0,
@@ -108,6 +131,10 @@ function normalizarPreferenciaProf(raw, escolaPrefereDuplas = true) {
       ...regrasObj,
       modo_aulas_duplas,
       autorizar_dupla_recreio,
+      folga_pares_obrigatorios,
+      turmas_folga_dupla,
+      max_duplas_recreio,
+      turmas_dupla_recreio,
     },
   };
 }
@@ -309,16 +336,48 @@ export default function DisponibilidadePage({
         ? Boolean(patch.autorizar_dupla_recreio ?? anterior.autorizar_dupla_recreio)
         : false;
 
+    const clicouModoManual = patch.modo_aulas_duplas !== undefined;
+    const clicouRecreioManual = patch.autorizar_dupla_recreio !== undefined;
+
+    const novaFolgaPares =
+      proximoModo !== "obrigatorio" || clicouModoManual
+        ? 0
+        : Math.max(0, Number(anterior.folga_pares_obrigatorios ?? anterior.regras_json?.folga_pares_obrigatorios ?? 0) || 0);
+    const novasTurmasFolga =
+      proximoModo !== "obrigatorio" || clicouModoManual
+        ? []
+        : Array.isArray(anterior.turmas_folga_dupla ?? anterior.regras_json?.turmas_folga_dupla)
+        ? anterior.turmas_folga_dupla ?? anterior.regras_json?.turmas_folga_dupla
+        : [];
+    const novoMaxDuplasRecreio =
+      proximoModo !== "obrigatorio" || !proximoRecreio || clicouRecreioManual
+        ? 0
+        : Math.max(0, Number(anterior.max_duplas_recreio ?? anterior.regras_json?.max_duplas_recreio ?? 0) || 0);
+    const novasTurmasRecreio =
+      proximoModo !== "obrigatorio" || !proximoRecreio || clicouRecreioManual
+        ? []
+        : Array.isArray(anterior.turmas_dupla_recreio ?? anterior.regras_json?.turmas_dupla_recreio)
+        ? anterior.turmas_dupla_recreio ?? anterior.regras_json?.turmas_dupla_recreio
+        : [];
+
     const novaPref = normalizarPreferenciaProf(
       {
         ...anterior,
         ...patch,
         modo_aulas_duplas: proximoModo,
         autorizar_dupla_recreio: proximoRecreio,
+        folga_pares_obrigatorios: novaFolgaPares,
+        turmas_folga_dupla: novasTurmasFolga,
+        max_duplas_recreio: novoMaxDuplasRecreio,
+        turmas_dupla_recreio: novasTurmasRecreio,
         regras_json: {
           ...(anterior.regras_json || {}),
           modo_aulas_duplas: proximoModo,
           autorizar_dupla_recreio: proximoRecreio,
+          folga_pares_obrigatorios: novaFolgaPares,
+          turmas_folga_dupla: novasTurmasFolga,
+          max_duplas_recreio: novoMaxDuplasRecreio,
+          turmas_dupla_recreio: novasTurmasRecreio,
         },
       },
       escolaPrefereDuplas
@@ -356,11 +415,19 @@ export default function DisponibilidadePage({
         {
           ...baseP,
           modo_aulas_duplas: novoModo,
-          autorizar_dupla_recreio: novoModo === "obrigatorio" ? Boolean(baseP.autorizar_dupla_recreio) : false,
+          autorizar_dupla_recreio: false,
+          folga_pares_obrigatorios: 0,
+          turmas_folga_dupla: [],
+          max_duplas_recreio: 0,
+          turmas_dupla_recreio: [],
           regras_json: {
             ...(baseP.regras_json || {}),
             modo_aulas_duplas: novoModo,
-            autorizar_dupla_recreio: novoModo === "obrigatorio" ? Boolean(baseP.autorizar_dupla_recreio) : false,
+            autorizar_dupla_recreio: false,
+            folga_pares_obrigatorios: 0,
+            turmas_folga_dupla: [],
+            max_duplas_recreio: 0,
+            turmas_dupla_recreio: [],
           },
         },
         escolaPrefereDuplas
@@ -380,6 +447,8 @@ export default function DisponibilidadePage({
           ano_letivo: vigencia.ano_letivo,
           professor_ids: professores.map((p) => p.id),
           modo_aulas_duplas: novoModo,
+          autorizar_dupla_recreio: false,
+          limpar_micro_excecoes: true,
         });
         loteOk = true;
       } catch {
@@ -1134,6 +1203,56 @@ export default function DisponibilidadePage({
                     );
                   })}
                 </div>
+
+                {/* Revelação Progressiva: Micro-exceção cirúrgica aplicada pelo Diagnóstico 100% (quando ativa) */}
+                {ehObrigatorio &&
+                  (Number(prefAtual.folga_pares_obrigatorios || 0) > 0 ||
+                    Number(prefAtual.max_duplas_recreio || 0) > 0) && (
+                    <div
+                      style={{
+                        marginTop: 10,
+                        padding: "8px 13px",
+                        borderRadius: 10,
+                        background: "#eff6ff",
+                        border: "1px solid #bfdbfe",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        flexWrap: "wrap",
+                        gap: 8,
+                        fontSize: 11.8,
+                        color: "#1e3a8a",
+                      }}
+                    >
+                      <span>
+                        🎯 <strong>Micro-exceção cirúrgica ativa (Fechamento 100%):</strong>{" "}
+                        {Number(prefAtual.folga_pares_obrigatorios || 0) > 0 &&
+                          `até ${prefAtual.folga_pares_obrigatorios} dupla(s) pode(m) virar aulas simples se necessário`}
+                        {Number(prefAtual.folga_pares_obrigatorios || 0) > 0 &&
+                          Number(prefAtual.max_duplas_recreio || 0) > 0 &&
+                          " • "}
+                        {Number(prefAtual.max_duplas_recreio || 0) > 0 &&
+                          `até ${prefAtual.max_duplas_recreio} dupla(s) autorizada(s) no intervalo`}
+                        {" (todas as demais duplas continuam 🔒 Obrigatórias)."}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => salvarPreferenciaProf({ modo_aulas_duplas: "obrigatorio", autorizar_dupla_recreio: false })}
+                        style={{
+                          padding: "3px 9px",
+                          borderRadius: 6,
+                          border: "1px solid #93c5fd",
+                          background: "#ffffff",
+                          color: "#1d4ed8",
+                          fontWeight: 700,
+                          fontSize: 11,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Restaurar 100% Estrito
+                      </button>
+                    </div>
+                  )}
 
                 {/* Revelação Progressiva: Abre automaticamente APENAS quando "Obrigatório Aulas Duplas" está marcado */}
                 {ehObrigatorio && (

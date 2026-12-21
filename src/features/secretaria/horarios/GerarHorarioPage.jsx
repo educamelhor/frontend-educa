@@ -32,6 +32,12 @@ const ESTRATEGIA_LABELS = {
   reverse_weight: "Inversão de Blocos",
   random: "Perturbação Monte Carlo",
   diagnostico_certeiro: "Diagnóstico Matemático Urânia+",
+  degrau1_intervalo_cirurgico: "Diagnóstico 100% (Micro-Intervalo)",
+  degrau2_dupla_individual: "Diagnóstico 100% (Dupla Cirúrgica)",
+  degrau3_micro_combinado: "Diagnóstico 100% (Combinação Interna)",
+  degrau4_excluir_puro: "Diagnóstico 100% (Disponibilidade)",
+  degrau4_receita_combinada: "Diagnóstico 100% (Receita Combinada)",
+  degrau4_receita_ampla: "Diagnóstico 100% (Receita Completa)",
   default: "Heurística Padrão",
 };
 
@@ -138,6 +144,11 @@ function recalcularMetricasEDiagnostico(gradePorTurma, solverPayload, metricsAtu
     const pref = prefsPorProf?.[pId] || prefsPorProf?.[String(pId)] || null;
     return Boolean(pref?.autorizar_dupla_recreio ?? pref?.regras_json?.autorizar_dupla_recreio);
   };
+  const getMaxDuplasRecreioRecalc = (pId) => {
+    const pref = prefsPorProf?.[pId] || prefsPorProf?.[String(pId)] || null;
+    return Math.max(0, Number(pref?.max_duplas_recreio ?? pref?.regras_json?.max_duplas_recreio ?? 0) || 0);
+  };
+  const usoRecreioPorProfRecalc = new Map();
   const paresBloqueadosSet = new Set();
   const paresObrigatoriosSet = new Set();
   if (bloquearRecreio && recreioApos > 0 && recreioApos < periodosPorDia) {
@@ -249,8 +260,16 @@ function recalcularMetricasEDiagnostico(gradePorTurma, solverPayload, metricsAtu
         if (nextCell && Number(nextCell.disciplina_id) === dId) {
           paresGeminados++;
           if (paresBloqueadosSet.has(p) && (!cell.locked || !nextCell.locked)) {
-            if (p === recreioApos && cell.professor_id && profAutorizaRecreioRecalc(cell.professor_id)) {
-              duplasRecreioAutorizadas++;
+            const pIdNum = Number(cell.professor_id || 0);
+            if (p === recreioApos && pIdNum && profAutorizaRecreioRecalc(pIdNum)) {
+              const maxRec = getMaxDuplasRecreioRecalc(pIdNum);
+              const jaUsado = usoRecreioPorProfRecalc.get(pIdNum) || 0;
+              if (maxRec === 0 || jaUsado < maxRec) {
+                usoRecreioPorProfRecalc.set(pIdNum, jaUsado + 1);
+                duplasRecreioAutorizadas++;
+              } else {
+                violacoesParesBloqueados++;
+              }
             } else {
               violacoesParesBloqueados++;
             }
@@ -404,6 +423,7 @@ function recalcularMetricasEDiagnostico(gradePorTurma, solverPayload, metricsAtu
       violacoes_separadas_mesmo_dia: violacoesSeparadasMesmoDia,
       violacoes_max_dia: violacoesMaxDia,
       violacoes_pares_bloqueados: violacoesParesBloqueados,
+      duplas_recreio_autorizadas: duplasRecreioAutorizadas,
       violacoes_disciplinas_excludentes: violacoesDisciplinasExcludentes,
       pares_geminados: paresGeminados,
       pares_obrigatorios_meta: paresObrigatoriosMeta,
@@ -927,12 +947,18 @@ export default function GerarHorarioPage({
               },
             };
           }
-          if (nomesProfessores && Object.keys(nomesProfessores).length > 0) {
-            data.payload = {
-              ...data.payload,
-              _nomes_professores: nomesProfessores,
-            };
-          }
+          data.payload = {
+            ...data.payload,
+            ...(nomesProfessores && Object.keys(nomesProfessores).length > 0
+              ? { _nomes_professores: nomesProfessores }
+              : {}),
+            ...(nomesTurmas && Object.keys(nomesTurmas).length > 0
+              ? { _nomes_turmas: nomesTurmas }
+              : {}),
+            ...(nomesDisciplinas && Object.keys(nomesDisciplinas).length > 0
+              ? { _nomes_disciplinas: nomesDisciplinas }
+              : {}),
+          };
           payloadData = data;
           setSolverPayload(data.payload);
           if (
@@ -1202,6 +1228,7 @@ export default function GerarHorarioPage({
         try {
           await api.post("/api/preferencias/lote", {
             turno: turno.toLowerCase(),
+            ano_letivo: vigencia.ano_letivo,
             itens: sol.patch_preferencias_professores,
           });
         } catch (errPrefSave) {
@@ -1215,20 +1242,27 @@ export default function GerarHorarioPage({
             const pId = Number(it.professor_id);
             if (!pId) continue;
             const cur = nextPrefs[pId] || nextPrefs[String(pId)] || {};
-            const modo = it.modo_aulas_duplas;
+            const modo = it.modo_aulas_duplas || cur.modo_aulas_duplas || "obrigatorio";
             const autRec = modo === "obrigatorio" ? Boolean(it.autorizar_dupla_recreio) : false;
+            const jsonPatch =
+              it.regras_json_patch && typeof it.regras_json_patch === "object"
+                ? it.regras_json_patch
+                : {};
+            const mergedRegrasJson = {
+              ...(cur?.regras_json || {}),
+              ...jsonPatch,
+              modo_aulas_duplas: modo,
+              autorizar_dupla_recreio: autRec,
+            };
             nextPrefs[pId] = {
               ...cur,
+              ...jsonPatch,
               modo_aulas_duplas: modo,
               obrigatorio_aula_dupla: modo === "obrigatorio",
               prefere_aula_dupla: modo !== "simples",
               prefere_aula_unica: modo === "simples",
               autorizar_dupla_recreio: autRec,
-              regras_json: {
-                ...(cur?.regras_json || {}),
-                modo_aulas_duplas: modo,
-                autorizar_dupla_recreio: autRec,
-              },
+              regras_json: mergedRegrasJson,
             };
           }
           return {
@@ -1265,8 +1299,46 @@ export default function GerarHorarioPage({
     }
   }
 
-  function aplicarPreviewComIndisponibilidadeDestacada(diagIndisp) {
+  async function aplicarPreviewComIndisponibilidadeDestacada(diagIndisp, salvarMicroPedagogico = false) {
     if (!diagIndisp?.resultado_preview) return;
+    if (salvarMicroPedagogico) {
+      setAplicandoSugestoesUrania(true);
+      try {
+        if (
+          Array.isArray(diagIndisp.patch_preferencias_professores) &&
+          diagIndisp.patch_preferencias_professores.length > 0
+        ) {
+          try {
+            await api.post("/api/preferencias/lote", {
+              turno: turno.toLowerCase(),
+              ano_letivo: vigencia.ano_letivo,
+              itens: diagIndisp.patch_preferencias_professores,
+            });
+          } catch {}
+        }
+        if (diagIndisp.patch_regras_gerais && Object.keys(diagIndisp.patch_regras_gerais).length > 0) {
+          const rgAtual =
+            solverPayload?.config_pedagogica?.regras_gerais ||
+            config?.regras_gerais ||
+            {};
+          const novasRg = { ...rgAtual, ...diagIndisp.patch_regras_gerais };
+          const novaCfg = {
+            ano_letivo: vigencia.ano_letivo,
+            turnos: config?.turnos || ["matutino", "vespertino"],
+            dias_semana: config?.dias_semana || [1, 2, 3, 4, 5],
+            periodos: config?.periodos || { matutino: 6, vespertino: 6 },
+            regras_gerais: novasRg,
+          };
+          try {
+            await api.post("/api/escola/configuracao-grade", novaCfg);
+            if (typeof onAtualizarConfig === "function") onAtualizarConfig(novaCfg);
+          } catch {}
+        }
+      } finally {
+        setAplicandoSugestoesUrania(false);
+      }
+    }
+
     const prevNorm = normalizeResultado({
       ...diagIndisp.resultado_preview,
       warnings_payload: resultado?.warnings_payload || [],
@@ -1280,7 +1352,7 @@ export default function GerarHorarioPage({
     setViewMode("professor");
     setShowModalDiagnosticoUrania(false);
     setMsgAcao(
-      `👁️ Pré-visualização de ${diagIndisp.cobertura}% aberta na aba 'Por Professor': os ${diagIndisp.slots_excluir_necessarios?.length || 0} horário(s) em vermelho (⛔) mostram onde faltou disponibilidade.`
+      `👁️ Pré-visualização 100% (${diagIndisp.alocadas}/${diagIndisp.demanda} aulas) aberta em 'Por Professor': os ${diagIndisp.slots_excluir_necessarios?.length || 0} horário(s) destacados em vermelho (⛔) indicam exatamente o que liberar em 1. Disponibilidades.`
     );
   }
 
@@ -3934,28 +4006,33 @@ export default function GerarHorarioPage({
                 )}
 
               {/* ================================================================
-                  NOVO MOTOR DE DIAGNÓSTICO & SOLUÇÕES 100% CERTEIRAS (URÂNIA+)
-                  1) Se há solução pedagógica pré-simulada e comprovada -> aplica em 1 clique!
-                  2) Se há impossibilidade matemática / bloqueio de disponibilidade -> prova a causa exata!
+                  MOTOR DE DIAGNÓSTICO & SOLUÇÕES 100% CERTEIRAS — PLANO v3.0
+                  Exclusividade Mútua Estrita (Zero Sugestões Parciais < 100%):
+                  - Degraus 1 a 3: Solução interna 100% sem tocar em nenhum 'Excluir';
+                  - Degrau 4: Receita Combinada 100% (mínimo 'Excluir' + micro-pedagógico);
+                  - Degrau 5: Impossibilidade física/estrutural de cadastro ou modulação.
                  ================================================================ */}
               {(() => {
                 const dc = resultado?.diagnostico_certeiro || null;
-                const solucoesComprovadas = Array.isArray(dc?.solucoes_comprovadas)
-                  ? dc.solucoes_comprovadas
-                  : [];
-                const temSolucao100 = solucoesComprovadas.some((s) => s.fecha_100);
+                const solucoes100 = (Array.isArray(dc?.solucoes_comprovadas) ? dc.solucoes_comprovadas : []).filter(
+                  (s) => Boolean(s?.fecha_100)
+                );
+                const temSolucaoInterna100 = solucoes100.length > 0;
                 const impossHard = Array.isArray(dc?.impossibilidades_hard)
                   ? dc.impossibilidades_hard
                   : [];
                 const bloqueiosDuplasObrig = Array.isArray(dc?.bloqueios_duplas_obrigatorias)
                   ? dc.bloqueios_duplas_obrigatorias
                   : [];
-                const diagIndisp = dc?.diagnostico_indisponibilidade || null;
+                const diagIndisp100 =
+                  !temSolucaoInterna100 && dc?.diagnostico_indisponibilidade?.fecha_100
+                    ? dc.diagnostico_indisponibilidade
+                    : null;
 
-                // Agrupa slots 'Excluir' necessários por professor para leitura limpa
+                // Agrupa slots 'Excluir' necessários por professor para leitura limpa no Degrau 4
                 const excluirPorProf = new Map();
-                if (Array.isArray(diagIndisp?.slots_excluir_necessarios)) {
-                  for (const sl of diagIndisp.slots_excluir_necessarios) {
+                if (Array.isArray(diagIndisp100?.slots_excluir_necessarios)) {
+                  for (const sl of diagIndisp100.slots_excluir_necessarios) {
                     const pId = Number(sl.professor_id);
                     if (!excluirPorProf.has(pId)) excluirPorProf.set(pId, []);
                     excluirPorProf.get(pId).push(sl);
@@ -3964,7 +4041,7 @@ export default function GerarHorarioPage({
 
                 return (
                   <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-                    {/* BLOCO 0: PROVA MATEMÁTICA DE AULAS DUPLAS OBRIGATÓRIAS POR PROFESSOR */}
+                    {/* BLOCO 0: PROVA MATEMÁTICA DO MODO ESTRITO (CONTEXTO RÁPIDO) */}
                     {bloqueiosDuplasObrig.length > 0 && (
                       <div
                         style={{
@@ -3977,10 +4054,12 @@ export default function GerarHorarioPage({
                         }}
                       >
                         <div style={{ fontSize: 13, fontWeight: 800, color: "#92400e", marginBottom: 4 }}>
-                          🔒 Limite Matemático em Aulas Duplas Obrigatórias (Modo Estrito Obedecido)
+                          🔒 Por que o modo 100% estrito parou em {metrics.aulas_alocadas}/{metrics.aulas_demanda} aulas
                         </div>
                         <div style={{ fontSize: 11.5, color: "#92400e", marginBottom: 8, lineHeight: 1.45 }}>
-                          O motor respeitou sua exigência e não quebrou nenhuma dupla obrigatória em aulas avulsas. Veja exatamente o que impediu o fechamento estrito:
+                          {temSolucaoInterna100
+                            ? "Na tentativa estrita nenhuma dupla obrigatória foi quebrada nem cortou o intervalo. Veja a causa matemática exata e aplique abaixo a micro-exceção cirúrgica que fecha 100%:"
+                            : "O motor obedeceu estritamente suas travas de aulas duplas obrigatórias. Veja o limite físico identificado:"}
                         </div>
                         <ul style={{ margin: 0, paddingLeft: 18, fontSize: 11.8, lineHeight: 1.5, color: "#451a03" }}>
                           {bloqueiosDuplasObrig.map((b, idx) => {
@@ -3991,25 +4070,17 @@ export default function GerarHorarioPage({
                                 <li key={`bdo-prof-${idx}`} style={{ marginBottom: 5 }}>
                                   <strong>👨‍🏫 {pNome}:</strong> exige <strong>{b.pares_exigidos} dupla(s) obrigatória(s)</strong>, mas só possui{" "}
                                   <strong>{b.janelas_duplas_atuais} janela(s) dupla(s)</strong> nos dias livres{!b.autoriza_recreio_atual ? ` sem atravessar o intervalo (${recTxt})` : ""} (faltam{" "}
-                                  <strong>{b.deficit_pares} dupla(s)</strong>).{" "}
-                                  {b.resolve_com_recreio
-                                    ? `Autorizar dupla no intervalo (${recTxt}) para ${pNome} amplia para ${b.janelas_duplas_com_recreio} janelas e resolve (ou mude para ⭐ Prioridade).`
-                                    : `Mesmo com intervalo há apenas ${b.janelas_duplas_com_recreio} janelas devido aos horários marcados como Excluir — mude para ⭐ Prioridade ou libere horários.`}
+                                  <strong>{b.deficit_pares} dupla(s)</strong>).
                                 </li>
                               );
                             }
                             if (b.tipo === "SATURACAO_PARES_TURMA_SEMANA") {
                               const tNome = nomesTurmas[b.turma_id] || `Turma ${b.turma_id}`;
                               const recTxt = b.recreio_inicio > 0 ? `#${b.recreio_inicio}–#${b.recreio_fim}` : "intervalo";
-                              const candNomes = (b.professores_candidatos_recreio || [])
-                                .slice(0, 4)
-                                .map((id) => nomesProfessores[id] || `Prof ${id}`)
-                                .join(", ");
                               return (
                                 <li key={`bdo-turma-${idx}`} style={{ marginBottom: 5 }}>
-                                  <strong>🏫 {tNome}:</strong> concentra <strong>{b.pares_obrigatorios_exigidos} duplas obrigatórias</strong> na semana, mas a grade comporta no máximo{" "}
+                                  <strong>🏫 {tNome}:</strong> concentra <strong>{b.pares_obrigatorios_exigidos} duplas obrigatórias</strong> na semana, acima do teto físico de{" "}
                                   <strong>{b.capacidade_atual_pares} duplas</strong> sem atravessar o intervalo ({recTxt}) (excedente de <strong>{b.deficit_pares} dupla(s)</strong>).
-                                  {candNomes ? ` Professores candidatos a autorizar intervalo ou flexibilizar para ⭐ Prioridade: ${candNomes}.` : ""}
                                 </li>
                               );
                             }
@@ -4033,8 +4104,8 @@ export default function GerarHorarioPage({
                       </div>
                     )}
 
-                    {/* BLOCO A: SOLUÇÕES PEDAGÓGICAS PRÉ-SIMULADAS E COMPROVADAS */}
-                    {solucoesComprovadas.length > 0 && (
+                    {/* DEGRAUS 1 a 3: SOLUÇÕES INTERNAS MICRO-CIRÚRGICAS 100% COMPROVADAS (ZERO TOQUE EM 'EXCLUIR') */}
+                    {temSolucaoInterna100 && (
                       <div
                         style={{
                           background: "#f0fdf4",
@@ -4044,21 +4115,20 @@ export default function GerarHorarioPage({
                         }}
                       >
                         <div style={{ fontSize: 13.5, fontWeight: 800, color: "#14532d", marginBottom: 4 }}>
-                          🎯 {temSolucao100 ? "Ajuste(s) Comprovado(s) para Fechar 100% Agora" : "Melhor Ajuste Pedagógico Comprovado"}
+                          🎯 Solução Cirúrgica Comprovada para Fechar 100% Agora (Disponibilidades 100% Intactas)
                         </div>
                         <div style={{ fontSize: 12, color: "#166534", marginBottom: 12, lineHeight: 1.45 }}>
-                          {temSolucao100
-                            ? "O motor já simulou e comprovou que cada ajuste abaixo fecha 100% do horário sem tocar nas disponibilidades dos professores. Clique para aplicar a grade 100% imediatamente:"
-                            : "O motor simulou todas as flexibilizações pedagógicas. Esta opção entrega o maior ganho possível sem alterar disponibilidades:"}
+                          O motor já simulou e comprovou que {solucoes100.length > 1 ? "qualquer uma das opções cirúrgicas abaixo" : "a micro-exceção cirúrgica abaixo"} fecha{" "}
+                          <strong>100% da grade ({metrics.aulas_demanda}/{metrics.aulas_demanda} aulas)</strong> sem mexer em nenhum horário marcado como <em>Excluir</em> pelos professores:
                         </div>
 
                         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                          {solucoesComprovadas.map((sol) => (
+                          {solucoes100.map((sol) => (
                             <div
                               key={sol.id}
                               style={{
                                 background: "#ffffff",
-                                border: sol.fecha_100 ? "1.5px solid #16a34a" : "1px solid #cbd5e1",
+                                border: "1.5px solid #16a34a",
                                 borderRadius: 10,
                                 padding: "12px 14px",
                                 display: "flex",
@@ -4070,25 +4140,24 @@ export default function GerarHorarioPage({
                               }}
                             >
                               <div style={{ flex: 1, minWidth: 240 }}>
-                                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 5 }}>
                                   <span
                                     style={{
                                       fontSize: 10.5,
                                       fontWeight: 800,
                                       padding: "2px 8px",
                                       borderRadius: 999,
-                                      background: sol.fecha_100 ? "#16a34a" : "#2563eb",
+                                      background: "#16a34a",
                                       color: "#fff",
                                     }}
                                   >
-                                    {sol.fecha_100
-                                      ? `✅ COMPROVADO: ${sol.alocadas}/${sol.demanda} (100%)`
-                                      : `📈 SOBE PARA ${sol.alocadas}/${sol.demanda} (${sol.cobertura}%)`}
+                                    ✅ COMPROVADO: {sol.alocadas}/{sol.demanda} (100%)
                                   </span>
                                   <span style={{ fontSize: 11, fontWeight: 700, color: "#0369a1" }}>
                                     🔗 {sol.pares_geminados} duplas geminadas
                                   </span>
-                                  {sol.acao_professor_tipo === "autorizar_recreio_prof" && (
+                                  {(sol.acao_professor_tipo === "micro_recreio_dupla" ||
+                                    sol.acao_professor_tipo === "autorizar_recreio_prof") && (
                                     <span
                                       style={{
                                         fontSize: 10.5,
@@ -4100,10 +4169,11 @@ export default function GerarHorarioPage({
                                         border: "1px solid #fcd34d",
                                       }}
                                     >
-                                      ☕ Exceção de Intervalo por Professor
+                                      ☕ 1ª Prioridade: Intervalo Cirúrgico (0 duplas perdidas)
                                     </span>
                                   )}
-                                  {sol.acao_professor_tipo === "relaxar_obrigatorio_prof" && (
+                                  {(sol.acao_professor_tipo === "micro_folga_dupla" ||
+                                    sol.acao_professor_tipo === "relaxar_obrigatorio_prof") && (
                                     <span
                                       style={{
                                         fontSize: 10.5,
@@ -4115,14 +4185,44 @@ export default function GerarHorarioPage({
                                         border: "1px solid #bfdbfe",
                                       }}
                                     >
-                                      ⭐ Ajuste Cirúrgico por Professor
+                                      ⭐ Micro-Exceção por Dupla Individual
+                                    </span>
+                                  )}
+                                  {sol.acao_professor_tipo === "micro_combo_interno" && (
+                                    <span
+                                      style={{
+                                        fontSize: 10.5,
+                                        fontWeight: 800,
+                                        padding: "2px 8px",
+                                        borderRadius: 999,
+                                        background: "#f3e8ff",
+                                        color: "#6b21a8",
+                                        border: "1px solid #d8b4fe",
+                                      }}
+                                    >
+                                      🎯 Micro-Combinação Interna
+                                    </span>
+                                  )}
+                                  {sol.acao_professor_tipo === "estrito_sem_excecao" && (
+                                    <span
+                                      style={{
+                                        fontSize: 10.5,
+                                        fontWeight: 800,
+                                        padding: "2px 8px",
+                                        borderRadius: 999,
+                                        background: "#dcfce7",
+                                        color: "#15803d",
+                                        border: "1px solid #86efac",
+                                      }}
+                                    >
+                                      ✨ 100% Estrito Sem Exceções
                                     </span>
                                   )}
                                 </div>
                                 <div style={{ fontSize: 13, fontWeight: 800, color: "#0f172a" }}>
                                   {sol.titulo}
                                 </div>
-                                <div style={{ fontSize: 11.5, color: "#475569", marginTop: 2, lineHeight: 1.4 }}>
+                                <div style={{ fontSize: 11.5, color: "#475569", marginTop: 3, lineHeight: 1.42 }}>
                                   {sol.descricao}
                                 </div>
                               </div>
@@ -4135,9 +4235,7 @@ export default function GerarHorarioPage({
                                   padding: "10px 16px",
                                   borderRadius: 9,
                                   border: "none",
-                                  background: sol.fecha_100
-                                    ? "linear-gradient(135deg, #16a34a, #15803d)"
-                                    : "linear-gradient(135deg, #2563eb, #1d4ed8)",
+                                  background: "linear-gradient(135deg, #16a34a, #15803d)",
                                   color: "#fff",
                                   fontWeight: 800,
                                   fontSize: 12.5,
@@ -4146,7 +4244,7 @@ export default function GerarHorarioPage({
                                   boxShadow: "0 4px 12px rgba(22, 163, 74, 0.25)",
                                 }}
                               >
-                                {sol.fecha_100 ? "⚡ Aplicar e Fechar 100%" : `⚡ Aplicar (+${sol.ganho_aulas} aulas)`}
+                                ⚡ Aplicar e Fechar 100%
                               </button>
                             </div>
                           ))}
@@ -4154,8 +4252,150 @@ export default function GerarHorarioPage({
                       </div>
                     )}
 
-                    {/* BLOCO B: DIAGNÓSTICO DE BLOQUEIO RÍGIDO / INDISPONIBILIDADE (QUANDO NENHUMA REGRA PEDAGÓGICA FECHA 100%) */}
-                    {!temSolucao100 && (impossHard.length > 0 || diagIndisp || naoAloc > 0) && (
+                    {/* DEGRAU 4: RECEITA COMBINADA 100% (EXCLUSIVAMENTE QUANDO É IMPOSSÍVEL FECHAR 100% SEM LIBERAR HORÁRIO 'EXCLUIR') */}
+                    {!temSolucaoInterna100 && diagIndisp100 && excluirPorProf.size > 0 && (
+                      <div
+                        style={{
+                          background: "#fff7ed",
+                          border: "1.5px solid #fb923c",
+                          borderLeft: "5px solid #ea580c",
+                          borderRadius: 12,
+                          padding: "15px 17px",
+                          color: "#7c2d12",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 5 }}>
+                          <span
+                            style={{
+                              fontSize: 10.5,
+                              fontWeight: 800,
+                              padding: "2px 8px",
+                              borderRadius: 999,
+                              background: "#ea580c",
+                              color: "#fff",
+                            }}
+                          >
+                            ✅ RECEITA 100% COMPROVADA ({diagIndisp100.alocadas}/{diagIndisp100.demanda} AULAS)
+                          </span>
+                          {diagIndisp100.pares_geminados > 0 && (
+                            <span style={{ fontSize: 11, fontWeight: 700, color: "#9a3412" }}>
+                              🔗 {diagIndisp100.pares_geminados} duplas geminadas mantidas
+                            </span>
+                          )}
+                        </div>
+
+                        <div style={{ fontSize: 13.5, fontWeight: 800, color: "#7c2d12", marginBottom: 4 }}>
+                          🔑 Último Recurso: Ajuste Exato de Disponibilidade para Fechar 100%
+                        </div>
+                        <div style={{ fontSize: 12, color: "#9a3412", marginBottom: 10, lineHeight: 1.45 }}>
+                          O motor esgotou todas as flexibilizações pedagógicas internas (intervalo e aulas duplas) e provou que os horários marcados como{" "}
+                          <strong>Excluir</strong> impedem fisicamente o 100%. A receita mínima comprovada para fechar <strong>100%</strong> é:
+                        </div>
+
+                        <div
+                          style={{
+                            background: "#ffffff",
+                            border: "1px solid #fed7aa",
+                            borderRadius: 10,
+                            padding: "12px 14px",
+                          }}
+                        >
+                          <div style={{ fontSize: 12.2, fontWeight: 800, color: "#0f172a", marginBottom: 6 }}>
+                            1️⃣ Na aba <em>1. Disponibilidades</em>, liberar apenas {diagIndisp100.slots_excluir_necessarios.length} horário(s) abaixo:
+                          </div>
+                          <ul style={{ margin: "0 0 10px", paddingLeft: 18, fontSize: 12, color: "#1e293b", lineHeight: 1.55 }}>
+                            {Array.from(excluirPorProf.entries()).map(([pId, listaSlots]) => {
+                              const pNome = nomesProfessores[pId] || `Prof ${pId}`;
+                              const porDia = new Map();
+                              for (const s of listaSlots) {
+                                if (!porDia.has(s.dia)) porDia.set(s.dia, []);
+                                porDia.get(s.dia).push(s);
+                              }
+                              const resumoDias = Array.from(porDia.entries())
+                                .map(([d, arr]) => {
+                                  const ordens = arr
+                                    .map((x) => Number(x.periodo))
+                                    .sort((a, b) => a - b)
+                                    .map((n) => `${n}º`)
+                                    .join(", ");
+                                  return `${DIAS_LABEL[d] || `Dia ${d}`} (${ordens} horário)`;
+                                })
+                                .join(" • ");
+                              return (
+                                <li key={`ex-prof-${pId}`} style={{ marginBottom: 3 }}>
+                                  <strong>👨‍🏫 {pNome}:</strong> liberar <strong>{resumoDias}</strong>
+                                </li>
+                              );
+                            })}
+                          </ul>
+
+                          {(diagIndisp100.micro_quebras_total > 0 ||
+                            diagIndisp100.micro_recreio_total > 0 ||
+                            diagIndisp100.usou_regras_amplas) && (
+                            <div
+                              style={{
+                                background: "#f8fafc",
+                                border: "1px solid #e2e8f0",
+                                borderRadius: 8,
+                                padding: "8px 11px",
+                                marginBottom: 10,
+                                fontSize: 11.8,
+                                color: "#334155",
+                                lineHeight: 1.45,
+                              }}
+                            >
+                              <strong style={{ color: "#0f172a" }}>2️⃣ Micro-ajuste pedagógico complementar incluído no fechamento 100%:</strong>
+                              <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+                                {diagIndisp100.micro_recreio_total > 0 && (
+                                  <li>
+                                    ☕ Intervalo autorizado em {diagIndisp100.micro_recreio_total} dupla(s):{" "}
+                                    <strong>{diagIndisp100.resumo_recreio_txt}</strong>
+                                  </li>
+                                )}
+                                {diagIndisp100.micro_quebras_total > 0 && (
+                                  <li>
+                                    ⭐ Flexibilização de {diagIndisp100.micro_quebras_total} dupla(s) geminada(s):{" "}
+                                    <strong>{diagIndisp100.resumo_quebras_txt}</strong>
+                                  </li>
+                                )}
+                                {diagIndisp100.usou_regras_amplas && (
+                                  <li>📐 Permissão pontual de até 3 aulas/dia onde concentrado por indisponibilidade.</li>
+                                )}
+                              </ul>
+                            </div>
+                          )}
+
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              disabled={aplicandoSugestoesUrania}
+                              onClick={() =>
+                                aplicarPreviewComIndisponibilidadeDestacada(
+                                  diagIndisp100,
+                                  Boolean(diagIndisp100.precisa_flex_pedagogica)
+                                )
+                              }
+                              style={{
+                                padding: "9px 15px",
+                                borderRadius: 8,
+                                border: "none",
+                                background: "linear-gradient(135deg, #ea580c, #c2410c)",
+                                color: "#ffffff",
+                                fontWeight: 800,
+                                fontSize: 12,
+                                cursor: aplicandoSugestoesUrania ? "wait" : "pointer",
+                                boxShadow: "0 3px 10px rgba(234, 88, 12, 0.22)",
+                              }}
+                            >
+                              👁️ Abrir Grade 100% na Tela Destacando {diagIndisp100.slots_excluir_necessarios.length} Horário(s) em Vermelho (⛔)
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* DEGRAU 5: IMPOSSIBILIDADE FÍSICA DE CADASTRO / MODULAÇÃO (NEM LIBERANDO 'EXCLUIR' FECHA 100%) */}
+                    {!temSolucaoInterna100 && !diagIndisp100 && (impossHard.length > 0 || naoAloc > 0) && (
                       <div
                         style={{
                           background: "#fff1f2",
@@ -4167,18 +4407,18 @@ export default function GerarHorarioPage({
                         }}
                       >
                         <div style={{ fontSize: 13.5, fontWeight: 800, color: "#9f1239", marginBottom: 4 }}>
-                          🚫 {impossHard.length > 0 || diagIndisp
-                            ? "Bloqueio Rígido Comprovado — O que está impedindo o horário de fechar 100%"
-                            : "Limite Combinatório Atingido sob as Restrições Atuais"}
+                          🚫 {impossHard.length > 0
+                            ? "Impossibilidade Estrutural Comprovada — Ajuste Necessário no Cadastro ou Modulação"
+                            : "Limite Combinatório Atingido sob as Travas Atuais"}
                         </div>
                         <div style={{ fontSize: 12, color: "#9f1239", marginBottom: 10, lineHeight: 1.45 }}>
-                          {impossHard.length > 0 || diagIndisp
-                            ? "O motor já testou flexibilizar todas as preferências pedagógicas (aulas duplas, intervalo e limite diário) e provou que não é possível chegar a 100% mantendo simultaneamente os bloqueios abaixo:"
-                            : "Todas as permutações em cadeia (Kempe) foram testadas. Veja os itens exatos que travam o fechamento:"}
+                          {impossHard.length > 0
+                            ? "O motor comprovou matematicamente que os bloqueios estruturais abaixo impedem o fechamento em 100%:"
+                            : "Todas as permutações em cadeia (Kempe e Busca Tabu) foram testadas. Verifique fixações manuais (📌), Polos Simultâneos ou tente a Busca Profunda (60s):"}
                         </div>
 
                         {impossHard.length > 0 && (
-                          <ul style={{ margin: "0 0 10px", paddingLeft: 18, fontSize: 12, lineHeight: 1.55, color: "#4c0519" }}>
+                          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, lineHeight: 1.55, color: "#4c0519" }}>
                             {impossHard.map((imp, idx) => {
                               if (imp.tipo === "GARGALO_COLETIVO_HALL") {
                                 const diaNome = DIAS_LABEL[imp.dia] || `Dia ${imp.dia}`;
@@ -4294,63 +4534,6 @@ export default function GerarHorarioPage({
                               return null;
                             })}
                           </ul>
-                        )}
-
-                        {/* Diagnóstico Cirúrgico dos Horários 'Excluir' Exatos que Destravam 100% */}
-                        {diagIndisp && excluirPorProf.size > 0 && (
-                          <div
-                            style={{
-                              background: "#ffffff",
-                              border: "1px solid #fecdd3",
-                              borderRadius: 10,
-                              padding: "12px 14px",
-                              marginTop: 6,
-                            }}
-                          >
-                            <div style={{ fontSize: 12.5, fontWeight: 800, color: "#0f172a", marginBottom: 6 }}>
-                              🔑 Correção Exata Comprovada na Disponibilidade ({diagIndisp.fecha_100 ? `Fecha 100% — ${diagIndisp.alocadas}/${diagIndisp.demanda} aulas` : `Sobe para ${diagIndisp.cobertura}%`}):
-                            </div>
-                            <div style={{ fontSize: 11.5, color: "#475569", marginBottom: 8 }}>
-                              Liberar na etapa <strong>1. Disponibilidades</strong> apenas os <strong>{diagIndisp.slots_excluir_necessarios.length} horário(s)</strong> abaixo (hoje marcados como <em>Excluir</em>) resolve o bloqueio:
-                            </div>
-                            <ul style={{ margin: "0 0 10px", paddingLeft: 18, fontSize: 12, color: "#1e293b", lineHeight: 1.5 }}>
-                              {Array.from(excluirPorProf.entries()).map(([pId, listaSlots]) => {
-                                const pNome = nomesProfessores[pId] || `Prof ${pId}`;
-                                const porDia = new Map();
-                                for (const s of listaSlots) {
-                                  if (!porDia.has(s.dia)) porDia.set(s.dia, []);
-                                  porDia.get(s.dia).push(s);
-                                }
-                                const resumoDias = Array.from(porDia.entries())
-                                  .map(([d, arr]) => {
-                                    const ordens = arr.map((x) => `${x.periodo}º`).sort().join(", ");
-                                    return `${DIAS_LABEL[d] || `Dia ${d}`} (${ordens} horário)`;
-                                  })
-                                  .join(" • ");
-                                return (
-                                  <li key={`ex-prof-${pId}`} style={{ marginBottom: 3 }}>
-                                    <strong>👨‍🏫 {pNome}:</strong> liberar <strong>{resumoDias}</strong>
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                            <button
-                              type="button"
-                              onClick={() => aplicarPreviewComIndisponibilidadeDestacada(diagIndisp)}
-                              style={{
-                                padding: "8px 14px",
-                                borderRadius: 8,
-                                border: "1px solid #e11d48",
-                                background: "#fff1f2",
-                                color: "#be123c",
-                                fontWeight: 800,
-                                fontSize: 12,
-                                cursor: "pointer",
-                              }}
-                            >
-                              👁️ Pré-visualizar Grade {diagIndisp.cobertura}% Destacando Esses {diagIndisp.slots_excluir_necessarios.length} Horários em Vermelho (⛔)
-                            </button>
-                          </div>
                         )}
                       </div>
                     )}

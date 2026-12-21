@@ -14,7 +14,7 @@ import { useNavigate } from "react-router-dom";
 import api from "../../../services/api";
 import GradeTurma from "./GradeTurma.jsx";
 import GradeProfessor from "./GradeProfessor.jsx";
-import { runSolverInWebWorker } from "./solverEngine.js";
+import { runSolverInWebWorker, otimizarQualidadeDocentePos100Local } from "./solverEngine.js";
 import ExportarHorarioModal, {
   imprimirHorarioTurmaUnica,
   imprimirHorarioProfessorUnico,
@@ -51,6 +51,7 @@ function normalizeResultado(raw) {
     metrics:              src.metrics              || src.metricas           || {},
     diagnostico:          src.diagnostico          || {},
     diagnostico_certeiro: src.diagnostico_certeiro || null,
+    otimizacao_docente_pos100: src.otimizacao_docente_pos100 || null,
     nao_alocadas:         src.nao_alocadas         || [],
     payload_summary:      src.payload_summary      || {},
     warnings_payload:     src.warnings_payload     || [],
@@ -725,6 +726,10 @@ export default function GerarHorarioPage({
   const [aplicandoSugestoesUrania, setAplicandoSugestoesUrania] = useState(false);
   const [showModalProtegerVersao100, setShowModalProtegerVersao100] = useState(false);
   const [showModalSucesso100, setShowModalSucesso100] = useState(false);
+  const [showModalOtimizacaoDocente, setShowModalOtimizacaoDocente] = useState(false);
+  const [profsSelecionadosOtimizacao, setProfsSelecionadosOtimizacao] = useState({});
+  const [aplicandoOtimizacaoDocente, setAplicandoOtimizacaoDocente] = useState(false);
+  const [profCompactandoId, setProfCompactandoId] = useState(null);
   const [somSucessoAtivo, setSomSucessoAtivo] = useState(() => {
     try {
       return localStorage.getItem("educa_horarios_som_100") !== "off";
@@ -748,7 +753,13 @@ export default function GerarHorarioPage({
     const onKeyDown = (e) => {
       if (e.key === "Escape") {
         setSelecao(null);
-        setShowModalSucesso100(false);
+        setShowModalOtimizacaoDocente(false);
+        setShowModalSucesso100((wasOpen) => {
+          if (wasOpen && resultado?.otimizacao_docente_pos100?.aplicavel) {
+            setTimeout(() => abrirModalOtimizacaoDocenteComSelecao(resultado.otimizacao_docente_pos100), 40);
+          }
+          return false;
+        });
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -815,32 +826,39 @@ export default function GerarHorarioPage({
       turmas_acima_capacidade,
     } = recalcularMetricasEDiagnostico(gradePorTurma, pl, {});
 
-    setResultado(
-      normalizeResultado({
-        grade_por_turma: gradePorTurma,
-        grade_por_professor: gradePorProfessor,
-        metrics,
-        nao_alocadas,
-        diagnostico: {
-          nao_alocadas_detalhado: nao_alocadas,
-          divergencias_pares_obrigatorios: divergencias_pares_obrigatorios || [],
-          excessos_fixados: excessos_fixados || [],
-          turmas_acima_capacidade: turmas_acima_capacidade || [],
-        },
-        warnings_payload: payloadInfo?.warnings_payload || [],
-        payload_summary: payloadInfo?.payload_summary || {
-          turmas: listaTurmas.length,
-          professores: Object.keys(gradePorProfessor).length,
-        },
-        origem_carregamento: origemLabel,
-        meta_persistencia: registroBanco.resultado || null,
-      })
-    );
+    const baseNorm = normalizeResultado({
+      grade_por_turma: gradePorTurma,
+      grade_por_professor: gradePorProfessor,
+      metrics,
+      nao_alocadas,
+      diagnostico: {
+        nao_alocadas_detalhado: nao_alocadas,
+        divergencias_pares_obrigatorios: divergencias_pares_obrigatorios || [],
+        excessos_fixados: excessos_fixados || [],
+        turmas_acima_capacidade: turmas_acima_capacidade || [],
+      },
+      warnings_payload: payloadInfo?.warnings_payload || [],
+      payload_summary: payloadInfo?.payload_summary || {
+        turmas: listaTurmas.length,
+        professores: Object.keys(gradePorProfessor).length,
+      },
+      origem_carregamento: origemLabel,
+      meta_persistencia: registroBanco.resultado || null,
+    });
+
+    if (pl && nao_alocadas.length === 0 && (metrics?.aulas_alocadas || 0) > 0) {
+      try {
+        baseNorm.otimizacao_docente_pos100 = otimizarQualidadeDocentePos100Local(pl, baseNorm);
+      } catch {}
+    }
+
+    setResultado(baseNorm);
     setUndoStack([]);
     setRedoStack([]);
     setTemAlteracoesNaoSalvas(false);
     setVersaoAnteriorProtegida(null);
     setShowModalProtegerVersao100(false);
+    setShowModalOtimizacaoDocente(false);
     setSelecao(null);
     return true;
   }, []);
@@ -972,6 +990,7 @@ export default function GerarHorarioPage({
     setMsgAcao("");
     setShowModalDiagnosticoUrania(false);
     setShowModalSucesso100(false);
+    setShowModalOtimizacaoDocente(false);
     setProgressoSolver({
       iter: 0,
       elapsedMs: 0,
@@ -1346,6 +1365,55 @@ export default function GerarHorarioPage({
         origem_carregamento: "solver",
       });
 
+      if (sol.fecha_100 && solverPayload) {
+        try {
+          const rgBase =
+            sol.patch_regras_gerais && Object.keys(sol.patch_regras_gerais).length > 0
+              ? {
+                  ...(solverPayload?.config_pedagogica?.regras_gerais || config?.regras_gerais || {}),
+                  ...sol.patch_regras_gerais,
+                }
+              : solverPayload?.config_pedagogica?.regras_gerais || config?.regras_gerais || {};
+
+          const prefsBase = { ...(solverPayload?.preferencias || {}) };
+          for (const it of sol.patch_preferencias_professores || []) {
+            const pId = Number(it.professor_id);
+            if (!pId) continue;
+            const cur = prefsBase[pId] || prefsBase[String(pId)] || {};
+            const modo = it.modo_aulas_duplas || cur.modo_aulas_duplas || "obrigatorio";
+            const autRec = modo === "obrigatorio" ? Boolean(it.autorizar_dupla_recreio) : false;
+            const jp = it.regras_json_patch && typeof it.regras_json_patch === "object" ? it.regras_json_patch : {};
+            prefsBase[pId] = {
+              ...cur,
+              ...jp,
+              modo_aulas_duplas: modo,
+              obrigatorio_aula_dupla: modo === "obrigatorio",
+              autorizar_dupla_recreio: autRec,
+              regras_json: { ...(cur?.regras_json || {}), ...jp, modo_aulas_duplas: modo, autorizar_dupla_recreio: autRec },
+            };
+          }
+
+          const payloadPos100 = {
+            ...solverPayload,
+            ...(sol.ignorar_fixos ? { slots_fixos: [] } : {}),
+            preferencias: prefsBase,
+            config_pedagogica: {
+              ...(solverPayload.config_pedagogica || {}),
+              regras_gerais: rgBase,
+            },
+            _nomes_professores: nomesProfessores,
+            _nomes_turmas: nomesTurmas,
+            _nomes_disciplinas: nomesDisciplinas,
+          };
+          resultadoProntoNorm.otimizacao_docente_pos100 = otimizarQualidadeDocentePos100Local(
+            payloadPos100,
+            resultadoProntoNorm
+          );
+        } catch (errOptPos) {
+          console.warn("[Urânia+] Falha ao calcular otimização docente pós-100%:", errOptPos?.message);
+        }
+      }
+
       setResultado(resultadoProntoNorm);
       setUndoStack([]);
       setRedoStack([]);
@@ -1366,6 +1434,166 @@ export default function GerarHorarioPage({
     } finally {
       setAplicandoSugestoesUrania(false);
     }
+  }
+
+  // ── Otimizador Pós-100% de Qualidade e Ergonomia Docente (Bastidores Urânia+) ──
+  function abrirModalOtimizacaoDocenteComSelecao(optData = null) {
+    const opt = optData || resultado?.otimizacao_docente_pos100;
+    if (!opt?.aplicavel || !Array.isArray(opt.melhorias) || opt.melhorias.length === 0) return;
+    const initSel = {};
+    for (const m of opt.melhorias) {
+      initSel[m.professor_id] = true;
+    }
+    setProfsSelecionadosOtimizacao(initSel);
+    setShowModalOtimizacaoDocente(true);
+  }
+
+  function fecharModalSucessoEAbrirRefinamento(abrirExportar = false) {
+    setShowModalSucesso100(false);
+    if (abrirExportar) {
+      setShowModalExportar(true);
+      return;
+    }
+    const opt = resultado?.otimizacao_docente_pos100;
+    if (opt?.aplicavel && Array.isArray(opt.melhorias) && opt.melhorias.length > 0) {
+      setTimeout(() => abrirModalOtimizacaoDocenteComSelecao(opt), 60);
+    }
+  }
+
+  async function aplicarOtimizacaoDocenteSelecionada() {
+    const opt = resultado?.otimizacao_docente_pos100;
+    if (!opt?.aplicavel || !resultado) return;
+    const todosIds = (opt.melhorias || []).map((m) => Number(m.professor_id));
+    const selecionadosIds = todosIds.filter((id) => Boolean(profsSelecionadosOtimizacao[id]));
+    if (selecionadosIds.length === 0) {
+      setShowModalOtimizacaoDocente(false);
+      return;
+    }
+
+    setAplicandoOtimizacaoDocente(true);
+    try {
+      let gptNovo = opt.grade_por_turma_otimizada;
+      let gppNovo = opt.grade_por_professor_otimizada;
+      let qtdMelhorados = selecionadosIds.length;
+      let diasGanhos = opt.dias_folga_ganhos_total || 0;
+      let janelasElim = opt.janelas_eliminadas_total || 0;
+
+      // Se o diretor desmarcou algum professor específico, recalcula focando apenas nos selecionados
+      if (selecionadosIds.length < todosIds.length && solverPayload) {
+        const payloadRich = {
+          ...solverPayload,
+          _nomes_professores: nomesProfessores,
+          _nomes_turmas: nomesTurmas,
+          _nomes_disciplinas: nomesDisciplinas,
+        };
+        const subOpt = otimizarQualidadeDocentePos100Local(payloadRich, resultado, {
+          targetProfIds: selecionadosIds,
+          maxBudgetMs: 900,
+        });
+        if (!subOpt?.aplicavel || !subOpt.grade_por_turma_otimizada) {
+          setShowModalOtimizacaoDocente(false);
+          setMsgAcao("ℹ️ Os professores selecionados dependiam de permutação conjunta com os desmarcados.");
+          setTimeout(() => setMsgAcao(""), 5500);
+          return;
+        }
+        gptNovo = subOpt.grade_por_turma_otimizada;
+        gppNovo = subOpt.grade_por_professor_otimizada;
+        qtdMelhorados = subOpt.melhorias.length;
+        diasGanhos = subOpt.dias_folga_ganhos_total || 0;
+        janelasElim = subOpt.janelas_eliminadas_total || 0;
+      }
+
+      const resumoPartes = [];
+      if (diasGanhos > 0) resumoPartes.push(`+${diasGanhos} dia(s) livre(s) liberado(s)`);
+      if (janelasElim > 0) resumoPartes.push(`-${janelasElim} janela(s) eliminada(s)`);
+
+      atualizarGradePosEdicao(
+        gptNovo,
+        gppNovo,
+        `✨ Agenda de ${qtdMelhorados} professor(es) melhorada mantendo 100% da grade${
+          resumoPartes.length > 0 ? ` (${resumoPartes.join(" • ")})` : ""
+        }! Use ↩️ Desfazer se quiser comparar.`,
+        true
+      );
+
+      // Reavalia se ainda restou alguma melhoria residual não aplicada
+      let nextOptResidual = null;
+      if (solverPayload) {
+        try {
+          const checkRes = otimizarQualidadeDocentePos100Local(
+            {
+              ...solverPayload,
+              _nomes_professores: nomesProfessores,
+              _nomes_turmas: nomesTurmas,
+              _nomes_disciplinas: nomesDisciplinas,
+            },
+            {
+              grade_por_turma: gptNovo,
+              grade_por_professor: gppNovo,
+              metrics: resultado.metrics,
+            }
+          );
+          if (checkRes?.aplicavel) nextOptResidual = checkRes;
+        } catch {}
+      }
+      setResultado((prev) => (prev ? { ...prev, otimizacao_docente_pos100: nextOptResidual } : prev));
+      setShowModalOtimizacaoDocente(false);
+      setViewMode("professor");
+    } finally {
+      setAplicandoOtimizacaoDocente(false);
+    }
+  }
+
+  function compactarAgendaProfessorIndividual(profIdNum) {
+    if (!resultado || !solverPayload || profCompactandoId) return;
+    setProfCompactandoId(profIdNum);
+    setTimeout(() => {
+      try {
+        const payloadRich = {
+          ...solverPayload,
+          _nomes_professores: nomesProfessores,
+          _nomes_turmas: nomesTurmas,
+          _nomes_disciplinas: nomesDisciplinas,
+        };
+        const optSingle = otimizarQualidadeDocentePos100Local(payloadRich, resultado, {
+          targetProfIds: [profIdNum],
+          allowPartialGrid: true,
+          maxBudgetMs: 950,
+        });
+        const nomeProf = nomesProfessores[profIdNum] || `Professor ${profIdNum}`;
+
+        if (optSingle?.aplicavel && optSingle.grade_por_turma_otimizada) {
+          const mProf = optSingle.melhorias.find((x) => Number(x.professor_id) === Number(profIdNum)) || optSingle.melhorias[0];
+          atualizarGradePosEdicao(
+            optSingle.grade_por_turma_otimizada,
+            optSingle.grade_por_professor_otimizada,
+            `✨ Agenda de ${nomeProf} otimizada mantendo 100% das regras: ${mProf?.resumo_curto || "horários compactados"}!`,
+            true
+          );
+          // Atualiza oportunidades globais pós-100%
+          try {
+            const nextOpt =
+              (resultado?.metrics?.aulas_nao_alocadas || 0) === 0
+                ? otimizarQualidadeDocentePos100Local(payloadRich, {
+                    grade_por_turma: optSingle.grade_por_turma_otimizada,
+                    grade_por_professor: optSingle.grade_por_professor_otimizada,
+                    metrics: resultado.metrics,
+                  })
+                : null;
+            setResultado((prev) =>
+              prev ? { ...prev, otimizacao_docente_pos100: nextOpt?.aplicavel ? nextOpt : null } : prev
+            );
+          } catch {}
+        } else {
+          setMsgAcao(
+            `ℹ️ ${nomeProf}: todas as permutações possíveis esbarram em disponibilidades (Excluir), duplas obrigatórias ou criariam janela em outro professor.`
+          );
+          setTimeout(() => setMsgAcao(""), 6000);
+        }
+      } finally {
+        setProfCompactandoId(null);
+      }
+    }, 20);
   }
 
   async function aplicarPreviewComIndisponibilidadeDestacada(diagIndisp, salvarMicroPedagogico = false) {
@@ -1775,6 +2003,24 @@ export default function GerarHorarioPage({
     }));
     setTemAlteracoesNaoSalvas(true);
     if (fechouUltimaPendenteAgora) {
+      if (solverPayload) {
+        try {
+          const optManual100 = otimizarQualidadeDocentePos100Local(
+            {
+              ...solverPayload,
+              _nomes_professores: nomesProfessores,
+              _nomes_turmas: nomesTurmas,
+              _nomes_disciplinas: nomesDisciplinas,
+            },
+            {
+              grade_por_turma: novoGpt,
+              grade_por_professor: novoGpp,
+              metrics: novasMetricas,
+            }
+          );
+          setResultado((prev) => (prev ? { ...prev, otimizacao_docente_pos100: optManual100 } : prev));
+        } catch {}
+      }
       setShowModalSucesso100(true);
       if (somSucessoAtivo) {
         tocarFanfarraSucesso100();
@@ -3372,6 +3618,28 @@ export default function GerarHorarioPage({
                         ✅ Salvo
                       </span>
                     )}
+                    {resultado?.otimizacao_docente_pos100?.aplicavel &&
+                      (resultado.otimizacao_docente_pos100.melhorias || []).length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => abrirModalOtimizacaoDocenteComSelecao()}
+                          style={{
+                            padding: "8px 14px",
+                            borderRadius: 8,
+                            border: "1.5px solid #6366f1",
+                            background: "linear-gradient(135deg, #eef2ff, #e0e7ff)",
+                            color: "#3730a3",
+                            fontWeight: 800,
+                            fontSize: 12.5,
+                            cursor: "pointer",
+                            whiteSpace: "nowrap",
+                            boxShadow: "0 2px 8px rgba(99, 102, 241, 0.16)",
+                          }}
+                          title="Ver oportunidades de liberar dias de folga e eliminar janelas na agenda dos professores mantendo 100%"
+                        >
+                          ✨ Melhorar Agenda de {resultado.otimizacao_docente_pos100.melhorias.length} Prof(s)
+                        </button>
+                      )}
                     <button
                       type="button"
                       onClick={() => setShowModalExportar(true)}
@@ -3632,22 +3900,47 @@ export default function GerarHorarioPage({
                       let totalAlocadasProf = 0;
                       let totalFixasProf = 0;
                       let totalConflitosDispoProf = 0;
+                      let diasAtivosProf = 0;
+                      let janelasInternasProf = 0;
+                      let diasLivresDispoProf = 0;
                       for (const diaKey of diasPadrao) {
                         const row = grade?.[diaKey] || grade?.[String(diaKey)] || {};
+                        const ocupadosDia = [];
+                        let slotsLivresDispoDia = 0;
                         for (let ord = 1; ord <= periodosPadrao; ord++) {
+                          if (dispoIndex.get(`${Number(profId)}|${Number(diaKey)}|${Number(ord)}`) !== "indisponivel") {
+                            slotsLivresDispoDia++;
+                          }
                           const cell = row?.[ord] ?? row?.[String(ord)] ?? null;
                           if (cell && (cell.turma_id || cell.disciplina_id)) {
                             totalAlocadasProf++;
+                            ocupadosDia.push(ord);
                             if (cell.locked) totalFixasProf++;
                             if (dispoIndex.get(`${Number(profId)}|${Number(diaKey)}|${Number(ord)}`) === "indisponivel") {
                               totalConflitosDispoProf++;
                             }
                           }
                         }
+                        if (slotsLivresDispoDia > 0) diasLivresDispoProf++;
+                        if (ocupadosDia.length > 0) {
+                          diasAtivosProf++;
+                          if (ocupadosDia.length >= 2) {
+                            janelasInternasProf +=
+                              ocupadosDia[ocupadosDia.length - 1] - ocupadosDia[0] + 1 - ocupadosDia.length;
+                          }
+                        }
                       }
                       const totalSlotsGradeProf = diasPadrao.length * periodosPadrao;
                       const totalVagosProf = Math.max(0, totalSlotsGradeProf - totalAlocadasProf);
                       const todasFixasProf = totalAlocadasProf > 0 && totalFixasProf === totalAlocadasProf;
+                      const minDiasTeoricoProf =
+                        totalAlocadasProf > 0
+                          ? Math.min(diasLivresDispoProf || diasPadrao.length, Math.ceil(totalAlocadasProf / periodosPadrao))
+                          : 0;
+                      const podeTentarCompactarProf =
+                        totalAlocadasProf > 0 &&
+                        !todasFixasProf &&
+                        (janelasInternasProf > 0 || diasAtivosProf > minDiasTeoricoProf);
 
                       return (
                         <div
@@ -3700,6 +3993,23 @@ export default function GerarHorarioPage({
                               >
                                 {totalAlocadasProf} aulas alocadas • {totalVagosProf} vago{totalVagosProf === 1 ? "" : "s"}
                               </span>
+                              {totalAlocadasProf > 0 && (
+                                <span
+                                  style={{
+                                    fontSize: 10.5,
+                                    fontWeight: 700,
+                                    padding: "2px 9px",
+                                    borderRadius: 999,
+                                    background: janelasInternasProf > 0 ? "#fffbeb" : "#ecfdf5",
+                                    color: janelasInternasProf > 0 ? "#b45309" : "#047857",
+                                    border: `1px solid ${janelasInternasProf > 0 ? "#fde68a" : "#a7f3d0"}`,
+                                  }}
+                                >
+                                  {janelasInternasProf > 0
+                                    ? `⚠️ ${janelasInternasProf} janela${janelasInternasProf > 1 ? "s" : ""} • ${diasAtivosProf} dia${diasAtivosProf > 1 ? "s" : ""}`
+                                    : `✨ 0 janelas • ${diasAtivosProf} dia${diasAtivosProf > 1 ? "s" : ""}`}
+                                </span>
+                              )}
                               {totalFixasProf > 0 && (
                                 <span
                                   style={{
@@ -3740,6 +4050,26 @@ export default function GerarHorarioPage({
                                   🎯 Clique em um horário livre (🟢) para mover/trocar a aula na turma{" "}
                                   {nomesTurmas[selecao.turmaId] || selecao.turmaId}
                                 </span>
+                              )}
+                              {podeTentarCompactarProf && solverPayload && (
+                                <button
+                                  type="button"
+                                  disabled={profCompactandoId === Number(profId)}
+                                  onClick={() => compactarAgendaProfessorIndividual(Number(profId))}
+                                  style={{
+                                    padding: "4px 10px",
+                                    borderRadius: 6,
+                                    border: "1px solid #818cf8",
+                                    background: "linear-gradient(135deg, #eef2ff, #e0e7ff)",
+                                    color: "#3730a3",
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    cursor: profCompactandoId === Number(profId) ? "wait" : "pointer",
+                                  }}
+                                  title="Tentar eliminar janelas ou liberar dia extra deste professor mantendo 100% das regras"
+                                >
+                                  {profCompactandoId === Number(profId) ? "Otimizando…" : "✨ Compactar Agenda"}
+                                </button>
                               )}
                               <button
                                 type="button"
@@ -5212,7 +5542,7 @@ export default function GerarHorarioPage({
       {/* ── MODAL PREMIUM DE CELEBRAÇÃO 100% (PADRÃO ACIMA DO URÂNIA + FANFARRA WEB AUDIO) ── */}
       {showModalSucesso100 && resultado && (
         <div
-          onClick={() => setShowModalSucesso100(false)}
+          onClick={() => fecharModalSucessoEAbrirRefinamento(false)}
           style={{
             position: "fixed",
             inset: 0,
@@ -5276,7 +5606,7 @@ export default function GerarHorarioPage({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setShowModalSucesso100(false)}
+                  onClick={() => fecharModalSucessoEAbrirRefinamento(false)}
                   style={{
                     width: 28,
                     height: 28,
@@ -5416,6 +5746,26 @@ export default function GerarHorarioPage({
                 </div>
               )}
 
+              {resultado.otimizacao_docente_pos100?.aplicavel &&
+                (resultado.otimizacao_docente_pos100.melhorias || []).length > 0 && (
+                  <div
+                    style={{
+                      background: "linear-gradient(135deg, #eef2ff 0%, #f5f3ff 100%)",
+                      border: "1px solid #c7d2fe",
+                      borderRadius: 10,
+                      padding: "10px 14px",
+                      fontSize: 12.5,
+                      color: "#312e81",
+                      marginBottom: 16,
+                      lineHeight: 1.5,
+                      textAlign: "center",
+                    }}
+                  >
+                    ✨ <strong>Otimização nos bastidores pronta:</strong> encontramos melhorias extras de folga/janelas para{" "}
+                    <strong>{resultado.otimizacao_docente_pos100.melhorias.length} professor(es)</strong> — você poderá revisá-las logo a seguir!
+                  </div>
+                )}
+
               {/* Ações Orientadas */}
               <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
                 <button
@@ -5423,7 +5773,7 @@ export default function GerarHorarioPage({
                   disabled={salvando}
                   onClick={async () => {
                     await salvarRascunho();
-                    setShowModalSucesso100(false);
+                    fecharModalSucessoEAbrirRefinamento(false);
                   }}
                   style={{
                     width: "100%",
@@ -5438,16 +5788,13 @@ export default function GerarHorarioPage({
                     boxShadow: "0 6px 16px rgba(5, 150, 105, 0.28)",
                   }}
                 >
-                  {salvando ? "Salvando Rascunho…" : "💾 Salvar Rascunho e Ver Grade Pronta"}
+                  {salvando ? "Salvando Rascunho…" : "💾 Salvar Rascunho e Continuar"}
                 </button>
 
                 <div style={{ display: "flex", gap: 9 }}>
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowModalSucesso100(false);
-                      setShowModalExportar(true);
-                    }}
+                    onClick={() => fecharModalSucessoEAbrirRefinamento(true)}
                     style={{
                       flex: 1,
                       padding: "10px 14px",
@@ -5465,7 +5812,7 @@ export default function GerarHorarioPage({
 
                   <button
                     type="button"
-                    onClick={() => setShowModalSucesso100(false)}
+                    onClick={() => fecharModalSucessoEAbrirRefinamento(false)}
                     style={{
                       flex: 1,
                       padding: "10px 14px",
@@ -5478,7 +5825,9 @@ export default function GerarHorarioPage({
                       cursor: "pointer",
                     }}
                   >
-                    👁️ Explorar Grade na Tela
+                    {resultado.otimizacao_docente_pos100?.aplicavel
+                      ? "✨ Ver Melhorias Docentes →"
+                      : "👁️ Explorar Grade na Tela"}
                   </button>
                 </div>
               </div>
@@ -5486,6 +5835,345 @@ export default function GerarHorarioPage({
           </div>
         </div>
       )}
+
+      {/* ── MODAL CLEAN PÓS-100%: REFINAMENTO DE AGENDA DOCENTE NOS BASTIDORES (PADRÃO URÂNIA+) ── */}
+      {showModalOtimizacaoDocente &&
+        resultado?.otimizacao_docente_pos100?.aplicavel &&
+        Array.isArray(resultado.otimizacao_docente_pos100.melhorias) && (
+          <div
+            onClick={() => setShowModalOtimizacaoDocente(false)}
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 1310,
+              background: "rgba(15, 23, 42, 0.58)",
+              backdropFilter: "blur(4px)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 18,
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: "100%",
+                maxWidth: 650,
+                maxHeight: "88vh",
+                display: "flex",
+                flexDirection: "column",
+                background: "#ffffff",
+                borderRadius: 20,
+                overflow: "hidden",
+                boxShadow: "0 25px 60px rgba(30, 27, 75, 0.32)",
+                border: "1px solid #c7d2fe",
+                animation: "modalFadeIn 0.24s cubic-bezier(0.16, 1, 0.3, 1)",
+              }}
+            >
+              {/* Cabeçalho Índigo Clean */}
+              <div
+                style={{
+                  background: "linear-gradient(135deg, #1e1b4b 0%, #3730a3 55%, #4f46e5 100%)",
+                  padding: "20px 24px",
+                  color: "#ffffff",
+                  display: "flex",
+                  alignItems: "flex-start",
+                  justifyContent: "space-between",
+                  gap: 14,
+                }}
+              >
+                <div>
+                  <div
+                    style={{
+                      display: "inline-block",
+                      padding: "3px 10px",
+                      borderRadius: 999,
+                      background: "rgba(167, 243, 208, 0.18)",
+                      border: "1px solid rgba(110, 231, 183, 0.45)",
+                      color: "#a7f3d0",
+                      fontSize: 10.5,
+                      fontWeight: 800,
+                      letterSpacing: "0.04em",
+                      textTransform: "uppercase",
+                      marginBottom: 6,
+                    }}
+                  >
+                    ✨ Refinamento Pós-100% nos Bastidores • 100% das Regras Preservadas
+                  </div>
+                  <h3 style={{ margin: "0 0 4px", fontSize: 19, fontWeight: 800, color: "#ffffff" }}>
+                    Podemos melhorar a agenda de {resultado.otimizacao_docente_pos100.melhorias.length} professor(es)!
+                  </h3>
+                  <p style={{ margin: 0, fontSize: 12.5, color: "rgba(255,255,255,0.88)", lineHeight: 1.45 }}>
+                    Sem alterar o fechamento 100% das turmas nem violar disponibilidades ou aulas duplas obrigatórias,
+                    encontramos permutações que liberam dias de folga e eliminam janelas críticas:
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowModalOtimizacaoDocente(false)}
+                  style={{
+                    width: 30,
+                    height: 30,
+                    borderRadius: 999,
+                    border: "none",
+                    background: "rgba(255,255,255,0.16)",
+                    color: "#ffffff",
+                    fontSize: 14,
+                    fontWeight: 800,
+                    cursor: "pointer",
+                    flexShrink: 0,
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* Barra Resumo de Ganho Global */}
+              <div
+                style={{
+                  background: "#f8fafc",
+                  borderBottom: "1px solid #e2e8f0",
+                  padding: "10px 24px",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 10,
+                  fontSize: 12,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                  {(resultado.otimizacao_docente_pos100.dias_folga_ganhos_total || 0) > 0 && (
+                    <span
+                      style={{
+                        padding: "3px 10px",
+                        borderRadius: 999,
+                        background: "#dcfce7",
+                        color: "#166534",
+                        fontWeight: 800,
+                      }}
+                    >
+                      🎉 +{resultado.otimizacao_docente_pos100.dias_folga_ganhos_total} dia(s) inteiro(s) de folga ganho(s)
+                    </span>
+                  )}
+                  {(resultado.otimizacao_docente_pos100.janelas_eliminadas_total || 0) > 0 && (
+                    <span
+                      style={{
+                        padding: "3px 10px",
+                        borderRadius: 999,
+                        background: "#e0e7ff",
+                        color: "#3730a3",
+                        fontWeight: 800,
+                      }}
+                    >
+                      ⚡ -{resultado.otimizacao_docente_pos100.janelas_eliminadas_total} janela(s) eliminada(s) no turno
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const lista = resultado.otimizacao_docente_pos100.melhorias || [];
+                    const todosMarcados = lista.every((m) => Boolean(profsSelecionadosOtimizacao[m.professor_id]));
+                    const next = {};
+                    for (const m of lista) next[m.professor_id] = !todosMarcados;
+                    setProfsSelecionadosOtimizacao(next);
+                  }}
+                  style={{
+                    border: "none",
+                    background: "transparent",
+                    color: "#4f46e5",
+                    fontWeight: 700,
+                    fontSize: 12,
+                    cursor: "pointer",
+                    padding: 0,
+                  }}
+                >
+                  Alternar seleção
+                </button>
+              </div>
+
+              {/* Lista de Professores Beneficiados (Antes × Depois) */}
+              <div
+                style={{
+                  padding: "16px 24px",
+                  overflowY: "auto",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 10,
+                  flex: 1,
+                }}
+              >
+                {resultado.otimizacao_docente_pos100.melhorias.map((m) => {
+                  const marcado = Boolean(profsSelecionadosOtimizacao[m.professor_id]);
+                  const ganhouDia = m.dias_depois < m.dias_antes;
+                  return (
+                    <label
+                      key={m.professor_id}
+                      style={{
+                        display: "flex",
+                        alignItems: "flex-start",
+                        gap: 12,
+                        padding: "12px 14px",
+                        borderRadius: 12,
+                        border: marcado ? "1.5px solid #818cf8" : "1px solid #e2e8f0",
+                        background: marcado ? "#f8faff" : "#ffffff",
+                        cursor: "pointer",
+                        transition: "all 0.15s",
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={marcado}
+                        onChange={(e) =>
+                          setProfsSelecionadosOtimizacao((prev) => ({
+                            ...prev,
+                            [m.professor_id]: e.target.checked,
+                          }))
+                        }
+                        style={{ marginTop: 3, width: 16, height: 16, accentColor: "#4f46e5", cursor: "pointer" }}
+                      />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            flexWrap: "wrap",
+                            gap: 8,
+                            marginBottom: 6,
+                          }}
+                        >
+                          <span style={{ fontSize: 13.5, fontWeight: 800, color: "#1e293b" }}>
+                            👨‍🏫 {m.professor_nome}{" "}
+                            <span style={{ fontSize: 11.5, fontWeight: 600, color: "#64748b" }}>
+                              ({m.total_aulas} aulas/sem)
+                            </span>
+                          </span>
+                          <span
+                            style={{
+                              padding: "2px 9px",
+                              borderRadius: 999,
+                              background: ganhouDia ? "#dcfce7" : "#e0e7ff",
+                              color: ganhouDia ? "#15803d" : "#3730a3",
+                              fontSize: 11,
+                              fontWeight: 800,
+                            }}
+                          >
+                            {ganhouDia
+                              ? `🎉 +${m.dias_antes - m.dias_depois} dia livre (${(m.dias_liberados_nomes || []).join(", ")})`
+                              : `⚡ -${m.janelas_antes - m.janelas_depois} janela(s)`}
+                          </span>
+                        </div>
+
+                        <div
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                            gap: 8,
+                            fontSize: 12,
+                          }}
+                        >
+                          <div
+                            style={{
+                              padding: "7px 10px",
+                              borderRadius: 8,
+                              background: "#fff7ed",
+                              border: "1px solid #fed7aa",
+                              color: "#9a3412",
+                            }}
+                          >
+                            <strong style={{ display: "block", fontSize: 10.5, textTransform: "uppercase", opacity: 0.85 }}>
+                              Antes
+                            </strong>
+                            {m.detalhe_antes}
+                          </div>
+                          <div
+                            style={{
+                              padding: "7px 10px",
+                              borderRadius: 8,
+                              background: "#ecfdf5",
+                              border: "1px solid #a7f3d0",
+                              color: "#065f46",
+                              fontWeight: 600,
+                            }}
+                          >
+                            <strong style={{ display: "block", fontSize: 10.5, textTransform: "uppercase", opacity: 0.85 }}>
+                              Depois (100% mantido)
+                            </strong>
+                            {m.detalhe_depois}
+                          </div>
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+
+              {/* Rodapé de Decisão */}
+              <div
+                style={{
+                  padding: "14px 24px",
+                  borderTop: "1px solid #e2e8f0",
+                  background: "#f8fafc",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 10,
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setShowModalOtimizacaoDocente(false)}
+                  style={{
+                    padding: "10px 16px",
+                    borderRadius: 10,
+                    border: "1px solid #cbd5e1",
+                    background: "#ffffff",
+                    color: "#475569",
+                    fontWeight: 700,
+                    fontSize: 13,
+                    cursor: "pointer",
+                  }}
+                >
+                  Manter Grade Atual Sem Alterar
+                </button>
+
+                {(() => {
+                  const qtdMarcados = (resultado.otimizacao_docente_pos100.melhorias || []).filter((m) =>
+                    Boolean(profsSelecionadosOtimizacao[m.professor_id])
+                  ).length;
+                  return (
+                    <button
+                      type="button"
+                      disabled={aplicandoOtimizacaoDocente || qtdMarcados === 0}
+                      onClick={aplicarOtimizacaoDocenteSelecionada}
+                      style={{
+                        padding: "10px 20px",
+                        borderRadius: 10,
+                        border: "none",
+                        background:
+                          qtdMarcados === 0
+                            ? "#94a3b8"
+                            : "linear-gradient(135deg, #4f46e5 0%, #3730a3 100%)",
+                        color: "#ffffff",
+                        fontWeight: 800,
+                        fontSize: 13.5,
+                        cursor: aplicandoOtimizacaoDocente ? "wait" : qtdMarcados === 0 ? "not-allowed" : "pointer",
+                        boxShadow: qtdMarcados > 0 ? "0 6px 16px rgba(79, 70, 229, 0.28)" : "none",
+                      }}
+                    >
+                      {aplicandoOtimizacaoDocente
+                        ? "Aplicando melhorias…"
+                        : `✨ Aplicar Melhorias em ${qtdMarcados} Professor(es)`}
+                    </button>
+                  );
+                })()}
+              </div>
+            </div>
+          </div>
+        )}
 
       {/* Animações */}
       <style>{`

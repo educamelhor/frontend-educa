@@ -28,6 +28,114 @@ const STATUS_STYLE = {
   indisponivel: { bg: "#ef4444", hover: "#dc2626", label: "Excluir",       text: "#fff" },
 };
 
+const MODOS_AULAS_DUPLAS = [
+  {
+    id: "simples",
+    icon: "1️⃣",
+    shortBadge: "1x Simples",
+    titulo: "Aula Simples",
+    subtitulo: "Distribui 1 aula por dia em dias separados.",
+    activeBg: "#fffbeb",
+    activeBorder: "#f59e0b",
+    activeText: "#92400e",
+    badgeBg: "#fef3c7",
+    badgeText: "#92400e",
+  },
+  {
+    id: "prioritario",
+    icon: "⭐",
+    shortBadge: "⭐ 2x",
+    titulo: "Prioridade Aulas Duplas",
+    subtitulo: "Prioriza duplas geminadas, flexibilizando se necessário.",
+    activeBg: "#eff6ff",
+    activeBorder: "#2563eb",
+    activeText: "#1e3a8a",
+    badgeBg: "#e0f2fe",
+    badgeText: "#0369a1",
+  },
+  {
+    id: "obrigatorio",
+    icon: "🔒",
+    shortBadge: "🔒 2x",
+    titulo: "Obrigatório Aulas Duplas",
+    subtitulo: "Exige aulas duplas geminadas ou informa impossibilidade.",
+    activeBg: "#f0fdf4",
+    activeBorder: "#16a34a",
+    activeText: "#14532d",
+    badgeBg: "#dcfce7",
+    badgeText: "#15803d",
+  },
+];
+
+function normalizarPreferenciaProf(raw, escolaPrefereDuplas = true) {
+  let regrasObj = {};
+  try {
+    regrasObj =
+      typeof raw?.regras_json === "string"
+        ? JSON.parse(raw.regras_json || "{}") || {}
+        : raw?.regras_json && typeof raw.regras_json === "object"
+        ? { ...raw.regras_json }
+        : {};
+  } catch {
+    regrasObj = {};
+  }
+
+  const modoRaw = String(regrasObj.modo_aulas_duplas || raw?.modo_aulas_duplas || "").toLowerCase();
+  let modo_aulas_duplas = "prioritario";
+  if (["simples", "prioritario", "obrigatorio"].includes(modoRaw)) {
+    modo_aulas_duplas = modoRaw;
+  } else if (raw?.prefere_aula_unica) {
+    modo_aulas_duplas = "simples";
+  } else {
+    modo_aulas_duplas = escolaPrefereDuplas ? "prioritario" : "simples";
+  }
+
+  const autorizar_dupla_recreio =
+    modo_aulas_duplas === "obrigatorio"
+      ? Boolean(regrasObj.autorizar_dupla_recreio ?? raw?.autorizar_dupla_recreio ?? false)
+      : false;
+
+  return {
+    modo_aulas_duplas,
+    autorizar_dupla_recreio,
+    prefere_aula_unica: modo_aulas_duplas === "simples" ? 1 : 0,
+    prefere_aula_dupla: modo_aulas_duplas !== "simples" ? 1 : 0,
+    evitar_janela_interna: raw?.evitar_janela_interna ? 1 : 0,
+    janela_no_inicio_ok: raw?.janela_no_inicio_ok !== undefined ? (raw.janela_no_inicio_ok ? 1 : 0) : 1,
+    janela_no_fim_ok: raw?.janela_no_fim_ok !== undefined ? (raw.janela_no_fim_ok ? 1 : 0) : 1,
+    max_slots_mesma_turma_dia: Number(raw?.max_slots_mesma_turma_dia ?? 2),
+    regras_json: {
+      ...regrasObj,
+      modo_aulas_duplas,
+      autorizar_dupla_recreio,
+    },
+  };
+}
+
+function montarPayloadUpsertPref(professorId, turnoRef, anoLetivoRef, prefObj) {
+  const modo = prefObj.modo_aulas_duplas || "prioritario";
+  const autorizarRecreio = modo === "obrigatorio" ? Boolean(prefObj.autorizar_dupla_recreio) : false;
+  const regrasMerged = {
+    ...(prefObj.regras_json || {}),
+    modo_aulas_duplas: modo,
+    autorizar_dupla_recreio: autorizarRecreio,
+  };
+  return {
+    professor_id: Number(professorId),
+    turno: String(turnoRef || "").toLowerCase(),
+    ano_letivo: anoLetivoRef,
+    modo_aulas_duplas: modo,
+    autorizar_dupla_recreio: autorizarRecreio,
+    prefere_aula_unica: modo === "simples" ? 1 : 0,
+    prefere_aula_dupla: modo !== "simples" ? 1 : 0,
+    evitar_janela_interna: prefObj.evitar_janela_interna ? 1 : 0,
+    janela_no_inicio_ok: prefObj.janela_no_inicio_ok ?? 1,
+    janela_no_fim_ok: prefObj.janela_no_fim_ok ?? 1,
+    max_slots_mesma_turma_dia: prefObj.max_slots_mesma_turma_dia ?? 2,
+    regras_json: regrasMerged,
+  };
+}
+
 function proxStatus(s) {
   const idx = STATUS_CICLO.indexOf(s);
   return STATUS_CICLO[(idx + 1) % STATUS_CICLO.length];
@@ -62,9 +170,14 @@ export default function DisponibilidadePage({
   const [busca, setBusca]             = useState("");
   const [showModalLimpar, setShowModalLimpar] = useState(false);
   
-  // Preferências do Professor Selecionado
-  const [prefAtual, setPrefAtual] = useState({ prefere_aula_unica: 0, evitar_janela_interna: 1 });
+  // Preferências dos Professores do Turno + Professor Selecionado
+  const escolaPrefereDuplas = config?.regras_gerais?.preferencia_aulas_duplas !== false;
+  const recreioLiberadoGlobal = config?.regras_gerais?.bloquear_duplas_no_recreio === false;
+  const [prefsPorProf, setPrefsPorProf] = useState({});
+  const [prefAtual, setPrefAtual] = useState(() => normalizarPreferenciaProf({}, escolaPrefereDuplas));
   const [salvandoPref, setSalvandoPref] = useState(false);
+  const [mostrarLotePref, setMostrarLotePref] = useState(false);
+  const [aplicandoLotePref, setAplicandoLotePref] = useState(false);
 
   const nPeriodos = periodosPorTurno[turno] || 5;
   const dias      = DIAS.filter(d => diasLetivos.includes(d.num));
@@ -111,9 +224,12 @@ export default function DisponibilidadePage({
       // seleciona highlight ou primeiro
       if (highlightProfId && ativos.find(p => p.id === highlightProfId)) {
         setProfSel(highlightProfId);
-      } else if (ativos.length > 0 && !profSel) {
+      } else if (ativos.length > 0 && (!profSel || !ativos.find(p => p.id === profSel))) {
         setProfSel(ativos[0].id);
       }
+
+      // Hidrata preferências do turno em lote (com fallback paralelo seguro caso endpoint batch ainda não esteja ativo)
+      carregarPreferenciasDoTurno(ativos);
     } catch (e) {
       console.error("Erro ao carregar disponibilidades", e);
     } finally {
@@ -121,40 +237,184 @@ export default function DisponibilidadePage({
     }
   }, [turno, vigencia.ano_letivo]); // eslint-disable-line
 
+  const carregarPreferenciasDoTurno = useCallback(async (listaProfs) => {
+    if (!Array.isArray(listaProfs) || listaProfs.length === 0) {
+      setPrefsPorProf({});
+      return;
+    }
+    const turnoNorm = String(turno || "").toLowerCase();
+    try {
+      const resBatch = await api.get("/api/preferencias/turno", {
+        params: { turno: turnoNorm, ano_letivo: vigencia.ano_letivo },
+      });
+      const rawMap = resBatch?.data?.preferencias || null;
+      if (rawMap && typeof rawMap === "object") {
+        const nextMap = {};
+        for (const p of listaProfs) {
+          nextMap[p.id] = normalizarPreferenciaProf(rawMap[p.id] || rawMap[String(p.id)] || {}, escolaPrefereDuplas);
+        }
+        setPrefsPorProf(nextMap);
+        return;
+      }
+    } catch {
+      // Fallback individual em chunks de 8 professores (zero impacto na renderização)
+    }
+
+    const nextMap = {};
+    const chunkSize = 8;
+    for (let i = 0; i < listaProfs.length; i += chunkSize) {
+      const slice = listaProfs.slice(i, i + chunkSize);
+      const results = await Promise.all(
+        slice.map((p) =>
+          api
+            .get("/api/preferencias", {
+              params: { professor_id: p.id, turno: turnoNorm, ano_letivo: vigencia.ano_letivo },
+            })
+            .then((r) => [p.id, normalizarPreferenciaProf(r.data, escolaPrefereDuplas)])
+            .catch(() => [p.id, normalizarPreferenciaProf({}, escolaPrefereDuplas)])
+        )
+      );
+      for (const [id, prefNorm] of results) {
+        nextMap[id] = prefNorm;
+      }
+    }
+    setPrefsPorProf(nextMap);
+  }, [turno, vigencia.ano_letivo, escolaPrefereDuplas]);
+
   useEffect(() => { carregar(); }, [carregar]);
 
-  // ── Carga de Preferências Individuais ──────────────────────────
+  // ── Sincroniza Preferências do Professor Selecionado ───────────────────
   useEffect(() => {
     if (!profSel) return;
+    if (prefsPorProf[profSel]) {
+      setPrefAtual(prefsPorProf[profSel]);
+      return;
+    }
     api.get("/api/preferencias", { params: { professor_id: profSel, turno, ano_letivo: vigencia.ano_letivo } })
       .then(res => {
-        setPrefAtual({
-          prefere_aula_unica: res.data?.prefere_aula_unica || 0,
-          evitar_janela_interna: res.data?.evitar_janela_interna !== undefined ? res.data.evitar_janela_interna : 0,
-        });
+        const normPref = normalizarPreferenciaProf(res.data, escolaPrefereDuplas);
+        setPrefAtual(normPref);
+        setPrefsPorProf(prev => ({ ...prev, [profSel]: normPref }));
       })
       .catch(err => console.error("Erro ao carregar preferências do professor:", err));
-  }, [profSel, turno, vigencia.ano_letivo]);
+  }, [profSel, turno, vigencia.ano_letivo, prefsPorProf, escolaPrefereDuplas]);
 
-  // ── Atualizar Preferência ──────────────────────────────────────
-  async function togglePref(key) {
+  // ── Persistir Preferência Individual (Não-Destrutiva em regras_json) ───
+  async function salvarPreferenciaProf(patch) {
     if (!profSel) return;
-    const newVal = prefAtual[key] ? 0 : 1;
-    const novaPref = { ...prefAtual, [key]: newVal };
-    setPrefAtual(novaPref); // otimista
+    const anterior = prefAtual;
+    const proximoModo = patch.modo_aulas_duplas ?? anterior.modo_aulas_duplas ?? "prioritario";
+    const proximoRecreio =
+      proximoModo === "obrigatorio"
+        ? Boolean(patch.autorizar_dupla_recreio ?? anterior.autorizar_dupla_recreio)
+        : false;
+
+    const novaPref = normalizarPreferenciaProf(
+      {
+        ...anterior,
+        ...patch,
+        modo_aulas_duplas: proximoModo,
+        autorizar_dupla_recreio: proximoRecreio,
+        regras_json: {
+          ...(anterior.regras_json || {}),
+          modo_aulas_duplas: proximoModo,
+          autorizar_dupla_recreio: proximoRecreio,
+        },
+      },
+      escolaPrefereDuplas
+    );
+
+    setPrefAtual(novaPref);
+    setPrefsPorProf(prev => ({ ...prev, [profSel]: novaPref }));
     setSalvandoPref(true);
     try {
-      await api.post("/api/preferencias/upsert", {
-        professor_id: profSel,
-        turno: turno,
-        ano_letivo: vigencia.ano_letivo,
-        ...novaPref,
-      });
+      await api.post(
+        "/api/preferencias/upsert",
+        montarPayloadUpsertPref(profSel, turno, vigencia.ano_letivo, novaPref)
+      );
     } catch (e) {
       console.error("Erro ao salvar preferência:", e);
-      setPrefAtual(prefAtual); // rollback em erro
+      setPrefAtual(anterior);
+      setPrefsPorProf(prev => ({ ...prev, [profSel]: anterior }));
+      setMsg("⚠️ Não foi possível salvar a preferência deste professor. Tente novamente.");
+      setTimeout(() => setMsg(""), 4000);
     } finally {
       setSalvandoPref(false);
+    }
+  }
+
+  // ── Aplicar Regime de Aulas Duplas em Lote para Todo o Turno ───────────
+  async function aplicarModoDuplasEmLote(novoModo) {
+    if (!professores.length || aplicandoLotePref) return;
+    setAplicandoLotePref(true);
+    const snapshotAnterior = { ...prefsPorProf };
+
+    const novoMapa = {};
+    for (const p of professores) {
+      const baseP = prefsPorProf[p.id] || normalizarPreferenciaProf({}, escolaPrefereDuplas);
+      novoMapa[p.id] = normalizarPreferenciaProf(
+        {
+          ...baseP,
+          modo_aulas_duplas: novoModo,
+          autorizar_dupla_recreio: novoModo === "obrigatorio" ? Boolean(baseP.autorizar_dupla_recreio) : false,
+          regras_json: {
+            ...(baseP.regras_json || {}),
+            modo_aulas_duplas: novoModo,
+            autorizar_dupla_recreio: novoModo === "obrigatorio" ? Boolean(baseP.autorizar_dupla_recreio) : false,
+          },
+        },
+        escolaPrefereDuplas
+      );
+    }
+
+    setPrefsPorProf(novoMapa);
+    if (profSel && novoMapa[profSel]) {
+      setPrefAtual(novoMapa[profSel]);
+    }
+
+    try {
+      let loteOk = false;
+      try {
+        await api.post("/api/preferencias/lote", {
+          turno: String(turno || "").toLowerCase(),
+          ano_letivo: vigencia.ano_letivo,
+          professor_ids: professores.map((p) => p.id),
+          modo_aulas_duplas: novoModo,
+        });
+        loteOk = true;
+      } catch {
+        loteOk = false;
+      }
+
+      if (!loteOk) {
+        const chunkSize = 8;
+        for (let i = 0; i < professores.length; i += chunkSize) {
+          const slice = professores.slice(i, i + chunkSize);
+          await Promise.all(
+            slice.map((p) =>
+              api.post(
+                "/api/preferencias/upsert",
+                montarPayloadUpsertPref(p.id, turno, vigencia.ano_letivo, novoMapa[p.id])
+              )
+            )
+          );
+        }
+      }
+
+      const labelModo = MODOS_AULAS_DUPLAS.find((m) => m.id === novoModo)?.titulo || novoModo;
+      setMostrarLotePref(false);
+      setMsg(`✅ Padrão "${labelModo}" aplicado aos ${professores.length} professores do turno!`);
+      setTimeout(() => setMsg(""), 4000);
+    } catch (e) {
+      console.error("Erro ao aplicar padrão em lote:", e);
+      setPrefsPorProf(snapshotAnterior);
+      if (profSel && snapshotAnterior[profSel]) {
+        setPrefAtual(snapshotAnterior[profSel]);
+      }
+      setMsg("⚠️ Falha ao aplicar configuração em lote. Tente novamente.");
+      setTimeout(() => setMsg(""), 4000);
+    } finally {
+      setAplicandoLotePref(false);
     }
   }
 
@@ -460,10 +720,72 @@ export default function DisponibilidadePage({
           display: "flex", flexDirection: "column",
         }}>
           {/* Header do painel */}
-          <div style={{ padding: "14px 16px 10px", borderBottom: "1px solid #e2e8f0" }}>
-            <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 }}>
-              👤 Professores
+          <div style={{ padding: "14px 14px 10px", borderBottom: "1px solid #e2e8f0" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, marginBottom: 8 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase", letterSpacing: 0.8 }}>
+                👤 Professores
+              </div>
+              {professores.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setMostrarLotePref(prev => !prev)}
+                  title="Definir formato de aulas padrão para todos os professores deste turno"
+                  style={{
+                    padding: "2px 8px",
+                    borderRadius: 999,
+                    border: mostrarLotePref ? "1px solid #2563eb" : "1px solid #cbd5e1",
+                    background: mostrarLotePref ? "#eff6ff" : "#ffffff",
+                    color: mostrarLotePref ? "#1d4ed8" : "#475569",
+                    fontSize: 10,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  ⚙️ Em Lote
+                </button>
+              )}
             </div>
+
+            {mostrarLotePref && (
+              <div
+                style={{
+                  background: "#ffffff",
+                  border: "1px solid #cbd5e1",
+                  borderRadius: 10,
+                  padding: "8px 9px",
+                  marginBottom: 8,
+                  boxShadow: "0 4px 12px rgba(15, 23, 42, 0.06)",
+                }}
+              >
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: "#334155", marginBottom: 6 }}>
+                  Aplicar a todos ({professores.length}):
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                  {MODOS_AULAS_DUPLAS.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      disabled={aplicandoLotePref}
+                      onClick={() => aplicarModoDuplasEmLote(m.id)}
+                      style={{
+                        textAlign: "left",
+                        padding: "5px 8px",
+                        borderRadius: 7,
+                        border: `1px solid ${m.activeBorder}55`,
+                        background: m.activeBg,
+                        color: m.activeText,
+                        fontSize: 10.5,
+                        fontWeight: 700,
+                        cursor: aplicandoLotePref ? "wait" : "pointer",
+                      }}
+                    >
+                      {m.icon} {m.titulo}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <input
               value={busca}
               onChange={e => setBusca(e.target.value)}
@@ -501,7 +823,7 @@ export default function DisponibilidadePage({
                   <div style={{ fontSize: 13, fontWeight: sel ? 700 : 600, color: sel ? "#1d4ed8" : "#1e293b", lineHeight: 1.3 }}>
                     {p.nome}
                   </div>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
+                  <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 4, marginTop: 4 }}>
                     {getDisciplinas(p).map(d => (
                       <span key={d} style={{
                         background: sel ? "#bfdbfe" : "#e2e8f0",
@@ -514,6 +836,30 @@ export default function DisponibilidadePage({
                         {d}
                       </span>
                     ))}
+                    {(() => {
+                      const pPref = prefsPorProf[p.id];
+                      if (!pPref) return null;
+                      const mInfo = MODOS_AULAS_DUPLAS.find(m => m.id === pPref.modo_aulas_duplas) || MODOS_AULAS_DUPLAS[1];
+                      const badgeTxt =
+                        pPref.modo_aulas_duplas === "obrigatorio" && pPref.autorizar_dupla_recreio
+                          ? "🔒 2x ☕"
+                          : mInfo.shortBadge;
+                      return (
+                        <span
+                          style={{
+                            background: mInfo.badgeBg,
+                            color: mInfo.badgeText,
+                            padding: "2px 6px",
+                            borderRadius: 999,
+                            fontSize: 9.5,
+                            fontWeight: 800,
+                          }}
+                          title={`Regime: ${mInfo.titulo}${pPref.autorizar_dupla_recreio ? " (autoriza dupla no intervalo)" : ""}`}
+                        >
+                          {badgeTxt}
+                        </span>
+                      );
+                    })()}
                   </div>
                   {isDirty && (
                     <span style={{
@@ -707,54 +1053,205 @@ export default function DisponibilidadePage({
             </div>
           )}
 
-          {/* Painel de Exceções do Professor (Opcional) */}
-          {profAtual && !carregando && (
-            <div style={{
-              marginTop: 24, background: "#fff", padding: "20px 24px",
-              borderRadius: 16, border: "1px solid #e2e8f0", boxShadow: "0 2px 12px rgba(0,0,0,0.04)"
-            }}>
-              <h3 style={{ margin: "0 0 16px", fontSize: 15, fontWeight: 700, color: "#1e3a5f", display: "flex", alignItems: "center", gap: 8 }}>
-                <span>⚙️</span> Exceções para {profAtual.nome.split(" ")[0]}
-                {salvandoPref && <span style={{ fontSize: 11, color: "#94a3b8", fontWeight: 600 }}>Salvando...</span>}
-              </h3>
-              
-              <div style={{ display: "flex", gap: 24, flexWrap: "wrap" }}>
-                {/* Toggle: Aula Simples */}
-                <label style={{
-                  display: "flex", alignItems: "center", gap: 12, cursor: "pointer",
-                  background: prefAtual.prefere_aula_unica ? "#eff6ff" : "#f8fafc",
-                  padding: "12px 16px", borderRadius: 12, border: prefAtual.prefere_aula_unica ? "1px solid #bfdbfe" : "1px solid #e2e8f0",
-                  transition: "all 0.2s", flex: "1 1 300px"
-                }}>
-                  <div style={{ position: "relative", width: 44, height: 24, borderRadius: 12, background: prefAtual.prefere_aula_unica ? "#3b82f6" : "#cbd5e1", transition: "0.3s" }}>
-                    <div style={{ position: "absolute", top: 2, left: prefAtual.prefere_aula_unica ? 22 : 2, width: 20, height: 20, borderRadius: "50%", background: "#fff", transition: "0.3s", boxShadow: "0 2px 4px rgba(0,0,0,0.2)" }} />
-                  </div>
-                  <input type="checkbox" checked={!!prefAtual.prefere_aula_unica} onChange={() => togglePref("prefere_aula_unica")} style={{ display: "none" }} />
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 14, color: prefAtual.prefere_aula_unica ? "#1e3a5f" : "#475569" }}>Preferência por Aula Simples</div>
-                    <div style={{ fontSize: 11, color: "#64748b" }}>Evita agrupar aulas em duplas (germinadas).</div>
-                  </div>
-                </label>
+          {/* Painel Clean de Regras Individuais do Professor (com Revelação Progressiva) */}
+          {profAtual && !carregando && (() => {
+            const turnoKey = String(turno || "matutino").toLowerCase();
+            const recAposRaw =
+              config?.regras_gerais?.recreio_apos_periodo?.[turnoKey] ??
+              config?.intervalos_por_turno?.[turnoKey]?.apos_periodo ??
+              (turnoKey.includes("noturno") ? (nPeriodos >= 5 ? 3 : 2) : 3);
+            const recApos = Number(recAposRaw) || 0;
+            const parRecreioTxt =
+              recApos > 0 && recApos < nPeriodos
+                ? ` (${recApos}ª e ${recApos + 1}ª aula)`
+                : "";
+            const ehObrigatorio = prefAtual.modo_aulas_duplas === "obrigatorio";
+            const autorizaRecreioAtivo = Boolean(prefAtual.autorizar_dupla_recreio);
 
-                {/* Toggle: Sem Janelas */}
-                <label style={{
-                  display: "flex", alignItems: "center", gap: 12, cursor: "pointer",
-                  background: prefAtual.evitar_janela_interna ? "#eff6ff" : "#f8fafc",
-                  padding: "12px 16px", borderRadius: 12, border: prefAtual.evitar_janela_interna ? "1px solid #bfdbfe" : "1px solid #e2e8f0",
-                  transition: "all 0.2s", flex: "1 1 300px"
+            return (
+              <div style={{
+                marginTop: 22, background: "#fff", padding: "20px 24px",
+                borderRadius: 16, border: "1px solid #e2e8f0", boxShadow: "0 2px 12px rgba(0,0,0,0.04)"
+              }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+                  <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: "#1e3a5f", display: "flex", alignItems: "center", gap: 8 }}>
+                    <span>⚙️</span> Formato de Aulas e Exceções para {profAtual.nome.split(" ")[0]}
+                  </h3>
+                  {salvandoPref && (
+                    <span style={{ fontSize: 11.5, color: "#2563eb", fontWeight: 700 }}>
+                      Salvando preferência…
+                    </span>
+                  )}
+                </div>
+
+                {/* Seletor Clean de 3 Opções (Simples | Prioridade Duplas | Obrigatório Duplas) */}
+                <div style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(215px, 1fr))",
+                  gap: 10,
                 }}>
-                  <div style={{ position: "relative", width: 44, height: 24, borderRadius: 12, background: prefAtual.evitar_janela_interna ? "#3b82f6" : "#cbd5e1", transition: "0.3s" }}>
-                    <div style={{ position: "absolute", top: 2, left: prefAtual.evitar_janela_interna ? 22 : 2, width: 20, height: 20, borderRadius: "50%", background: "#fff", transition: "0.3s", boxShadow: "0 2px 4px rgba(0,0,0,0.2)" }} />
+                  {MODOS_AULAS_DUPLAS.map((m) => {
+                    const ativo = prefAtual.modo_aulas_duplas === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => salvarPreferenciaProf({ modo_aulas_duplas: m.id })}
+                        style={{
+                          textAlign: "left",
+                          padding: "13px 15px",
+                          borderRadius: 13,
+                          border: ativo ? `2px solid ${m.activeBorder}` : "1px solid #e2e8f0",
+                          background: ativo ? m.activeBg : "#f8fafc",
+                          cursor: "pointer",
+                          transition: "all 0.16s ease",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 4,
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                          <span style={{ fontSize: 13.5, fontWeight: 800, color: ativo ? m.activeText : "#1e293b" }}>
+                            {m.icon} {m.titulo}
+                          </span>
+                          {ativo && (
+                            <span style={{
+                              fontSize: 10,
+                              fontWeight: 800,
+                              padding: "2px 7px",
+                              borderRadius: 999,
+                              background: m.activeBorder,
+                              color: "#ffffff",
+                            }}>
+                              Ativo
+                            </span>
+                          )}
+                        </div>
+                        <span style={{ fontSize: 11.5, color: ativo ? m.activeText : "#64748b", lineHeight: 1.35 }}>
+                          {m.subtitulo}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Revelação Progressiva: Abre automaticamente APENAS quando "Obrigatório Aulas Duplas" está marcado */}
+                {ehObrigatorio && (
+                  <div style={{
+                    marginTop: 12,
+                    padding: "12px 16px",
+                    borderRadius: 12,
+                    background: recreioLiberadoGlobal
+                      ? "#f0fdf4"
+                      : autorizaRecreioAtivo
+                        ? "#ecfdf5"
+                        : "#fffbeb",
+                    border: `1.5px solid ${
+                      recreioLiberadoGlobal
+                        ? "#86efac"
+                        : autorizaRecreioAtivo
+                          ? "#34d399"
+                          : "#fcd34d"
+                    }`,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: 12,
+                    transition: "all 0.2s ease",
+                  }}>
+                    {recreioLiberadoGlobal ? (
+                      <div style={{ fontSize: 12.5, color: "#166534", fontWeight: 600 }}>
+                        ☕ <strong>Aulas duplas separadas pelo intervalo{parRecreioTxt}:</strong> já estão autorizadas globalmente para a escola em <em>Configurações Gerais</em>.
+                      </div>
+                    ) : (
+                      <>
+                        <div style={{ flex: 1, minWidth: 240 }}>
+                          <div style={{ fontSize: 13.5, fontWeight: 800, color: autorizaRecreioAtivo ? "#065f46" : "#78350f", display: "flex", alignItems: "center", gap: 6 }}>
+                            <span>☕</span>
+                            <span>Autorizo aulas duplas separadas pelo intervalo{parRecreioTxt}</span>
+                          </div>
+                          <div style={{ fontSize: 11.5, color: autorizaRecreioAtivo ? "#047857" : "#92400e", marginTop: 2 }}>
+                            Usado apenas em último caso, quando não houver par livre antes ou depois do recreio para fechar a dupla obrigatória.
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => salvarPreferenciaProf({ autorizar_dupla_recreio: !autorizaRecreioAtivo })}
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 10,
+                            padding: "7px 14px",
+                            borderRadius: 999,
+                            border: autorizaRecreioAtivo ? "1.5px solid #059669" : "1px solid #d97706",
+                            background: autorizaRecreioAtivo ? "#10b981" : "#ffffff",
+                            color: autorizaRecreioAtivo ? "#ffffff" : "#92400e",
+                            fontWeight: 800,
+                            fontSize: 12,
+                            cursor: "pointer",
+                            transition: "all 0.18s ease",
+                          }}
+                        >
+                          <span style={{
+                            width: 34,
+                            height: 18,
+                            borderRadius: 999,
+                            background: autorizaRecreioAtivo ? "rgba(255,255,255,0.32)" : "#cbd5e1",
+                            position: "relative",
+                            display: "inline-block",
+                          }}>
+                            <span style={{
+                              position: "absolute",
+                              top: 2,
+                              left: autorizaRecreioAtivo ? 18 : 2,
+                              width: 14,
+                              height: 14,
+                              borderRadius: "50%",
+                              background: "#ffffff",
+                              transition: "left 0.18s ease",
+                              boxShadow: "0 1px 3px rgba(0,0,0,0.25)",
+                            }} />
+                          </span>
+                          <span>{autorizaRecreioAtivo ? "ON • Autorizado" : "OFF • Não cortar recreio"}</span>
+                        </button>
+                      </>
+                    )}
                   </div>
-                  <input type="checkbox" checked={!!prefAtual.evitar_janela_interna} onChange={() => togglePref("evitar_janela_interna")} style={{ display: "none" }} />
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 14, color: prefAtual.evitar_janela_interna ? "#1e3a5f" : "#475569" }}>Sem Janelas (Horários Vagos)</div>
-                    <div style={{ fontSize: 11, color: "#64748b" }}>Obriga que os horários vagos sejam apenas no início ou no fim do turno.</div>
-                  </div>
-                </label>
+                )}
+
+                {/* Exceção Complementar Clean: Sem Janelas */}
+                <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #f1f5f9" }}>
+                  <label style={{
+                    display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, cursor: "pointer",
+                    background: prefAtual.evitar_janela_interna ? "#eff6ff" : "#f8fafc",
+                    padding: "11px 15px", borderRadius: 12,
+                    border: prefAtual.evitar_janela_interna ? "1px solid #bfdbfe" : "1px solid #e2e8f0",
+                    transition: "all 0.18s ease",
+                  }}>
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: 13.5, color: prefAtual.evitar_janela_interna ? "#1e3a5f" : "#334155" }}>
+                        Sem Janelas (Horários Vagos no Meio do Turno)
+                      </div>
+                      <div style={{ fontSize: 11.5, color: "#64748b" }}>
+                        Concentra os horários vagos deste professor apenas no início ou no fim do turno.
+                      </div>
+                    </div>
+                    <div style={{ position: "relative", width: 44, height: 24, borderRadius: 12, background: prefAtual.evitar_janela_interna ? "#2563eb" : "#cbd5e1", transition: "0.25s", flexShrink: 0 }}>
+                      <div style={{ position: "absolute", top: 2, left: prefAtual.evitar_janela_interna ? 22 : 2, width: 20, height: 20, borderRadius: "50%", background: "#fff", transition: "0.25s", boxShadow: "0 2px 4px rgba(0,0,0,0.2)" }} />
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={!!prefAtual.evitar_janela_interna}
+                      onChange={() => salvarPreferenciaProf({ evitar_janela_interna: prefAtual.evitar_janela_interna ? 0 : 1 })}
+                      style={{ display: "none" }}
+                    />
+                  </label>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       </div>
 

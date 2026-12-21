@@ -1073,10 +1073,10 @@ export default function WizardConfiguracaoGrade({
                     />
                     <div>
                       <div style={{ fontWeight: 700, fontSize: 13.5, color: "#0f172a" }}>
-                        Priorizar Aulas Duplas (Geminadas)
+                        Padrão Geral da Escola: Priorizar Aulas Duplas (Geminadas)
                       </div>
                       <div style={{ fontSize: 11.5, color: "#64748b" }}>
-                        Agrupa aulas da mesma disciplina em horários consecutivos sempre que possível.
+                        Define o padrão inicial do turno. Na etapa <strong>1. Disponibilidades</strong> você pode individualizar cada professor como <em>Aula Simples</em>, <em>Prioridade Duplas</em> ou <em>Obrigatório Duplas</em>.
                       </div>
                     </div>
                   </label>
@@ -1117,7 +1117,7 @@ export default function WizardConfiguracaoGrade({
                         {recreioPrincipal > 0 ? `(bloqueia par #${recreioPrincipal}–#${recreioPrincipal + 1})` : ""}
                       </div>
                       <div style={{ fontSize: 11.5, color: "#92400e" }}>
-                        Evita que uma aula dupla comece antes do recreio e termine depois.
+                        Evita que uma aula dupla comece antes do recreio e termine depois (você ainda poderá autorizar exceções individuais para professores com <em>Dupla Obrigatória</em> na etapa <strong>1. Disponibilidades</strong>).
                       </div>
                     </div>
                   </label>

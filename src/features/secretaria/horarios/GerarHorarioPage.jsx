@@ -927,6 +927,12 @@ export default function GerarHorarioPage({
               },
             };
           }
+          if (nomesProfessores && Object.keys(nomesProfessores).length > 0) {
+            data.payload = {
+              ...data.payload,
+              _nomes_professores: nomesProfessores,
+            };
+          }
           payloadData = data;
           setSolverPayload(data.payload);
           if (
@@ -1187,6 +1193,49 @@ export default function GerarHorarioPage({
               }
             : prev
         );
+      }
+
+      if (
+        Array.isArray(sol.patch_preferencias_professores) &&
+        sol.patch_preferencias_professores.length > 0
+      ) {
+        try {
+          await api.post("/api/preferencias/lote", {
+            turno: turno.toLowerCase(),
+            itens: sol.patch_preferencias_professores,
+          });
+        } catch (errPrefSave) {
+          console.warn("[Urânia+] Falha ao persistir preferências por professor, aplicando em memória:", errPrefSave?.message);
+        }
+
+        setSolverPayload((prev) => {
+          if (!prev) return prev;
+          const nextPrefs = { ...(prev.preferencias || {}) };
+          for (const it of sol.patch_preferencias_professores) {
+            const pId = Number(it.professor_id);
+            if (!pId) continue;
+            const cur = nextPrefs[pId] || nextPrefs[String(pId)] || {};
+            const modo = it.modo_aulas_duplas;
+            const autRec = modo === "obrigatorio" ? Boolean(it.autorizar_dupla_recreio) : false;
+            nextPrefs[pId] = {
+              ...cur,
+              modo_aulas_duplas: modo,
+              obrigatorio_aula_dupla: modo === "obrigatorio",
+              prefere_aula_dupla: modo !== "simples",
+              prefere_aula_unica: modo === "simples",
+              autorizar_dupla_recreio: autRec,
+              regras_json: {
+                ...(cur?.regras_json || {}),
+                modo_aulas_duplas: modo,
+                autorizar_dupla_recreio: autRec,
+              },
+            };
+          }
+          return {
+            ...prev,
+            preferencias: nextPrefs,
+          };
+        });
       }
 
       if (sol.ignorar_fixos) {
@@ -3898,6 +3947,9 @@ export default function GerarHorarioPage({
                 const impossHard = Array.isArray(dc?.impossibilidades_hard)
                   ? dc.impossibilidades_hard
                   : [];
+                const bloqueiosDuplasObrig = Array.isArray(dc?.bloqueios_duplas_obrigatorias)
+                  ? dc.bloqueios_duplas_obrigatorias
+                  : [];
                 const diagIndisp = dc?.diagnostico_indisponibilidade || null;
 
                 // Agrupa slots 'Excluir' necessários por professor para leitura limpa
@@ -3912,6 +3964,75 @@ export default function GerarHorarioPage({
 
                 return (
                   <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                    {/* BLOCO 0: PROVA MATEMÁTICA DE AULAS DUPLAS OBRIGATÓRIAS POR PROFESSOR */}
+                    {bloqueiosDuplasObrig.length > 0 && (
+                      <div
+                        style={{
+                          background: "#fffbeb",
+                          border: "1.5px solid #fcd34d",
+                          borderLeft: "5px solid #d97706",
+                          borderRadius: 12,
+                          padding: "13px 16px",
+                          color: "#78350f",
+                        }}
+                      >
+                        <div style={{ fontSize: 13, fontWeight: 800, color: "#92400e", marginBottom: 4 }}>
+                          🔒 Limite Matemático em Aulas Duplas Obrigatórias (Modo Estrito Obedecido)
+                        </div>
+                        <div style={{ fontSize: 11.5, color: "#92400e", marginBottom: 8, lineHeight: 1.45 }}>
+                          O motor respeitou sua exigência e não quebrou nenhuma dupla obrigatória em aulas avulsas. Veja exatamente o que impediu o fechamento estrito:
+                        </div>
+                        <ul style={{ margin: 0, paddingLeft: 18, fontSize: 11.8, lineHeight: 1.5, color: "#451a03" }}>
+                          {bloqueiosDuplasObrig.map((b, idx) => {
+                            if (b.tipo === "DEFICIT_JANELAS_DUPLAS_PROFESSOR") {
+                              const pNome = nomesProfessores[b.professor_id] || `Prof ${b.professor_id}`;
+                              const recTxt = b.recreio_inicio > 0 ? `#${b.recreio_inicio}–#${b.recreio_fim}` : "intervalo";
+                              return (
+                                <li key={`bdo-prof-${idx}`} style={{ marginBottom: 5 }}>
+                                  <strong>👨‍🏫 {pNome}:</strong> exige <strong>{b.pares_exigidos} dupla(s) obrigatória(s)</strong>, mas só possui{" "}
+                                  <strong>{b.janelas_duplas_atuais} janela(s) dupla(s)</strong> nos dias livres{!b.autoriza_recreio_atual ? ` sem atravessar o intervalo (${recTxt})` : ""} (faltam{" "}
+                                  <strong>{b.deficit_pares} dupla(s)</strong>).{" "}
+                                  {b.resolve_com_recreio
+                                    ? `Autorizar dupla no intervalo (${recTxt}) para ${pNome} amplia para ${b.janelas_duplas_com_recreio} janelas e resolve (ou mude para ⭐ Prioridade).`
+                                    : `Mesmo com intervalo há apenas ${b.janelas_duplas_com_recreio} janelas devido aos horários marcados como Excluir — mude para ⭐ Prioridade ou libere horários.`}
+                                </li>
+                              );
+                            }
+                            if (b.tipo === "SATURACAO_PARES_TURMA_SEMANA") {
+                              const tNome = nomesTurmas[b.turma_id] || `Turma ${b.turma_id}`;
+                              const recTxt = b.recreio_inicio > 0 ? `#${b.recreio_inicio}–#${b.recreio_fim}` : "intervalo";
+                              const candNomes = (b.professores_candidatos_recreio || [])
+                                .slice(0, 4)
+                                .map((id) => nomesProfessores[id] || `Prof ${id}`)
+                                .join(", ");
+                              return (
+                                <li key={`bdo-turma-${idx}`} style={{ marginBottom: 5 }}>
+                                  <strong>🏫 {tNome}:</strong> concentra <strong>{b.pares_obrigatorios_exigidos} duplas obrigatórias</strong> na semana, mas a grade comporta no máximo{" "}
+                                  <strong>{b.capacidade_atual_pares} duplas</strong> sem atravessar o intervalo ({recTxt}) (excedente de <strong>{b.deficit_pares} dupla(s)</strong>).
+                                  {candNomes ? ` Professores candidatos a autorizar intervalo ou flexibilizar para ⭐ Prioridade: ${candNomes}.` : ""}
+                                </li>
+                              );
+                            }
+                            if (b.tipo === "CONGESTAO_PIVOS_DUPLAS_TURNO") {
+                              const pivosTxt = (b.horarios_pivos || []).map((p) => `${p}º`).join(" e ");
+                              const afetadosTxt = (b.professores_alta_carga_afetados || [])
+                                .slice(0, 4)
+                                .map((id) => nomesProfessores[id] || `Prof ${id}`)
+                                .join(", ");
+                              return (
+                                <li key={`bdo-pivo-${idx}`} style={{ marginBottom: 5 }}>
+                                  <strong>⚖️ Saturação dos Horários Centrais ({pivosTxt} horário):</strong> as{" "}
+                                  <strong>{b.pares_obrigatorios_sem_recreio} duplas obrigatórias</strong> ocupam quase todas as vagas do {pivosTxt} horário nas turmas, faltando{" "}
+                                  <strong>{b.deficit_pivos} vaga(s)</strong> para fechar a carga de {afetadosTxt || "professores 30/30"}.
+                                </li>
+                              );
+                            }
+                            return null;
+                          })}
+                        </ul>
+                      </div>
+                    )}
+
                     {/* BLOCO A: SOLUÇÕES PEDAGÓGICAS PRÉ-SIMULADAS E COMPROVADAS */}
                     {solucoesComprovadas.length > 0 && (
                       <div
@@ -3967,6 +4088,36 @@ export default function GerarHorarioPage({
                                   <span style={{ fontSize: 11, fontWeight: 700, color: "#0369a1" }}>
                                     🔗 {sol.pares_geminados} duplas geminadas
                                   </span>
+                                  {sol.acao_professor_tipo === "autorizar_recreio_prof" && (
+                                    <span
+                                      style={{
+                                        fontSize: 10.5,
+                                        fontWeight: 800,
+                                        padding: "2px 8px",
+                                        borderRadius: 999,
+                                        background: "#fef3c7",
+                                        color: "#92400e",
+                                        border: "1px solid #fcd34d",
+                                      }}
+                                    >
+                                      ☕ Exceção de Intervalo por Professor
+                                    </span>
+                                  )}
+                                  {sol.acao_professor_tipo === "relaxar_obrigatorio_prof" && (
+                                    <span
+                                      style={{
+                                        fontSize: 10.5,
+                                        fontWeight: 800,
+                                        padding: "2px 8px",
+                                        borderRadius: 999,
+                                        background: "#eff6ff",
+                                        color: "#1d4ed8",
+                                        border: "1px solid #bfdbfe",
+                                      }}
+                                    >
+                                      ⭐ Ajuste Cirúrgico por Professor
+                                    </span>
+                                  )}
                                 </div>
                                 <div style={{ fontSize: 13, fontWeight: 800, color: "#0f172a" }}>
                                   {sol.titulo}

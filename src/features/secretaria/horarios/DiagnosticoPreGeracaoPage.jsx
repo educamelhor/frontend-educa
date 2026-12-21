@@ -267,10 +267,21 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
         .then(({ data }) => { if (!cancelled) { setDisponib(data); setLoadD(false); } })
         .catch(() => { if (!cancelled) { setDisponib(null); setLoadD(false); } });
 
-      // Payload matemático completo do turno para auditoria antecipada (Teorema de Hall + Polos × 30/30)
-      api.get("/api/grade/solver-payload", { params: { turno, semestre, ano: anoParam } })
-        .then(({ data }) => { if (!cancelled) setSolverPl(data?.payload || null); })
-        .catch(() => { if (!cancelled) setSolverPl(null); });
+      // Payload matemático completo do turno para auditoria antecipada (Teorema de Hall + Polos × 30/30 + Duplas Obrigatórias)
+      Promise.all([
+        api.get("/api/grade/solver-payload", { params: { turno: String(turno || "").toLowerCase(), semestre, ano: anoParam } }).catch(() => ({ data: null })),
+        api.get("/api/professores", { params: { turno: String(turno || "").toLowerCase(), ano_letivo: anoParam } }).catch(() => ({ data: [] })),
+      ]).then(([resPl, resProfs]) => {
+        if (cancelled) return;
+        const pl = resPl?.data?.payload || null;
+        if (pl) {
+          const profList = Array.isArray(resProfs?.data) ? resProfs.data : [];
+          if (profList.length > 0 && (!Array.isArray(pl.professores) || pl.professores.length === 0)) {
+            pl.professores = profList;
+          }
+        }
+        setSolverPl(pl);
+      });
 
       // Turmas descobertas + cruzamento com Modulação do semestre e Agrupamentos (IFA/Eletivas)
       Promise.all([
@@ -576,6 +587,70 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
                 return (
                   <li key={`pre-def-${idx}`}>
                     <strong>Déficit de disponibilidade ({pNome}):</strong> possui <strong>{imp.aulas_exigidas} aulas</strong> para apenas <strong>{imp.slots_disponiveis} horários livres</strong> (faltam <strong>{imp.deficit}</strong>).
+                  </li>
+                );
+              }
+              return null;
+            })}
+          </ul>
+        </div>
+      )}
+
+      {/* Auditoria Matemática de Aulas Duplas Obrigatórias por Professor (Teorema 3+3 do Recreio + Pivôs #2/#5) */}
+      {auditoriaMatematica?.bloqueios_duplas_obrigatorias?.length > 0 && (
+        <div className="bg-amber-50 rounded-2xl border-2 border-amber-300 p-4 text-xs text-amber-950 space-y-2 shadow-sm">
+          <div className="font-extrabold text-sm text-amber-900 flex items-center gap-2">
+            <span>🔒</span>
+            <span>Governança de Aulas Duplas Obrigatórias — Limite Matemático Detectado</span>
+          </div>
+          <p className="text-amber-800 leading-relaxed">
+            O motor respeitará a regra <strong>Obrigatório Duplas</strong> sem quebrar pares em aulas avulsas, mas matematicamente <strong>não fechará 100%</strong> sem ajustar os itens abaixo (ou em 1 clique após gerar):
+          </p>
+          <ul className="list-disc pl-5 space-y-1.5 leading-relaxed">
+            {auditoriaMatematica.bloqueios_duplas_obrigatorias.map((b, idx) => {
+              const { tMap, pMap } = auditoriaMatematica;
+              if (b.tipo === "DEFICIT_JANELAS_DUPLAS_PROFESSOR") {
+                const pNome = pMap[b.professor_id] || `Prof ${b.professor_id}`;
+                const recTxt = b.recreio_inicio > 0 ? `#${b.recreio_inicio}–#${b.recreio_fim}` : "intervalo";
+                return (
+                  <li key={`pre-bdo-p-${idx}`}>
+                    <strong>Déficit de janelas duplas ({pNome}):</strong> exige <strong>{b.pares_exigidos} dupla(s) obrigatória(s)</strong>, mas só possui{" "}
+                    <strong>{b.janelas_duplas_atuais} janela(s) de 2 aulas seguidas</strong>{!b.autoriza_recreio_atual ? ` sem cortar o intervalo (${recTxt})` : ""} (faltam{" "}
+                    <strong>{b.deficit_pares} dupla(s)</strong>).{" "}
+                    {b.resolve_com_recreio
+                      ? `Autorizar dupla separada pelo intervalo (${recTxt}) para ${pNome} amplia para ${b.janelas_duplas_com_recreio} janelas e resolve (ou mude para ⭐ Prioridade).`
+                      : `Mesmo com intervalo há apenas ${b.janelas_duplas_com_recreio} janelas devido aos bloqueios Excluir — mude para ⭐ Prioridade ou libere horários.`}
+                    {onIrParaDisponibilidade && (
+                      <button
+                        type="button"
+                        onClick={() => onIrParaDisponibilidade(b.professor_id)}
+                        className="ml-2 px-2 py-0.5 rounded-full font-bold bg-amber-200 text-amber-950 hover:bg-amber-300 transition-colors"
+                      >
+                        → Ajustar {pNome}
+                      </button>
+                    )}
+                  </li>
+                );
+              }
+              if (b.tipo === "SATURACAO_PARES_TURMA_SEMANA") {
+                const tNome = tMap[b.turma_id] || `Turma ${b.turma_id}`;
+                const recTxt = b.recreio_inicio > 0 ? `#${b.recreio_inicio}–#${b.recreio_fim}` : "intervalo";
+                const cands = (b.professores_candidatos_recreio || []).map((id) => pMap[id] || `Prof ${id}`).join(", ");
+                return (
+                  <li key={`pre-bdo-t-${idx}`}>
+                    <strong>Excesso de duplas obrigatórias na turma ({tNome}):</strong> concentra <strong>{b.pares_obrigatorios_exigidos} duplas obrigatórias</strong> para capacidade atual de{" "}
+                    <strong>{b.capacidade_atual_pares} duplas/semana</strong> sem atravessar o intervalo ({recTxt}) (faltam <strong>{b.deficit_pares}</strong>).
+                    {cands ? ` Autorize intervalo ou mude para ⭐ Prioridade em: ${cands}.` : ""}
+                  </li>
+                );
+              }
+              if (b.tipo === "CONGESTAO_PIVOS_DUPLAS_TURNO") {
+                const pivosTxt = (b.horarios_pivos || []).map((p) => `${p}º`).join(" e ");
+                const afetados = (b.professores_alta_carga_afetados || []).map((id) => pMap[id] || `Prof ${id}`).join(", ");
+                return (
+                  <li key={`pre-bdo-pv-${idx}`}>
+                    <strong>Congestão nos horários centrais ({pivosTxt} horário):</strong> as <strong>{b.pares_obrigatorios_sem_recreio} duplas obrigatórias</strong> travam o {pivosTxt} horário simultaneamente nas turmas, faltando{" "}
+                    <strong>{b.deficit_pivos} vaga(s)</strong> para fechar a carga de {afetados || "professores 30/30"}. Flexibilize alguns professores de 🔒 Obrigatório para ⭐ Prioridade ou autorize intervalo.
                   </li>
                 );
               }

@@ -124,6 +124,20 @@ function recalcularMetricasEDiagnostico(gradePorTurma, solverPayload, metricsAtu
       : rg?.aulas_duplas_separar_recreio !== undefined
       ? !rg.aulas_duplas_separar_recreio
       : true;
+  const prefsPorProf = solverPayload?.preferencias || {};
+  const getModoProfRecalc = (pId) => {
+    const pref = prefsPorProf?.[pId] || prefsPorProf?.[String(pId)] || null;
+    const m = String(pref?.modo_aulas_duplas || pref?.regras_json?.modo_aulas_duplas || "").toLowerCase();
+    if (m === "obrigatorio" || pref?.obrigatorio_aula_dupla) return "obrigatorio";
+    if (m === "simples" || pref?.prefere_aula_unica) return "simples";
+    if (m === "prioritario" || pref?.prefere_aula_dupla) return "prioritario";
+    return rg?.preferencia_aulas_duplas === false ? "simples" : "prioritario";
+  };
+  const profAutorizaRecreioRecalc = (pId) => {
+    if (getModoProfRecalc(pId) !== "obrigatorio") return false;
+    const pref = prefsPorProf?.[pId] || prefsPorProf?.[String(pId)] || null;
+    return Boolean(pref?.autorizar_dupla_recreio ?? pref?.regras_json?.autorizar_dupla_recreio);
+  };
   const paresBloqueadosSet = new Set();
   const paresObrigatoriosSet = new Set();
   if (bloquearRecreio && recreioApos > 0 && recreioApos < periodosPorDia) {
@@ -163,6 +177,7 @@ function recalcularMetricasEDiagnostico(gradePorTurma, solverPayload, metricsAtu
   let violacoesSeparadasMesmoDia = 0;
   let violacoesMaxDia = 0;
   let violacoesParesBloqueados = 0;
+  let duplasRecreioAutorizadas = 0;
   let violacoesIndisponibilidade = 0;
   let violacoesDisciplinasExcludentes = 0;
   let paresGeminados = 0;
@@ -234,7 +249,11 @@ function recalcularMetricasEDiagnostico(gradePorTurma, solverPayload, metricsAtu
         if (nextCell && Number(nextCell.disciplina_id) === dId) {
           paresGeminados++;
           if (paresBloqueadosSet.has(p) && (!cell.locked || !nextCell.locked)) {
-            violacoesParesBloqueados++;
+            if (p === recreioApos && cell.professor_id && profAutorizaRecreioRecalc(cell.professor_id)) {
+              duplasRecreioAutorizadas++;
+            } else {
+              violacoesParesBloqueados++;
+            }
           }
         }
         if (!byDisc.has(dId)) byDisc.set(dId, []);
@@ -281,6 +300,7 @@ function recalcularMetricasEDiagnostico(gradePorTurma, solverPayload, metricsAtu
         violacoes_separadas_mesmo_dia: violacoesSeparadasMesmoDia,
         violacoes_max_dia: violacoesMaxDia,
         violacoes_pares_bloqueados: violacoesParesBloqueados,
+        duplas_recreio_autorizadas: duplasRecreioAutorizadas,
         violacoes_disciplinas_excludentes: violacoesDisciplinasExcludentes,
         pares_geminados: paresGeminados,
         pares_obrigatorios_meta: paresObrigatoriosMeta,
@@ -977,6 +997,7 @@ export default function GerarHorarioPage({
           (m.aulas_nao_alocadas || 0) > 0 ||
           (m.violacoes_indisponibilidade || 0) > 0 ||
           (m.pares_obrigatorios_faltantes || 0) > 0 ||
+          (m.duplas_obrigatorias_prof_faltantes || 0) > 0 ||
           (m.violacoes_pares_bloqueados || 0) > 0 ||
           (m.violacoes_separadas_mesmo_dia || 0) > 0 ||
           (m.violacoes_max_dia || 0) > 0 ||
@@ -1491,6 +1512,15 @@ export default function GerarHorarioPage({
         };
       }
 
+      if (slotDestino.locked_dupla_obrigatoria || selecao.locked_dupla_obrigatoria) {
+        return {
+          status: "aviso",
+          label: "Dupla 🔒",
+          ocupanteProfNome: nomeProfB.split(" ")[0],
+          motivo: `🟡 Atenção: esta troca desfaz uma Aula Dupla Obrigatória (🔒). Clique se desejar trocar manualmente mesmo assim.`,
+        };
+      }
+
       if (statusDispoA === "evitar" || statusDispoB === "evitar") {
         return {
           status: "aviso",
@@ -1629,6 +1659,7 @@ export default function GerarHorarioPage({
         disciplina_id: Number(slot.disciplina_id),
         professor_id: Number(slot.professor_id),
         locked: Boolean(slot.locked),
+        locked_dupla_obrigatoria: Boolean(slot.locked_dupla_obrigatoria),
       });
       return;
     }
@@ -2058,6 +2089,8 @@ export default function GerarHorarioPage({
     BLOQUEIO_AULAS_SEPARADAS_DIA: "Turma e professor livres, mas bloqueado pela regra de proibir aulas separadas no mesmo dia",
     LIMITE_MAX_AULAS_DIA: "Turma e professor livres, mas atingiu o limite máximo de aulas da mesma disciplina no dia",
     BLOQUEIO_DUPLA_RECREIO: "Turma e professor livres, mas bloqueado para não cortar aula dupla no recreio",
+    IMPOSSIVEL_DUPLA_OBRIGATORIA_PROFESSOR: "Professor com Aula Dupla Obrigatória (🔒) sem janela livre de 2 aulas seguidas compatível com a turma",
+    IMPOSSIVEL_DUPLA_OBRIGATORIA_SEM_RECREIO: "Professor com Aula Dupla Obrigatória (🔒) bloqueado pelo intervalo — autorize dupla no intervalo para este professor ou mude para Prioridade (⭐)",
     DISCIPLINA_EXCLUDENTE_DIA: "Bloqueado por par de disciplinas excludentes no mesmo dia",
     LIMITE_DIARIO_DISCIPLINA: "Limite máximo diário da disciplina atingido",
     LIMITE_CONSECUTIVAS: "Limite de aulas consecutivas atingido",

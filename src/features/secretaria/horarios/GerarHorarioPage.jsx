@@ -599,6 +599,54 @@ function buildPeriodosPorDia(grade, diasPadrao = [1, 2, 3, 4, 5], maxPeriodosPad
   return out;
 }
 
+// ── Fanfarra Harmônica Premium de Vitória 100% (Web Audio API — zero arquivos externos) ──
+function tocarFanfarraSucesso100() {
+  if (typeof window === "undefined") return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    if (ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
+    }
+
+    const now = ctx.currentTime + 0.03;
+    // Arpejo ascendente luminoso em Dó Maior (C5 -> E5 -> G5 -> C6) + acorde final suave
+    const notes = [
+      { freq: 523.25, start: 0.0, dur: 0.24, gain: 0.11, type: "triangle" },  // C5
+      { freq: 659.25, start: 0.11, dur: 0.26, gain: 0.11, type: "triangle" }, // E5
+      { freq: 783.99, start: 0.22, dur: 0.30, gain: 0.12, type: "triangle" }, // G5
+      { freq: 1046.5, start: 0.35, dur: 0.85, gain: 0.14, type: "sine" },     // C6 (brilho)
+      { freq: 659.25, start: 0.35, dur: 0.78, gain: 0.06, type: "sine" },     // E5 (harmonia)
+      { freq: 783.99, start: 0.35, dur: 0.80, gain: 0.07, type: "triangle" }, // G5 (corpo)
+    ];
+
+    notes.forEach(({ freq, start, dur, gain, type }) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now + start);
+
+      g.gain.setValueAtTime(0.0001, now + start);
+      g.gain.linearRampToValueAtTime(gain, now + start + 0.018);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
+
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now + start);
+      osc.stop(now + start + dur + 0.04);
+    });
+
+    setTimeout(() => {
+      try {
+        ctx.close();
+      } catch {}
+    }, 1600);
+  } catch {
+    /* silencioso se o navegador bloquear áudio sem interação */
+  }
+}
+
 // ── Componente principal ───────────────────────────────────────
 export default function GerarHorarioPage({
   config,
@@ -676,6 +724,14 @@ export default function GerarHorarioPage({
   const [showModalDiagnosticoUrania, setShowModalDiagnosticoUrania] = useState(false);
   const [aplicandoSugestoesUrania, setAplicandoSugestoesUrania] = useState(false);
   const [showModalProtegerVersao100, setShowModalProtegerVersao100] = useState(false);
+  const [showModalSucesso100, setShowModalSucesso100] = useState(false);
+  const [somSucessoAtivo, setSomSucessoAtivo] = useState(() => {
+    try {
+      return localStorage.getItem("educa_horarios_som_100") !== "off";
+    } catch {
+      return true;
+    }
+  });
   const [salvandoAntesDeRegerar, setSalvandoAntesDeRegerar] = useState(false);
   const [versaoAnteriorProtegida, setVersaoAnteriorProtegida] = useState(null);
   const [sugestoesSelecionadas, setSugestoesSelecionadas] = useState({
@@ -692,6 +748,7 @@ export default function GerarHorarioPage({
     const onKeyDown = (e) => {
       if (e.key === "Escape") {
         setSelecao(null);
+        setShowModalSucesso100(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -914,6 +971,7 @@ export default function GerarHorarioPage({
     setSelecao(null);
     setMsgAcao("");
     setShowModalDiagnosticoUrania(false);
+    setShowModalSucesso100(false);
     setProgressoSolver({
       iter: 0,
       elapsedMs: 0,
@@ -1048,6 +1106,11 @@ export default function GerarHorarioPage({
             desafixar_manuais: false,
           });
           setShowModalDiagnosticoUrania(true);
+        } else if ((m.aulas_alocadas || 0) > 0) {
+          setShowModalSucesso100(true);
+          if (somSucessoAtivo) {
+            tocarFanfarraSucesso100();
+          }
         }
       }
     } catch (e) {
@@ -1288,9 +1351,15 @@ export default function GerarHorarioPage({
       setRedoStack([]);
       setTemAlteracoesNaoSalvas(true);
       setShowModalDiagnosticoUrania(false);
+      if (sol.fecha_100) {
+        setShowModalSucesso100(true);
+        if (somSucessoAtivo) {
+          tocarFanfarraSucesso100();
+        }
+      }
       setMsgAcao(
         sol.fecha_100
-          ? "✅ Ajuste certeiro aplicado! Horário fechado em 100% — revise na tela e clique em Salvar Rascunho."
+          ? "🎉 Parabéns! Horário fechado em 100% — revise na tela e salve seu rascunho."
           : `✅ Ajuste aplicado: alocação subiu para ${sol.alocadas}/${sol.demanda} (${sol.cobertura}%).`
       );
       setTimeout(() => setMsgAcao(""), 6500);
@@ -1684,6 +1753,12 @@ export default function GerarHorarioPage({
       turmas_acima_capacidade: novasTurmasAcimaCapacidade,
     } = recalcularMetricasEDiagnostico(novoGpt, solverPayload, resultado?.metrics);
 
+    const fechouUltimaPendenteAgora =
+      (resultado?.metrics?.aulas_nao_alocadas || 0) > 0 &&
+      (novasMetricas?.aulas_nao_alocadas || 0) === 0 &&
+      (novasMetricas?.aulas_alocadas || 0) > 0 &&
+      (novasMetricas?.violacoes_indisponibilidade || 0) === 0;
+
     setResultado((prev) => ({
       ...prev,
       grade_por_turma: novoGpt,
@@ -1699,6 +1774,12 @@ export default function GerarHorarioPage({
       },
     }));
     setTemAlteracoesNaoSalvas(true);
+    if (fechouUltimaPendenteAgora) {
+      setShowModalSucesso100(true);
+      if (somSucessoAtivo) {
+        tocarFanfarraSucesso100();
+      }
+    }
     if (mensagemFeedback) {
       setMsgAcao(mensagemFeedback);
       setTimeout(() => setMsgAcao(""), 4500);
@@ -3198,29 +3279,144 @@ export default function GerarHorarioPage({
               </div>
             )}
 
-            {/* ── Alerta de sobrecarga de professor ── */}
-            {(resultado.warnings_payload || []).length > 0 && (
-              <div style={{
-                background: "#fef2f2", border: "1px solid #fca5a5", borderRadius: 10,
-                padding: "12px 16px", marginBottom: 20, fontSize: 13, color: "#7f1d1d",
-              }}>
-                <strong style={{ display: "block", marginBottom: 8 }}>
-                  🔴 {resultado.warnings_payload.length} professor(es) com carga igual ou quase no limite de slots
-                </strong>
-                <p style={{ margin: "0 0 6px", fontSize: 12, color: "#991b1b" }}>
-                  Professores abaixo estão modulados com carga total (ex: 30/30) ou muito próxima do limite.
-                  Isso restringe drasticamente as opções do algoritmo e pode gerar colisões se houver indisponibilidades.
-                </p>
-                <ul style={{ margin: 0, paddingLeft: 20, listStyleType: "disc" }}>
+            {/* ── Faixa Clean de Vitória 100% (Substitui qualquer parede vermelha quando o horário fechou 100% limpo!) ── */}
+            {naoAloc === 0 &&
+              (metrics.aulas_alocadas || 0) > 0 &&
+              (resultado.metrics?.violacoes_indisponibilidade || 0) === 0 &&
+              (resultado.metrics?.pares_obrigatorios_faltantes || 0) === 0 &&
+              (resultado.metrics?.violacoes_separadas_mesmo_dia || 0) === 0 &&
+              (resultado.metrics?.violacoes_max_dia || 0) === 0 &&
+              (resultado.metrics?.violacoes_pares_bloqueados || 0) === 0 &&
+              (resultado.metrics?.violacoes_disciplinas_excludentes || 0) === 0 &&
+              (resultado.metrics?.violacoes_interturno || 0) === 0 &&
+              (resultado.metrics?.violacoes_capacidade_salas || 0) === 0 &&
+              (resultado.metrics?.violacoes_blocos_simultaneos || 0) === 0 && (
+                <div
+                  style={{
+                    background: "linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 60%, #eff6ff 100%)",
+                    border: "1.5px solid #6ee7b7",
+                    borderRadius: 12,
+                    padding: "12px 18px",
+                    marginBottom: 18,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: 12,
+                    boxShadow: "0 4px 14px rgba(16, 185, 129, 0.08)",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", flex: 1, minWidth: 260 }}>
+                    <span
+                      style={{
+                        width: 36,
+                        height: 36,
+                        borderRadius: 10,
+                        background: "linear-gradient(135deg, #10b981, #059669)",
+                        color: "#fff",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        fontSize: 18,
+                        flexShrink: 0,
+                        boxShadow: "0 3px 8px rgba(5, 150, 105, 0.25)",
+                      }}
+                    >
+                      🏆
+                    </span>
+                    <div style={{ lineHeight: 1.45 }}>
+                      <div style={{ fontSize: 14, fontWeight: 800, color: "#065f46" }}>
+                        Parabéns! Horário 100% fechado com perfeição ({metrics.aulas_alocadas}/{metrics.aulas_demanda} aulas)
+                      </div>
+                      <div style={{ fontSize: 12.5, color: "#047857" }}>
+                        Zero conflitos • 100% das disponibilidades respeitadas • {metrics.pares_geminados ?? 0} duplas geminadas
+                        {(resultado.warnings_payload || []).length > 0
+                          ? ` • ${resultado.warnings_payload.length} docentes de carga máxima encaixados sem colisão`
+                          : ""}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    {temAlteracoesNaoSalvas ? (
+                      <button
+                        type="button"
+                        onClick={salvarRascunho}
+                        disabled={salvando || publicando}
+                        style={{
+                          padding: "8px 15px",
+                          borderRadius: 8,
+                          border: "none",
+                          background: "linear-gradient(135deg, #059669, #047857)",
+                          color: "#fff",
+                          fontWeight: 800,
+                          fontSize: 12.5,
+                          cursor: salvando ? "wait" : "pointer",
+                          boxShadow: "0 3px 10px rgba(5, 150, 105, 0.25)",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {salvando ? "Salvando…" : "💾 Salvar Rascunho Agora"}
+                      </button>
+                    ) : (
+                      <span
+                        style={{
+                          padding: "6px 12px",
+                          borderRadius: 999,
+                          background: "#d1fae5",
+                          color: "#065f46",
+                          fontSize: 12,
+                          fontWeight: 800,
+                        }}
+                      >
+                        ✅ Salvo
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowModalExportar(true)}
+                      style={{
+                        padding: "8px 13px",
+                        borderRadius: 8,
+                        border: "1px solid #a7f3d0",
+                        background: "#ffffff",
+                        color: "#065f46",
+                        fontWeight: 700,
+                        fontSize: 12.5,
+                        cursor: "pointer",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      🖨️ Imprimir / PDF
+                    </button>
+                  </div>
+                </div>
+              )}
+
+            {/* ── Contexto discreto de carga máxima (exibido APENAS se o horário NÃO fechou 100%, e recolhido para zero fadiga visual) ── */}
+            {naoAloc > 0 && (resultado.warnings_payload || []).length > 0 && (
+              <details
+                style={{
+                  background: "#f8fafc",
+                  border: "1px solid #cbd5e1",
+                  borderRadius: 10,
+                  padding: "10px 14px",
+                  marginBottom: 18,
+                  fontSize: 12.5,
+                  color: "#334155",
+                }}
+              >
+                <summary style={{ cursor: "pointer", fontWeight: 700, color: "#475569", outline: "none" }}>
+                  ℹ️ Contexto da modulação: {resultado.warnings_payload.length} professor(es) atuam com 90%–100% dos horários do turno ocupados (clique para ver)
+                </summary>
+                <ul style={{ margin: "8px 0 0", paddingLeft: 20, listStyleType: "disc", lineHeight: 1.55, color: "#475569" }}>
                   {(resultado.warnings_payload || []).map((w, i) => (
                     <li key={i}>
-                      <strong>{w.professor_nome}</strong>: {w.aulas_demanda} aulas / {w.slots_disponiveis} slots
-                      ({w.utilization_pct}% utilização)
-                      {w.is_100_percent && <span style={{ color: "#b71c1c", fontWeight: 600, marginLeft: 6 }}>— 100% (Limite Máximo)</span>}
+                      <strong>{w.professor_nome}</strong>: {w.aulas_demanda} aulas / {w.slots_disponiveis} slots ({w.utilization_pct}%)
                     </li>
                   ))}
                 </ul>
-              </div>
+              </details>
             )}
 
             {/* ── Toggle de visão e alternância Rascunho/Publicado ── */}
@@ -5013,6 +5209,284 @@ export default function GerarHorarioPage({
         </div>
       )}
 
+      {/* ── MODAL PREMIUM DE CELEBRAÇÃO 100% (PADRÃO ACIMA DO URÂNIA + FANFARRA WEB AUDIO) ── */}
+      {showModalSucesso100 && resultado && (
+        <div
+          onClick={() => setShowModalSucesso100(false)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 1300,
+            background: "rgba(15, 23, 42, 0.58)",
+            backdropFilter: "blur(4px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 18,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "100%",
+              maxWidth: 540,
+              background: "#ffffff",
+              borderRadius: 20,
+              overflow: "hidden",
+              boxShadow: "0 25px 60px rgba(5, 150, 105, 0.28), 0 10px 25px rgba(15, 23, 42, 0.22)",
+              border: "1px solid #a7f3d0",
+              animation: "modalFadeIn 0.26s cubic-bezier(0.16, 1, 0.3, 1)",
+            }}
+          >
+            {/* Cabeçalho Esmeralda Premium */}
+            <div
+              style={{
+                position: "relative",
+                background: "linear-gradient(135deg, #064e3b 0%, #059669 55%, #10b981 100%)",
+                padding: "26px 26px 24px",
+                textAlign: "center",
+                color: "#ffffff",
+              }}
+            >
+              {/* Controles discretos no topo direito (Som ON/OFF + Fechar) */}
+              <div style={{ position: "absolute", top: 14, right: 14, display: "flex", alignItems: "center", gap: 6 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextVal = !somSucessoAtivo;
+                    setSomSucessoAtivo(nextVal);
+                    try {
+                      localStorage.setItem("educa_horarios_som_100", nextVal ? "on" : "off");
+                    } catch {}
+                    if (nextVal) tocarFanfarraSucesso100();
+                  }}
+                  title={somSucessoAtivo ? "Toque sonoro de 100% ativado (clique para silenciar)" : "Clique para ativar o toque sonoro de 100%"}
+                  style={{
+                    padding: "4px 9px",
+                    borderRadius: 999,
+                    border: "1px solid rgba(255,255,255,0.28)",
+                    background: "rgba(255,255,255,0.14)",
+                    color: "#ffffff",
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  {somSucessoAtivo ? "🔊 Som" : "🔇 Mudo"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowModalSucesso100(false)}
+                  style={{
+                    width: 28,
+                    height: 28,
+                    borderRadius: 999,
+                    border: "none",
+                    background: "rgba(255,255,255,0.16)",
+                    color: "#ffffff",
+                    fontSize: 14,
+                    fontWeight: 800,
+                    cursor: "pointer",
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div
+                style={{
+                  width: 68,
+                  height: 68,
+                  margin: "0 auto 12px",
+                  borderRadius: 20,
+                  background: "rgba(255, 255, 255, 0.18)",
+                  border: "2px solid rgba(255, 255, 255, 0.4)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontSize: 34,
+                  boxShadow: "0 8px 24px rgba(0, 0, 0, 0.15)",
+                  animation: "victoryBadgePop 0.45s cubic-bezier(0.34, 1.56, 0.64, 1)",
+                }}
+              >
+                🏆
+              </div>
+
+              <div
+                style={{
+                  display: "inline-block",
+                  padding: "3px 12px",
+                  borderRadius: 999,
+                  background: "rgba(254, 243, 199, 0.22)",
+                  border: "1px solid rgba(253, 230, 138, 0.55)",
+                  color: "#fef3c7",
+                  fontSize: 11,
+                  fontWeight: 800,
+                  letterSpacing: "0.05em",
+                  textTransform: "uppercase",
+                  marginBottom: 8,
+                }}
+              >
+                ✨ Grade 100% Fechada com Sucesso
+              </div>
+
+              <h3 style={{ margin: "0 0 6px", fontSize: 22, fontWeight: 800, color: "#ffffff" }}>
+                Parabéns! Seu horário ficou perfeito!
+              </h3>
+              <p style={{ margin: 0, fontSize: 13.5, color: "rgba(255,255,255,0.92)", lineHeight: 1.5 }}>
+                Todas as <strong>{metrics.aulas_alocadas}</strong> aulas do turno{" "}
+                <strong style={{ textTransform: "capitalize" }}>{turno}</strong> foram alocadas com zero conflitos.
+              </p>
+            </div>
+
+            {/* Corpo Clean com 3 Indicadores de Excelência */}
+            <div style={{ padding: "22px 24px 24px" }}>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(3, 1fr)",
+                  gap: 10,
+                  marginBottom: 16,
+                }}
+              >
+                <div
+                  style={{
+                    background: "#f0fdf4",
+                    border: "1px solid #bbf7d0",
+                    borderRadius: 12,
+                    padding: "12px 10px",
+                    textAlign: "center",
+                  }}
+                >
+                  <div style={{ fontSize: 19, fontWeight: 800, color: "#15803d" }}>100%</div>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: "#166534", marginTop: 2 }}>
+                    {metrics.aulas_alocadas}/{metrics.aulas_demanda} Aulas
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    background: "#f0f9ff",
+                    border: "1px solid #bae6fd",
+                    borderRadius: 12,
+                    padding: "12px 10px",
+                    textAlign: "center",
+                  }}
+                >
+                  <div style={{ fontSize: 19, fontWeight: 800, color: "#0369a1" }}>
+                    {metrics.pares_geminados ?? 0}
+                  </div>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: "#075985", marginTop: 2 }}>
+                    Duplas Geminadas
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    background: "#f5f3ff",
+                    border: "1px solid #ddd6fe",
+                    borderRadius: 12,
+                    padding: "12px 10px",
+                    textAlign: "center",
+                  }}
+                >
+                  <div style={{ fontSize: 19, fontWeight: 800, color: "#6d28d9" }}>Zero</div>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: "#5b21b6", marginTop: 2 }}>
+                    Choques ou Pendências
+                  </div>
+                </div>
+              </div>
+
+              {(resultado.warnings_payload || []).length > 0 && (
+                <div
+                  style={{
+                    background: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    borderRadius: 10,
+                    padding: "10px 14px",
+                    fontSize: 12.5,
+                    color: "#334155",
+                    marginBottom: 18,
+                    lineHeight: 1.5,
+                    textAlign: "center",
+                  }}
+                >
+                  ⚡ <strong>Alta complexidade vencida:</strong> inclusive os{" "}
+                  <strong>{resultado.warnings_payload.length} professores</strong> com carga máxima no turno foram encaixados respeitando 100% das disponibilidades.
+                </div>
+              )}
+
+              {/* Ações Orientadas */}
+              <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
+                <button
+                  type="button"
+                  disabled={salvando}
+                  onClick={async () => {
+                    await salvarRascunho();
+                    setShowModalSucesso100(false);
+                  }}
+                  style={{
+                    width: "100%",
+                    padding: "12px 18px",
+                    borderRadius: 11,
+                    border: "none",
+                    background: "linear-gradient(135deg, #059669, #047857)",
+                    color: "#ffffff",
+                    fontWeight: 800,
+                    fontSize: 14,
+                    cursor: salvando ? "wait" : "pointer",
+                    boxShadow: "0 6px 16px rgba(5, 150, 105, 0.28)",
+                  }}
+                >
+                  {salvando ? "Salvando Rascunho…" : "💾 Salvar Rascunho e Ver Grade Pronta"}
+                </button>
+
+                <div style={{ display: "flex", gap: 9 }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowModalSucesso100(false);
+                      setShowModalExportar(true);
+                    }}
+                    style={{
+                      flex: 1,
+                      padding: "10px 14px",
+                      borderRadius: 10,
+                      border: "1px solid #cbd5e1",
+                      background: "#f8fafc",
+                      color: "#1e293b",
+                      fontWeight: 700,
+                      fontSize: 13,
+                      cursor: "pointer",
+                    }}
+                  >
+                    🖨️ Imprimir / Exportar PDF
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowModalSucesso100(false)}
+                    style={{
+                      flex: 1,
+                      padding: "10px 14px",
+                      borderRadius: 10,
+                      border: "1px solid #e2e8f0",
+                      background: "#ffffff",
+                      color: "#475569",
+                      fontWeight: 700,
+                      fontSize: 13,
+                      cursor: "pointer",
+                    }}
+                  >
+                    👁️ Explorar Grade na Tela
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Animações */}
       <style>{`
         @keyframes spin { to { transform: rotate(360deg); } }
@@ -5023,6 +5497,11 @@ export default function GerarHorarioPage({
         @keyframes modalFadeIn {
           from { opacity: 0; transform: scale(0.95) translateY(10px); }
           to { opacity: 1; transform: scale(1) translateY(0); }
+        }
+        @keyframes victoryBadgePop {
+          0% { transform: scale(0.55) rotate(-8deg); opacity: 0; }
+          70% { transform: scale(1.08) rotate(3deg); opacity: 1; }
+          100% { transform: scale(1) rotate(0deg); opacity: 1; }
         }
       `}</style>
     </div>

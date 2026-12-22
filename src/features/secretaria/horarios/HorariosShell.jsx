@@ -19,6 +19,7 @@ import GerarHorarioPage from "./GerarHorarioPage";
 import HorarioManualPage from "./HorarioManualPage";
 import GestaoAvancadaHorariosPage from "./GestaoAvancadaHorariosPage";
 import BadgeVigenciaHorario from "./BadgeVigenciaHorario";
+import { isTrialStandaloneRestrito } from "../../horarios-saas/horariosAntiAbuseGuard.js";
 
 const TRILHA_PRINCIPAL = [
   { id: "disponibilidade", num: 1, label: "Disponibilidades", desc: "Restrições e folgas dos professores" },
@@ -255,42 +256,70 @@ export default function HorariosShell() {
   const rg = config.regras_gerais || {};
   const recreioPadrao = rg.recreio_apos_periodo?.[turnosConfigurados[0]] ?? 3;
 
-  // ── Faixa de Avaliação (apenas HORARIOS_STANDALONE não licenciado) ──
+  // ── Faixa de Avaliação + Bloqueio @media print (Ctrl+P) para HORARIOS_STANDALONE não licenciado ──
+  const isTrialRestritoEfetivo = trialBanner || isTrialStandaloneRestrito(config);
   const renderTrialBanner = () =>
-    trialBanner ? (
-      <div
-        style={{
-          background: "linear-gradient(90deg, #1e1b4b 0%, #312e81 60%, #4338ca 100%)",
-          color: "#fff",
-          padding: "8px 20px",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-          gap: 10,
-          fontSize: 12,
-        }}
-      >
-        <span>
-          ✨ <strong>Modo Avaliação Ativo:</strong> monte e teste o horário completo na tela. Para publicar e exportar PDFs e Excel, ative a Licença Anual.
-        </span>
-        <button
-          type="button"
-          onClick={() => navigate("/horarios/assinatura")}
+    isTrialRestritoEfetivo ? (
+      <>
+        <style>{`
+          @media print {
+            body * {
+              visibility: hidden !important;
+            }
+            #eh-trial-print-block, #eh-trial-print-block * {
+              visibility: visible !important;
+            }
+            #eh-trial-print-block {
+              display: block !important;
+              position: fixed !important;
+              inset: 0 !important;
+              background: #ffffff !important;
+              color: #0f172a !important;
+              padding: 40px !important;
+              text-align: center !important;
+              font-family: Arial, sans-serif !important;
+              z-index: 999999 !important;
+            }
+          }
+        `}</style>
+        <div id="eh-trial-print-block" style={{ display: "none" }}>
+          <h2>MODO DEMONSTRAÇÃO — EDUCA HORÁRIOS</h2>
+          <p>Ative a Licença Anual da sua escola em Assinatura &amp; Faturas para desbloquear a impressão e exportação oficial em PDF A4 e Excel.</p>
+        </div>
+        <div
           style={{
-            background: "#10b981",
+            background: "linear-gradient(90deg, #1e1b4b 0%, #312e81 60%, #4338ca 100%)",
             color: "#fff",
-            border: "none",
-            borderRadius: 8,
-            padding: "5px 14px",
-            fontWeight: 800,
-            fontSize: 11.5,
-            cursor: "pointer",
+            padding: "8px 20px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 10,
+            fontSize: 12,
           }}
         >
-          🔓 Ativar Licença Anual →
-        </button>
-      </div>
+          <span>
+            ✨ <strong>Modo Degustação Ativo:</strong> teste toda a capacidade do motor com amostra completa nas 2 primeiras turmas/docentes. Para desbloquear toda a grade, publicar e imprimir PDFs A4 e Excel, ative a Licença Anual.
+          </span>
+          <button
+            type="button"
+            onClick={() => navigate("/horarios/assinatura")}
+            style={{
+              background: "#10b981",
+              color: "#fff",
+              border: "none",
+              borderRadius: 8,
+              padding: "5px 14px",
+              fontWeight: 800,
+              fontSize: 11.5,
+              cursor: "pointer",
+            }}
+          >
+            🔓 Ativar Licença Anual →
+          </button>
+        </div>
+      </>
     ) : null;
 
   // ============================================================================

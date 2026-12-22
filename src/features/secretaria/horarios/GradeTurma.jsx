@@ -25,6 +25,8 @@ export default function GradeTurma({
   avaliarDestino = null,
   onCellClick = null,
   onToggleLock = null,
+  mascararSlotFn = null,
+  onClickSlotBloqueadoTrial = null,
 }) {
   const dadosTurma = resultado?.grade_por_turma?.[turma.id] || {};
   const disciplinaById = maps.disciplinaById || {};
@@ -124,7 +126,20 @@ export default function GradeTurma({
       return <div className="text-gray-300 text-xs py-2 text-center select-none">—</div>;
     }
 
-    // 2) Célula ocupada
+    // 2) Célula ocupada — Degustação Blindada (oculta célula excedente no modo Trial)
+    if (typeof mascararSlotFn === "function" && mascararSlotFn(dia, ordem)) {
+      return (
+        <div
+          onClick={() => onClickSlotBloqueadoTrial && onClickSlotBloqueadoTrial()}
+          title="Aula alocada com 0 conflitos. Ative a Licença Anual para desbloquear todos os horários e imprimir os PDFs oficiais."
+          className="rounded-xl px-2 py-2 text-center border border-indigo-200 bg-slate-100/95 text-slate-600 cursor-pointer hover:bg-indigo-50 hover:border-indigo-300 transition-all select-none"
+        >
+          <div className="text-[11px] font-extrabold text-indigo-800 leading-tight">🔒 Alocado</div>
+          <div className="text-[9px] font-semibold text-slate-500 leading-tight">Ativar Licença</div>
+        </div>
+      );
+    }
+
     const discId = slot.disciplina_id ?? slot.disciplina ?? null;
     const profId = slot.professor_id ?? slot.professor ?? null;
 

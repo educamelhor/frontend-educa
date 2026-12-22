@@ -14,8 +14,10 @@
 // - Botão Salvar por professor selecionado
 // ============================================================
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useNavigate } from "react-router-dom";
 import api from "../../../services/api";
 import ExportarHorarioModal, { imprimirHorarioProfessorUnico } from "./ExportarHorarioModal.jsx";
+import { isTrialStandaloneRestrito } from "../../horarios-saas/horariosAntiAbuseGuard.js";
 import BadgeVigenciaHorario, {
   resolverVigenciaFrontend,
   filtrarProfessoresVigentesNoTurno,
@@ -1955,6 +1957,10 @@ export default function HorarioManualPage({ config, turnoInicial, modoGuiado = f
                 <button
                   type="button"
                   onClick={() => {
+                    if (isTrialStandaloneRestrito(config)) {
+                      window.location.assign("/horarios/assinatura");
+                      return;
+                    }
                     imprimirHorarioProfessorUnico({
                       profId: profAtual.id,
                       gradePorProfessor: grid,
@@ -1979,9 +1985,13 @@ export default function HorarioManualPage({ config, turnoInicial, modoGuiado = f
                     cursor: "pointer",
                     transition: "all 0.15s",
                   }}
-                  title="Imprimir horário individual deste professor"
+                  title={
+                    isTrialStandaloneRestrito(config)
+                      ? "Ative a Licença Anual para imprimir o horário deste professor"
+                      : "Imprimir horário individual deste professor"
+                  }
                 >
-                  🖨️ Imprimir
+                  {isTrialStandaloneRestrito(config) ? "🔒 Ativar p/ Imprimir" : "🖨️ Imprimir"}
                 </button>
               </div>
             </div>

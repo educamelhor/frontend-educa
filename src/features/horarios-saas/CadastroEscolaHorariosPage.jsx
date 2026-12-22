@@ -7,8 +7,13 @@
 // ============================================================================
 
 import React, { useState, useEffect } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, Link, useSearchParams } from "react-router-dom";
 import api from "../../services/api";
+import {
+  gerarDeviceFingerprintBrowser,
+  validarCpfOuCnpjClient,
+} from "./horariosAntiAbuseGuard.js";
+import { buildHorariosWhatsAppUrl } from "./HorariosLandingPage.jsx";
 
 function formatBRL(v) {
   return Number(v || 0).toLocaleString("pt-BR", {
@@ -24,6 +29,11 @@ const UFS = [
 
 export default function CadastroEscolaHorariosPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const planoQuery = String(searchParams.get("plano") || "").toUpperCase();
+  const turmasQuery = Number(searchParams.get("turmas") || 0);
+  const origemQuery = searchParams.get("origem") === "publica" ? "publica" : "particular";
+
   const [etapa, setEtapa] = useState("formulario"); // "formulario" | "otp"
   const [precificacao, setPrecificacao] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -33,7 +43,7 @@ export default function CadastroEscolaHorariosPage() {
   const [form, setForm] = useState({
     nome_escola: "",
     apelido_escola: "",
-    origem: "particular",
+    origem: origemQuery,
     cpf_cnpj: "",
     cidade: "",
     estado: "DF",
@@ -45,22 +55,39 @@ export default function CadastroEscolaHorariosPage() {
   });
 
   useEffect(() => {
+    const prevTitle = document.title;
+    document.title = "Criar Ambiente Grátis | Educa Horários";
     api
       .get("/api/horarios-public/planos")
       .then((res) => setPrecificacao(res.data?.precificacao || null))
       .catch(() => {});
+    return () => {
+      document.title = prevTitle;
+    };
   }, []);
 
   const handleSolicitarOtp = async (e) => {
     e.preventDefault();
     setErro("");
+    if (!validarCpfOuCnpjClient(form.cpf_cnpj)) {
+      setErro("Informe um CNPJ (14 dígitos) ou CPF (11 dígitos) válido.");
+      return;
+    }
+    if (String(form.telefone || "").replace(/\D/g, "").length < 10) {
+      setErro("Informe um WhatsApp ou telefone válido com DDD.");
+      return;
+    }
     if (form.senha !== form.confirmar_senha) {
       setErro("A confirmação de senha não confere.");
       return;
     }
     setLoading(true);
     try {
-      await api.post("/api/horarios-public/solicitar-cadastro", form);
+      const device_fp = await gerarDeviceFingerprintBrowser();
+      await api.post("/api/horarios-public/solicitar-cadastro", {
+        ...form,
+        device_fp,
+      });
       setEtapa("otp");
     } catch (err) {
       setErro(err?.response?.data?.message || "Erro ao iniciar cadastro da escola.");
@@ -78,9 +105,11 @@ export default function CadastroEscolaHorariosPage() {
     }
     setLoading(true);
     try {
+      const device_fp = await gerarDeviceFingerprintBrowser();
       const { data } = await api.post("/api/horarios-public/confirmar-cadastro", {
         email: form.email,
         codigo: codigoOtp.trim(),
+        device_fp,
       });
 
       localStorage.setItem("token", data.token);
@@ -109,10 +138,29 @@ export default function CadastroEscolaHorariosPage() {
     { codigo: "FAIXA_P", nome_plano: "Até 12 Turmas", valor_ancora: 1190, valor_anual: 690 },
     { codigo: "FAIXA_M", nome_plano: "13 a 30 Turmas", valor_ancora: 1890, valor_anual: 1190, destaque: true },
     { codigo: "FAIXA_G", nome_plano: "31 a 60 Turmas", valor_ancora: 2690, valor_anual: 1790 },
+    { codigo: "FAIXA_REDE", nome_plano: "61 a 200 Turmas", valor_ancora: 3890, valor_anual: 2490 },
   ];
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-950 via-blue-950 to-indigo-950 text-white py-10 px-4">
+    <div className="min-h-screen bg-gradient-to-br from-slate-950 via-blue-950 to-indigo-950 text-white py-8 px-4">
+      <div className="max-w-6xl mx-auto mb-6 flex flex-wrap items-center justify-between gap-3">
+        <Link
+          to="/horarios"
+          className="inline-flex items-center gap-1.5 text-xs font-extrabold text-blue-200 hover:text-amber-300 transition"
+        >
+          ← Voltar para apresentação completa e comparativo (/horarios)
+        </Link>
+        <a
+          href={buildHorariosWhatsAppUrl(
+            "Olá! Estou na tela de cadastro do Educa Horários e gostaria de tirar uma dúvida rápida."
+          )}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300 hover:text-emerald-200 transition"
+        >
+          💬 Precisa de ajuda no cadastro? Fale no WhatsApp
+        </a>
+      </div>
       <div className="max-w-6xl mx-auto grid lg:grid-cols-12 gap-8 items-start">
         {/* Coluna Esquerda: Proposta de Valor + Faixas de Preço */}
         <div className="lg:col-span-5 space-y-6">
@@ -128,31 +176,38 @@ export default function CadastroEscolaHorariosPage() {
           </h1>
 
           <p className="text-blue-100/85 text-sm leading-relaxed">
-            Teste gratuitamente na tela com as turmas e professores da sua escola (inclusive usando vagas genéricas como <strong>Prof_1, Prof_5</strong> sem precisar de CPF). Você só ativa a Licença Anual quando aprovar a grade gerada para publicar e baixar os PDFs oficiais e Excel.
+            Comprove gratuitamente na tela com as turmas e professores da sua escola (inclusive usando vagas genéricas como <strong>Prof_1, Prof_5</strong> sem precisar de CPF). Quando aprovar a qualidade matemática da grade gerada, ative a Licença Anual para desbloquear todas as turmas e baixar os PDFs A4 e Excel.
           </p>
 
           <div className="space-y-3">
             <h3 className="text-xs font-extrabold uppercase tracking-widest text-indigo-300">
-              Licença Anual por Faixa de Turmas (Escolas Privadas & Públicas PDAF/PDDE)
+              Licença Anual por Faixa de Turmas (Escolas Particulares &amp; Públicas)
             </h3>
             <div className="grid gap-3">
-              {planos.map((p) => (
+              {planos.map((p) => {
+                const selecionadoSimulador = planoQuery && p.codigo === planoQuery;
+                const destacarCard = selecionadoSimulador || (!planoQuery && p.destaque);
+                return (
                 <div
                   key={p.codigo}
                   className={`p-4 rounded-2xl border flex items-center justify-between ${
-                    p.destaque
-                      ? "bg-indigo-600/25 border-amber-400/60 shadow-lg"
+                    destacarCard
+                      ? "bg-indigo-600/25 border-amber-400/70 shadow-lg"
                       : "bg-white/5 border-white/15"
                   }`}
                 >
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-extrabold text-sm text-white">{p.nome_plano}</span>
-                      {p.destaque && (
+                      {selecionadoSimulador ? (
+                        <span className="text-[10px] font-extrabold bg-emerald-400 text-slate-950 px-2 py-0.5 rounded-full">
+                          SEU PORTE{turmasQuery > 0 ? ` (${turmasQuery} TURMAS)` : ""}
+                        </span>
+                      ) : p.destaque ? (
                         <span className="text-[10px] font-extrabold bg-amber-400 text-slate-950 px-2 py-0.5 rounded-full">
                           MAIS ESCOLHIDO
                         </span>
-                      )}
+                      ) : null}
                     </div>
                     <span className="text-xs text-blue-200/75">
                       Gerações ilimitadas • Cenários A/B/C • PDFs Vetoriais & Excel
@@ -170,7 +225,8 @@ export default function CadastroEscolaHorariosPage() {
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -209,7 +265,7 @@ export default function CadastroEscolaHorariosPage() {
                   <div className="grid grid-cols-2 gap-3">
                     {[
                       { v: "particular", l: "🏫 Escola Particular / Privada" },
-                      { v: "publica", l: "🏛️ Escola Pública (PDAF / PDDE / APM)" },
+                      { v: "publica", l: "🏛️ Escola Pública" },
                     ].map((op) => (
                       <button
                         key={op.v}
@@ -256,7 +312,7 @@ export default function CadastroEscolaHorariosPage() {
 
                 <div>
                   <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
-                    {form.origem === "publica" ? "CNPJ da Caixa Escolar (UEx) ou CPF *" : "CNPJ da Escola ou CPF *"}
+                    {form.origem === "publica" ? "CNPJ da Instituição ou CPF do Responsável *" : "CNPJ da Escola ou CPF *"}
                   </label>
                   <input
                     type="text"
@@ -315,11 +371,12 @@ export default function CadastroEscolaHorariosPage() {
 
                 <div>
                   <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
-                    WhatsApp / Telefone
+                    WhatsApp / Telefone com DDD *
                   </label>
                   <input
                     type="text"
-                    placeholder="(00) 90000-0000"
+                    required
+                    placeholder="(61) 90000-0000"
                     value={form.telefone}
                     onChange={(e) => setForm({ ...form, telefone: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-indigo-600 outline-none"

@@ -96,6 +96,7 @@ import DocumentosImpressao from "./features/impressao/DocumentosImpressao";
 import PrintBoletinsTurma from "./features/impressao/PrintBoletinsTurma";
 import LoginProfessor from "./features/login/LoginProfessor";
 import CadastroUsuario from "./features/login/CadastroUsuario.jsx";
+import HorariosLandingPage from "./features/horarios-saas/HorariosLandingPage.jsx";
 import CadastroEscolaHorariosPage from "./features/horarios-saas/CadastroEscolaHorariosPage.jsx";
 import SetupRapidoBnccPage from "./features/horarios-saas/SetupRapidoBnccPage.jsx";
 import HorariosAssinaturaPage from "./features/horarios-saas/HorariosAssinaturaPage.jsx";
@@ -421,6 +422,7 @@ export default function App() {
         <Route path="/ativar-diretor" element={<AtivarDiretor />} />
         <Route path="/login-professor" element={<LoginProfessor />} />
         <Route path="/cadastro" element={<CadastroUsuario />} />
+        <Route path="/horarios" element={<HorariosLandingPage />} />
         <Route path="/horarios/criar-conta" element={<CadastroEscolaHorariosPage />} />
         <Route path="/privacidade" element={<PrivacidadePage />} />
         <Route path="/excluir-conta" element={<ExcluirContaPage />} />

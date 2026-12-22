@@ -11,6 +11,10 @@ import api from "../../../services/api";
 import BadgeVigenciaHorario, { resolverVigenciaFrontend } from "./BadgeVigenciaHorario";
 import GradeTurma from "./GradeTurma";
 import GradeProfessor from "./GradeProfessor";
+import {
+  isTrialStandaloneRestrito,
+  deveMascararSlotDegustacao,
+} from "../../horarios-saas/horariosAntiAbuseGuard.js";
 
 const DIAS_CURTO = { 1: "Seg", 2: "Ter", 3: "Qua", 4: "Qui", 5: "Sex", 6: "Sáb" };
 
@@ -2758,25 +2762,40 @@ export default function GestaoAvancadaHorariosPage({
                     gap: 16,
                   }}
                 >
-                  {(catalogo.turmas || []).map((t) => (
-                    <div
-                      key={t.id}
-                      style={{
-                        background: "#fff",
-                        borderRadius: 12,
-                        border: "1px solid #e2e8f0",
-                        padding: 12,
-                      }}
-                    >
-                      <GradeTurma
-                        turma={{ ...t, turma: t.nome || t.turma }}
-                        resultado={dadosInspecao.resultado}
-                        periodosPorDia={dadosInspecao.periodosPorDia}
-                        maps={mapsCatalogo}
-                        interativo={false}
-                      />
-                    </div>
-                  ))}
+                  {(catalogo.turmas || []).map((t, tIdx) => {
+                    const trialRestritoCen = isTrialStandaloneRestrito(config);
+                    return (
+                      <div
+                        key={t.id}
+                        style={{
+                          background: "#fff",
+                          borderRadius: 12,
+                          border: "1px solid #e2e8f0",
+                          padding: 12,
+                        }}
+                      >
+                        <GradeTurma
+                          turma={{ ...t, turma: t.nome || t.turma }}
+                          resultado={dadosInspecao.resultado}
+                          periodosPorDia={dadosInspecao.periodosPorDia}
+                          maps={mapsCatalogo}
+                          interativo={false}
+                          mascararSlotFn={
+                            trialRestritoCen
+                              ? (d, o) =>
+                                  deveMascararSlotDegustacao({
+                                    isTrialRestrito: true,
+                                    itemIndex: tIdx,
+                                    dia: d,
+                                    ordem: o,
+                                  })
+                              : null
+                          }
+                          onClickSlotBloqueadoTrial={() => window.location.assign("/horarios/assinatura")}
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
                 <div
@@ -2786,25 +2805,40 @@ export default function GestaoAvancadaHorariosPage({
                     gap: 16,
                   }}
                 >
-                  {dadosInspecao.professoresComAula.map((p) => (
-                    <div
-                      key={p.id}
-                      style={{
-                        background: "#fff",
-                        borderRadius: 12,
-                        border: "1px solid #e2e8f0",
-                        padding: 12,
-                      }}
-                    >
-                      <GradeProfessor
-                        professor={p}
-                        resultado={dadosInspecao.resultado}
-                        periodosPorDia={dadosInspecao.periodosPorDia}
-                        maps={mapsCatalogo}
-                        interativo={false}
-                      />
-                    </div>
-                  ))}
+                  {dadosInspecao.professoresComAula.map((p, pIdx) => {
+                    const trialRestritoCenP = isTrialStandaloneRestrito(config);
+                    return (
+                      <div
+                        key={p.id}
+                        style={{
+                          background: "#fff",
+                          borderRadius: 12,
+                          border: "1px solid #e2e8f0",
+                          padding: 12,
+                        }}
+                      >
+                        <GradeProfessor
+                          professor={p}
+                          resultado={dadosInspecao.resultado}
+                          periodosPorDia={dadosInspecao.periodosPorDia}
+                          maps={mapsCatalogo}
+                          interativo={false}
+                          mascararSlotFn={
+                            trialRestritoCenP
+                              ? (d, o) =>
+                                  deveMascararSlotDegustacao({
+                                    isTrialRestrito: true,
+                                    itemIndex: pIdx,
+                                    dia: d,
+                                    ordem: o,
+                                  })
+                              : null
+                          }
+                          onClickSlotBloqueadoTrial={() => window.location.assign("/horarios/assinatura")}
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

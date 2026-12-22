@@ -109,18 +109,26 @@ api.interceptors.response.use(
     const status = error?.response?.status;
 
     // Se 401, limpa sessão e volta pro login
-    // ⚠️  Exceção: páginas públicas (ativação de conta, cadastro) não redirecionam
-    // pois o usuário ainda não tem sessão e o 401 viria de endpoint protegido por engano.
-    const PAGINAS_PUBLICAS = ["/ativar-diretor", "/cadastro", "/print", "/verificar"];
-    const estaEmPaginaPublica = PAGINAS_PUBLICAS.some(
-      (p) => window?.location?.pathname?.startsWith(p)
-    );
+    // ⚠️  Exceção: páginas públicas (landing /horarios, ativação de conta, cadastro) não redirecionam
+    // pois o usuário ainda não tem sessão (mantendo /horarios/setup e /horarios/assinatura protegidos).
+    const pathname = window?.location?.pathname || "";
+    const PAGINAS_PUBLICAS_EXATAS = ["/", "/login", "/login-professor", "/horarios", "/horarios/"];
+    const PAGINAS_PUBLICAS_PREFIXO = ["/ativar-diretor", "/cadastro", "/horarios/criar-conta", "/print", "/verificar"];
+    const estaEmPaginaPublica =
+      PAGINAS_PUBLICAS_EXATAS.includes(pathname) ||
+      PAGINAS_PUBLICAS_PREFIXO.some((p) => pathname.startsWith(p));
 
     if (status === 401 && !estaEmPaginaPublica) {
+      const code = error?.response?.data?.code || "";
       try {
         localStorage.removeItem("token");
-        // mantém escola_id/nome_escola se você quiser; aqui vou manter e limpar só token
-        // localStorage.removeItem("escola_id");
+        if (code === "SESSAO_SIMULTANEA_ENCERRADA") {
+          sessionStorage.setItem(
+            "login_kick_msg",
+            error?.response?.data?.message ||
+              "Sua sessão foi encerrada porque este login foi conectado em outro computador ou navegador."
+          );
+        }
       } catch (_) {}
 
       // Evita loop se já estiver no /login

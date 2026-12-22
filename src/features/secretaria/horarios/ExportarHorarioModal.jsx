@@ -27,6 +27,7 @@ import {
   extrairSiglaExplicitaDisciplina,
   resolverSiglaDisciplina,
 } from "./disciplinaSiglaHelper.js";
+import { isTrialStandaloneRestrito } from "../../horarios-saas/horariosAntiAbuseGuard.js";
 
 const DIAS_LABEL = {
   1: "Segunda-feira",
@@ -182,8 +183,34 @@ export function nomeProfCompactoTopo(nome, maxChars = 28) {
   return abrev.length <= maxChars ? abrev : `${uteis[0]} ${uteis[uteis.length - 1]}`.slice(0, maxChars);
 }
 
+function extrairNomeEscolaDoJwt() {
+  try {
+    const tok = typeof window !== "undefined" ? localStorage.getItem("token") : "";
+    const parts = String(tok || "").split(".");
+    if (parts.length < 2) return "";
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const payload = JSON.parse(
+      decodeURIComponent(
+        atob(b64)
+          .split("")
+          .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
+          .join("")
+      )
+    );
+    return String(payload?.nome_escola || "").trim();
+  } catch {
+    return "";
+  }
+}
+
 function obterDadosEscola(config = null) {
-  let nome = config?.escola?.nome || "";
+  const isStandalone =
+    config?.governanca_assinatura?.is_horarios_standalone ||
+    (typeof window !== "undefined" && localStorage.getItem("modo_contratacao") === "HORARIOS_STANDALONE");
+
+  // Em HORARIOS_STANDALONE, prioriza estritamente o nome oficial vindo do banco/JWT assinado,
+  // impedindo adulteração manual de localStorage via DevTools para imprimir horário para outra escola.
+  let nome = config?.escola?.nome || (isStandalone ? extrairNomeEscolaDoJwt() : "");
   let apelido = config?.escola?.apelido || "";
   try {
     if (!nome) {
@@ -193,7 +220,7 @@ function obterDadosEscola(config = null) {
         JSON.parse(localStorage.getItem("user") || "{}")?.escola_nome ||
         "";
     }
-    if (!apelido) {
+    if (!apelido && !isStandalone) {
       apelido =
         localStorage.getItem("escola_apelido") ||
         JSON.parse(localStorage.getItem("user") || "{}")?.escola_apelido ||
@@ -1314,7 +1341,17 @@ export function imprimirHorarioTurmaUnica({
   periodosPorDia = 6,
   turno = "matutino",
   config = null,
+  liberadoOverride = null,
+  onBloqueioTrial = null,
 }) {
+  if (isTrialStandaloneRestrito(config, liberadoOverride)) {
+    if (typeof onBloqueioTrial === "function") {
+      onBloqueioTrial();
+    } else if (typeof window !== "undefined") {
+      window.location.assign("/horarios/assinatura");
+    }
+    return;
+  }
   const nome = nomesTurmas[turmaId] || `Turma ${turmaId}`;
   const html = gerarHtmlHorarioPorTurma({
     turmaIds: [turmaId],
@@ -1344,7 +1381,17 @@ export function imprimirHorarioProfessorUnico({
   periodosPorDia = 6,
   turno = "matutino",
   config = null,
+  liberadoOverride = null,
+  onBloqueioTrial = null,
 }) {
+  if (isTrialStandaloneRestrito(config, liberadoOverride)) {
+    if (typeof onBloqueioTrial === "function") {
+      onBloqueioTrial();
+    } else if (typeof window !== "undefined") {
+      window.location.assign("/horarios/assinatura");
+    }
+    return;
+  }
   const nome = nomesProfessores[profId] || `Professor ${profId}`;
   const html = gerarHtmlHorarioPorProfessor({
     profIds: [profId],
@@ -2379,6 +2426,11 @@ export default function ExportarHorarioModal({
   }
 
   function handleBaixarPdfVetorial() {
+    if (bloqueioTrialStandalone || isTrialStandaloneRestrito(config, !bloqueioTrialStandalone)) {
+      onFechar?.();
+      navigate("/horarios/assinatura");
+      return;
+    }
     baixarPdfVetorialOficial({
       modoRelatorio,
       turmaIds: modoRelatorio === "por_turma" ? targetTurmaIds : turmasOrdenadas,

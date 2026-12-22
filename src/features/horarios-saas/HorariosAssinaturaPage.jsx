@@ -1,9 +1,9 @@
 // src/features/horarios-saas/HorariosAssinaturaPage.jsx
 // ============================================================================
-// EDUCA HORÁRIOS — Painel de Assinatura Anual & Faturas Asaas (Diretor da Escola)
+// EDUCA HORÁRIOS — Painel de Assinatura Anual & Faturas Asaas (Direção Escolar)
 // - Enquadramento automático por Faixa de Turmas (P, M, G, Rede)
-// - Checkout Asaas Zero-Trust (PIX QR Code c/ polling automático 4s + Boleto FEBRABAN + Cartão/Cartão PDAF)
-// - Gerador 1-Clique de Proposta Comercial Oficial em PDF para Escolas Públicas (PDAF / PDDE / APM)
+// - Checkout Asaas Zero-Trust (PIX QR Code c/ polling automático 4s + Boleto FEBRABAN + Cartão)
+// - Gerador 1-Clique de Proposta Comercial / Orçamento Oficial em PDF para Aprovação Institucional
 // ============================================================================
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
@@ -154,20 +154,20 @@ export default function HorariosAssinaturaPage() {
     doc.text(`Data de Emissão: ${hoje}   |   Validade da Proposta: 30 dias`, 15, 44);
 
     doc.setFontSize(12);
-    doc.text("1. UNIDADE ESCOLAR / CONTRATANTE (UEx / APM / MANTENEDORA)", 15, 56);
+    doc.text("1. UNIDADE ESCOLAR / CONTRATANTE", 15, 56);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(10.5);
-    doc.text(`Instituição: ${sacadoNome || dados?.escola?.nome || "—"}`, 15, 64);
-    doc.text(`CNPJ / Documento: ${sacadoDoc || dados?.escola?.cnpj || "A informar na emissão"}`, 15, 71);
+    doc.text(`Instituição / Contratante: ${sacadoNome || dados?.escola?.nome || "—"}`, 15, 64);
+    doc.text(`CNPJ / CPF: ${sacadoDoc || dados?.escola?.cnpj || "A informar na emissão"}`, 15, 71);
     doc.text(`Município / UF: ${dados?.escola?.cidade || "—"} / ${dados?.escola?.estado || "—"}`, 15, 78);
 
     doc.setFont("helvetica", "bold");
     doc.setFontSize(12);
-    doc.text("2. OBJETO E ESPECIFICAÇÃO TÉCNICA (CUSTEIO — PDAF / PDDE)", 15, 92);
+    doc.text("2. OBJETO E ESPECIFICAÇÃO TÉCNICA DA LICENÇA ANUAL", 15, 92);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(10.5);
     const linhasObjeto = doc.splitTextToSize(
-      `Licença de uso anual (12 meses) em nuvem do módulo Educa Horários (${plano.nome_plano}, capacidade de até ${plano.max_turmas} turmas ativas), incluindo motor automatizado de alocação com minimização de janelas docentes, controle inter-turnos, gestão de salas/ambientes, cofre de cenários, substituição docente e exportação ilimitada de quadros oficiais em PDF Vetorial e Excel.`,
+      `Licença de uso anual (12 meses) em nuvem do sistema Educa Horários (${plano.nome_plano}, capacidade de até ${plano.max_turmas} turmas ativas), incluindo motor automatizado de alocação com minimização de janelas docentes, diagnóstico matemático pré-geração, controle inter-turnos, gestão de salas/ambientes, cofre de cenários, substituição docente e exportação ilimitada de quadros oficiais em PDF Vetorial A4 e Excel.`,
       180
     );
     doc.text(linhasObjeto, 15, 100);
@@ -176,14 +176,14 @@ export default function HorariosAssinaturaPage() {
     doc.roundedRect(15, 126, 180, 26, 3, 3, "F");
     doc.setFont("helvetica", "bold");
     doc.setFontSize(12);
-    doc.text(`VALOR TOTAL ANUAL (12 MESES): ${formatBRL(plano.valor_anual)}`, 20, 138);
+    doc.text(`INVESTIMENTO TOTAL ANUAL (12 MESES): ${formatBRL(plano.valor_anual)}`, 20, 138);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9.5);
-    doc.text("Forma de Pagamento: Cartão PDAF / Cartão Corporativo, PIX Institucional ou Boleto Bancário Registrado FEBRABAN.", 20, 146);
+    doc.text("Formas de Pagamento: PIX Instantâneo, Cartão de Crédito/Corporativo ou Boleto Bancário Registrado FEBRABAN.", 20, 146);
 
     doc.setFontSize(9.5);
     doc.text(
-      "Observação para Prestação de Contas: A contratação inclui emissão de Nota Fiscal de Serviços Eletrônica (NFS-e) e comprovante de quitação bancária compatíveis com os normativos de prestação de contas PDAF/PDDE.",
+      "Condições Comerciais: Liberação imediata de 100% dos recursos, publicação oficial e exportações ilimitadas após confirmação bancária, com comprovante oficial de quitação.",
       15,
       165,
       { maxWidth: 180 }
@@ -231,7 +231,7 @@ export default function HorariosAssinaturaPage() {
             onClick={gerarPropostaPdfPublica}
             className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/30 text-white font-bold text-xs transition cursor-pointer"
           >
-            📄 Baixar Proposta Oficial PDF (PDAF / Direção)
+            📄 Baixar Proposta Comercial / Orçamento PDF
           </button>
         </div>
 
@@ -303,7 +303,7 @@ export default function HorariosAssinaturaPage() {
           <div className="grid sm:grid-cols-3 gap-4 pt-2 border-t border-slate-100">
             <div>
               <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
-                Razão Social / Caixa Escolar (UEx) *
+                Nome / Razão Social do Contratante *
               </label>
               <input
                 type="text"
@@ -404,7 +404,7 @@ export default function HorariosAssinaturaPage() {
         </div>
       </div>
 
-      {/* Modal PIX QR Code + Boleto FEBRABAN + Link Fatura Asaas (Cartão / Cartão PDAF) */}
+      {/* Modal PIX QR Code + Boleto FEBRABAN + Link Fatura Asaas (Cartão) */}
       {modalFatura && (
         <div
           className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4"
@@ -484,7 +484,7 @@ export default function HorariosAssinaturaPage() {
                       rel="noreferrer"
                       className="px-4 py-2.5 rounded-xl bg-blue-50 text-blue-800 border border-blue-200 font-bold text-xs"
                     >
-                      💳 Pagar c/ Cartão / Cartão PDAF ou Abrir Boleto PDF ↗
+                      💳 Pagar com Cartão ou Abrir Boleto PDF ↗
                     </a>
                   )}
                   <button

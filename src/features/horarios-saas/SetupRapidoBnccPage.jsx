@@ -175,28 +175,29 @@ export default function SetupRapidoBnccPage() {
           <div className="bg-white p-8 rounded-3xl border border-emerald-200 shadow-lg text-center space-y-4">
             <div className="text-4xl">✅</div>
             <h2 className="text-2xl font-extrabold text-slate-900">
-              Estrutura Escolar {resultado.ano_letivo} Pronta!
+              Estrutura Escolar {resultado.ano_letivo} Pronta e Pré-Modulada!
             </h2>
             <p className="text-sm text-slate-600 max-w-lg mx-auto">
               Criamos <strong>{resultado.disciplinas_criadas}</strong> disciplinas,{" "}
               <strong>{resultado.turmas_criadas}</strong> turmas com{" "}
-              <strong>{resultado.cargas_aplicadas}</strong> cargas curriculares e{" "}
-              <strong>{resultado.professores_criados}</strong> professores/vagas iniciais.
+              <strong>{resultado.cargas_aplicadas}</strong> cargas curriculares,{" "}
+              <strong>{resultado.professores_criados}</strong> professores/vagas dimensionadas e{" "}
+              <strong>{resultado.modulacoes_aplicadas || 0}</strong> alocações já pré-moduladas nas turmas.
             </p>
             <div className="flex flex-wrap justify-center gap-3 pt-3">
               <button
                 type="button"
-                onClick={() => navigate("/secretaria/modulacao")}
-                className="px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-sm shadow-md cursor-pointer"
+                onClick={() => navigate("/secretaria/horarios")}
+                className="px-6 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm shadow-md cursor-pointer"
               >
-                Ir para Modulação (Distribuir Professores nas Turmas) →
+                ⚡ Ir Direto para Gerar Meu Horário Agora →
               </button>
               <button
                 type="button"
-                onClick={() => navigate("/secretaria/horarios")}
+                onClick={() => navigate("/secretaria/modulacao")}
                 className="px-6 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm cursor-pointer"
               >
-                Abrir Gerador de Horários
+                Revisar Modulação (Opcional)
               </button>
             </div>
           </div>

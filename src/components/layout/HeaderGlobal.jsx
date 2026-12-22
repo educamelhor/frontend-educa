@@ -196,9 +196,12 @@ export default function HeaderGlobal({ onToggleSidebar, sidebarOpen }) {
     localStorage.removeItem("disciplinas_professor_ctx");
     localStorage.removeItem("disciplinas_professor");
 
-    // ✅ novos campos do cabeçalho
+    // ✅ novos campos do cabeçalho e contexto Dual-Mode Horários
     localStorage.removeItem("cpf");
     localStorage.removeItem("foto_url");
+    localStorage.removeItem("modo_contratacao");
+    localStorage.removeItem("escola_origem");
+    localStorage.removeItem("tipo_rede");
 
     navigate("/login");
   };

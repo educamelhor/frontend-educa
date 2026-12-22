@@ -22,6 +22,7 @@ import {
 import "@fontsource/montserrat/700.css";
 import api from "../../services/api";
 import logo from "../landing/logo.png";
+import { gerarDeviceFingerprintBrowser } from "../horarios-saas/horariosAntiAbuseGuard.js";
 
 function isEmailValido(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || "").trim());
@@ -288,6 +289,17 @@ export default function Login() {
       setHoveredCard(portalFromState);
       setModalAberto(true);
     }
+    try {
+      const kickMsg = sessionStorage.getItem("login_kick_msg");
+      if (kickMsg) {
+        sessionStorage.removeItem("login_kick_msg");
+        setTipoAcesso("escola");
+        setHoveredCard("escola");
+        setModalAberto(true);
+        setTipoMensagem("erro");
+        setMensagem(kickMsg);
+      }
+    } catch {}
   }, [location?.state]);
 
   // Fechar modal no ESC (quando não está autenticando)
@@ -711,11 +723,13 @@ export default function Login() {
     setMensagem("");
 
     try {
+      const deviceFp = await gerarDeviceFingerprintBrowser();
       const payload = {
         email: valorLogin,
         emailOuCelular: valorLogin,
         senha,
         device_token: getDeviceToken(),
+        device_fp: deviceFp,
         contexto: tipoAcesso,
       };
 
@@ -921,10 +935,12 @@ export default function Login() {
         return;
       }
 
+      const deviceFpOtp = await gerarDeviceFingerprintBrowser();
       const { data } = await api.post("/api/auth/confirmar", {
         usuarioId,
         codigo,
         confiar_dispositivo: confirarDispositivo,
+        device_fp: deviceFpOtp,
       });
 
       if (data?.multi_escola) {

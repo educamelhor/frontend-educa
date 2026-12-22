@@ -21,6 +21,10 @@ import ExportarHorarioModal, {
 } from "./ExportarHorarioModal.jsx";
 import BadgeVigenciaHorario, { resolverVigenciaFrontend } from "./BadgeVigenciaHorario.jsx";
 import { montarMapasDisciplinas } from "./disciplinaSiglaHelper.js";
+import {
+  isTrialStandaloneRestrito,
+  deveMascararSlotDegustacao,
+} from "../../horarios-saas/horariosAntiAbuseGuard.js";
 
 const DIAS_LABEL = { 1: "Segunda", 2: "Terça", 3: "Quarta", 4: "Quinta", 5: "Sexta", 6: "Sábado" };
 const DIAS_CURTO = { 1: "Seg", 2: "Ter", 3: "Qua", 4: "Qui", 5: "Sex", 6: "Sáb" };
@@ -4297,6 +4301,41 @@ export default function GerarHorarioPage({
             {/* ── Grade por Turma ── */}
             {viewMode === "turma" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 28 }}>
+                {isTrialStandaloneRestrito(config) && (
+                  <div
+                    style={{
+                      background: "linear-gradient(135deg, #eef2ff 0%, #f8fafc 100%)",
+                      border: "1.5px solid #818cf8",
+                      borderRadius: 14,
+                      padding: "12px 16px",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ fontSize: 12.5, color: "#1e1b4b", fontWeight: 600 }}>
+                      🔒 <strong>Amostra de Degustação Blindada:</strong> as <strong>2 primeiras turmas</strong> abaixo estão 100% visíveis para conferência real das regras e geminações. Ative a Licença Anual para revelar todas as células das demais turmas e liberar impressão/PDF.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigate("/horarios/assinatura")}
+                      style={{
+                        padding: "7px 14px",
+                        borderRadius: 10,
+                        border: "none",
+                        background: "#4f46e5",
+                        color: "#fff",
+                        fontSize: 12,
+                        fontWeight: 800,
+                        cursor: "pointer",
+                      }}
+                    >
+                      🔓 Desbloquear Todas as Turmas →
+                    </button>
+                  </div>
+                )}
                 {Object.keys(resultado.grade_por_turma || {}).length === 0 ? (
                   <p style={{ color: "#94a3b8", textAlign: "center" }}>Nenhuma grade gerada.</p>
                 ) : (
@@ -4307,8 +4346,9 @@ export default function GerarHorarioPage({
                       const nB = (nomesTurmas[idB] || String(idB)).toUpperCase();
                       return nA.localeCompare(nB, "pt-BR", { numeric: true });
                     })
-                    .map(([turmaId, grade]) => {
+                    .map(([turmaId, grade], turmaIdx) => {
                       const isTurmaAtiva = selecao && Number(selecao.turmaId) === Number(turmaId);
+                      const trialRestritoTurma = isTrialStandaloneRestrito(config);
                       return (
                         <div
                           key={turmaId}
@@ -4347,7 +4387,11 @@ export default function GerarHorarioPage({
                               )}
                               <button
                                 type="button"
-                                onClick={() =>
+                                onClick={() => {
+                                  if (trialRestritoTurma) {
+                                    navigate("/horarios/assinatura");
+                                    return;
+                                  }
                                   imprimirHorarioTurmaUnica({
                                     turmaId: Number(turmaId),
                                     gradePorTurma: resultado.grade_por_turma,
@@ -4359,21 +4403,22 @@ export default function GerarHorarioPage({
                                     periodosPorDia: periodosPadrao,
                                     turno,
                                     config,
-                                  })
-                                }
+                                    onBloqueioTrial: () => navigate("/horarios/assinatura"),
+                                  });
+                                }}
                                 style={{
                                   padding: "4px 10px",
                                   borderRadius: 6,
-                                  border: "1px solid #cbd5e1",
-                                  background: "#fff",
-                                  color: "#334155",
+                                  border: trialRestritoTurma ? "1px solid #a5b4fc" : "1px solid #cbd5e1",
+                                  background: trialRestritoTurma ? "#eef2ff" : "#fff",
+                                  color: trialRestritoTurma ? "#3730a3" : "#334155",
                                   fontSize: 11,
                                   fontWeight: 600,
                                   cursor: "pointer",
                                 }}
-                                title="Imprimir horário desta turma"
+                                title={trialRestritoTurma ? "Ative a Licença Anual para imprimir esta turma" : "Imprimir horário desta turma"}
                               >
-                                🖨️ Imprimir Turma
+                                {trialRestritoTurma ? "🔒 Ativar p/ Imprimir" : "🖨️ Imprimir Turma"}
                               </button>
                             </div>
                           </div>
@@ -4394,11 +4439,23 @@ export default function GerarHorarioPage({
                               }}
                               dispoIndex={dispoIndex}
                               layoutMode="dias-colunas"
-                              interativo={true}
+                              interativo={!trialRestritoTurma || turmaIdx < 2}
                               selecao={selecao}
                               avaliarDestino={avaliarDestino}
                               onCellClick={handleCellClick}
                               onToggleLock={handleToggleLock}
+                              mascararSlotFn={
+                                trialRestritoTurma
+                                  ? (d, o) =>
+                                      deveMascararSlotDegustacao({
+                                        isTrialRestrito: true,
+                                        itemIndex: turmaIdx,
+                                        dia: d,
+                                        ordem: o,
+                                      })
+                                  : null
+                              }
+                              onClickSlotBloqueadoTrial={() => navigate("/horarios/assinatura")}
                             />
                           </div>
                         </div>
@@ -4411,6 +4468,41 @@ export default function GerarHorarioPage({
             {/* ── Grade por Professor ── */}
             {viewMode === "professor" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 28 }}>
+                {isTrialStandaloneRestrito(config) && (
+                  <div
+                    style={{
+                      background: "linear-gradient(135deg, #eef2ff 0%, #f8fafc 100%)",
+                      border: "1.5px solid #818cf8",
+                      borderRadius: 14,
+                      padding: "12px 16px",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ fontSize: 12.5, color: "#1e1b4b", fontWeight: 600 }}>
+                      🔒 <strong>Amostra Docente de Degustação:</strong> os <strong>2 primeiros professores</strong> estão 100% abertos para auditoria real de janelas e folgas. Ative a Licença Anual para desbloquear toda a equipe e imprimir.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigate("/horarios/assinatura")}
+                      style={{
+                        padding: "7px 14px",
+                        borderRadius: 10,
+                        border: "none",
+                        background: "#4f46e5",
+                        color: "#fff",
+                        fontSize: 12,
+                        fontWeight: 800,
+                        cursor: "pointer",
+                      }}
+                    >
+                      🔓 Desbloquear Todos os Docentes →
+                    </button>
+                  </div>
+                )}
                 {Object.keys(resultado.grade_por_professor || {}).length === 0 ? (
                   <p style={{ color: "#94a3b8", textAlign: "center" }}>Nenhuma grade gerada.</p>
                 ) : (
@@ -4420,8 +4512,9 @@ export default function GerarHorarioPage({
                       const nB = (nomesProfessores[idB] || String(idB)).toUpperCase();
                       return nA.localeCompare(nB, "pt-BR", { numeric: true });
                     })
-                    .map(([profId, grade]) => {
+                    .map(([profId, grade], profIdx) => {
                       const isProfAtivo = selecao && Number(selecao.professor_id) === Number(profId);
+                      const trialRestritoProf = isTrialStandaloneRestrito(config);
                       let totalAlocadasProf = 0;
                       let totalFixasProf = 0;
                       let totalConflitosDispoProf = 0;
@@ -4605,7 +4698,11 @@ export default function GerarHorarioPage({
                               )}
                               <button
                                 type="button"
-                                onClick={() =>
+                                onClick={() => {
+                                  if (trialRestritoProf) {
+                                    navigate("/horarios/assinatura");
+                                    return;
+                                  }
                                   imprimirHorarioProfessorUnico({
                                     profId: Number(profId),
                                     gradePorProfessor: resultado.grade_por_professor,
@@ -4617,21 +4714,22 @@ export default function GerarHorarioPage({
                                     periodosPorDia: periodosPadrao,
                                     turno,
                                     config,
-                                  })
-                                }
+                                    onBloqueioTrial: () => navigate("/horarios/assinatura"),
+                                  });
+                                }}
                                 style={{
                                   padding: "4px 10px",
                                   borderRadius: 6,
-                                  border: "1px solid #cbd5e1",
-                                  background: "#fff",
-                                  color: "#334155",
+                                  border: trialRestritoProf ? "1px solid #a5b4fc" : "1px solid #cbd5e1",
+                                  background: trialRestritoProf ? "#eef2ff" : "#fff",
+                                  color: trialRestritoProf ? "#3730a3" : "#334155",
                                   fontSize: 11,
                                   fontWeight: 600,
                                   cursor: "pointer",
                                 }}
-                                title="Imprimir horário individual deste professor"
+                                title={trialRestritoProf ? "Ative a Licença Anual para imprimir este professor" : "Imprimir horário individual deste professor"}
                               >
-                                🖨️ Imprimir Professor
+                                {trialRestritoProf ? "🔒 Ativar p/ Imprimir" : "🖨️ Imprimir Professor"}
                               </button>
                             </div>
                           </div>
@@ -4652,11 +4750,23 @@ export default function GerarHorarioPage({
                               }}
                               dispoIndex={dispoIndex}
                               layoutMode="dias-colunas"
-                              interativo={true}
+                              interativo={!trialRestritoProf || profIdx < 2}
                               selecao={selecao}
                               avaliarDestino={avaliarDestino}
                               onCellClick={handleCellClick}
                               onToggleLock={handleToggleLock}
+                              mascararSlotFn={
+                                trialRestritoProf
+                                  ? (d, o) =>
+                                      deveMascararSlotDegustacao({
+                                        isTrialRestrito: true,
+                                        itemIndex: profIdx,
+                                        dia: d,
+                                        ordem: o,
+                                      })
+                                  : null
+                              }
+                              onClickSlotBloqueadoTrial={() => navigate("/horarios/assinatura")}
                             />
                           </div>
                         </div>

@@ -25,6 +25,8 @@ export default function GradeProfessor({
   avaliarDestino = null,
   onCellClick = null,
   onToggleLock = null,
+  mascararSlotFn = null,
+  onClickSlotBloqueadoTrial = null,
 }) {
   const dadosProf = resultado?.grade_por_professor?.[professor.id] || {};
   const disciplinaById = maps.disciplinaById || {};
@@ -163,7 +165,20 @@ export default function GradeProfessor({
       return <div className="text-gray-300 text-xs py-2 text-center select-none">—</div>;
     }
 
-    // 2) Célula ocupada na agenda do professor
+    // 2) Célula ocupada na agenda do professor — Degustação Blindada no modo Trial
+    if (typeof mascararSlotFn === "function" && mascararSlotFn(dia, ordem)) {
+      return (
+        <div
+          onClick={() => onClickSlotBloqueadoTrial && onClickSlotBloqueadoTrial()}
+          title="Horário docente alocado sem janelas/conflitos. Ative a Licença Anual para visualizar toda a equipe e imprimir."
+          className="rounded-xl px-2 py-2 text-center border border-indigo-200 bg-slate-100/95 text-slate-600 cursor-pointer hover:bg-indigo-50 hover:border-indigo-300 transition-all select-none"
+        >
+          <div className="text-[11px] font-extrabold text-indigo-800 leading-tight">🔒 Alocado</div>
+          <div className="text-[9px] font-semibold text-slate-500 leading-tight">Ativar Licença</div>
+        </div>
+      );
+    }
+
     const turmaId = slot.turma_id ?? slot.turma ?? null;
     const discId = slot.disciplina_id ?? slot.disciplina ?? null;
 

@@ -219,7 +219,7 @@ export default function LandingPage() {
             </button>
 
             <button
-              onClick={() => navigate("/horarios/criar-conta")}
+              onClick={() => navigate("/horarios")}
               className="group w-full flex items-center justify-center gap-2 px-6 py-2.5 rounded-2xl text-xs font-extrabold uppercase tracking-wider text-amber-200 bg-indigo-950/60 hover:bg-indigo-900/80 backdrop-blur-md border border-amber-400/40 shadow-lg transition-all duration-300 hover:scale-[1.02] cursor-pointer"
             >
               <span>🕒 Gerador de Horários para Escolas (Teste Grátis)</span>

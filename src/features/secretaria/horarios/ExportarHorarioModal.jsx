@@ -22,6 +22,11 @@ import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
 import api from "../../../services/api";
 import { resolverVigenciaFrontend } from "./BadgeVigenciaHorario";
+import {
+  extrairNomeDisciplina,
+  extrairSiglaExplicitaDisciplina,
+  resolverSiglaDisciplina,
+} from "./disciplinaSiglaHelper.js";
 
 const DIAS_LABEL = {
   1: "Segunda-feira",
@@ -109,74 +114,23 @@ function escapeHtml(str) {
 }
 
 /**
- * Abreviação canônica inteligente de disciplinas (compatível com SEEDF / Ensino Médio / Anos Finais).
+ * Abreviação canônica unificada de disciplinas (100% idêntica à tela Web, PDF, Impressão e Excel).
  */
 export function siglaDisciplina(nome, siglaExplicita = "") {
-  const exp = String(siglaExplicita || "").trim();
-  if (exp && exp.length <= 6) return exp.toUpperCase();
+  return resolverSiglaDisciplina(nome, siglaExplicita);
+}
 
-  const raw = String(nome || "").trim();
-  if (!raw) return "-";
-
-  // Tratamento especial para códigos de Itinerários Formativos (ex.: IFA_ADRIANO -> IFA, IFA_1 -> IFA_1)
-  const upperRaw = sansAccent(raw).toUpperCase();
-  if (/^IFA[_-\s]*\d+$/i.test(upperRaw)) {
-    return upperRaw.replace(/\s+/g, "");
-  }
-  if (upperRaw.startsWith("IFA_") || upperRaw.startsWith("IFA ")) {
-    return "IFA";
-  }
-
-  const MAPA_CANONICO = {
-    MATEMATICA: "MAT",
-    PORTUGUES: "PORT",
-    "LINGUA PORTUGUESA": "PORT",
-    "L. PORTUGUESA": "PORT",
-    BIOLOGIA: "BIO",
-    FISICA: "FÍS",
-    QUIMICA: "QUÍ",
-    HISTORIA: "HIST",
-    GEOGRAFIA: "GEO",
-    FILOSOFIA: "FIL",
-    SOCIOLOGIA: "SOC",
-    "EDUCACAO FISICA": "ED.F",
-    "ED. FISICA": "ED.F",
-    "ED FISICA": "ED.F",
-    INGLES: "ING",
-    "LINGUA INGLESA": "ING",
-    "LEM - INGLES": "ING",
-    ESPANHOL: "ESP",
-    "LINGUA ESPANHOLA": "ESP",
-    "LEM - ESPANHOL": "ESP",
-    CIENCIAS: "CIÊN",
-    "CIENCIAS NATURAIS": "CIÊN",
-    ARTES: "ART",
-    ARTE: "ART",
-    "ENSINO RELIGIOSO": "E.REL",
-    REDACAO: "RED",
-    LITERATURA: "LIT",
-    "PROJETO DE VIDA": "P.VID",
-  };
-
-  if (MAPA_CANONICO[upperRaw]) return MAPA_CANONICO[upperRaw];
-
-  const palavras = upperRaw.split(" ").filter(Boolean);
-  if (palavras.length === 1) {
-    return palavras[0].length <= 5 ? palavras[0] : palavras[0].slice(0, 4);
-  }
-
-  const conectivos = new Set(["DE", "DA", "DO", "DAS", "DOS", "E", "O", "A", "OS", "AS", "EM", "NO", "NA"]);
-  const significativas = palavras.filter((w) => !conectivos.has(w));
-  if (significativas.length >= 2) {
-    if (significativas.length === 2 && significativas[0].length >= 3 && significativas[1].length >= 3) {
-      return `${significativas[0][0]}.${significativas[1].slice(0, 3)}`;
-    }
-    const iniciais = significativas.map((w) => w[0]).join("");
-    if (iniciais.length >= 2) return iniciais.slice(0, 5);
-  }
-
-  const base = (significativas[0] || palavras[0]);
-  return base.slice(0, 4);
+function siglaSlotDisciplina(slot, nomesDisciplinas, siglasDisciplinas = null) {
+  const discId = slot?.disciplina_id ?? slot?.disciplina ?? null;
+  const dEntry =
+    discId != null ? (nomesDisciplinas?.[discId] ?? nomesDisciplinas?.[String(discId)]) : "";
+  const siglaExp = extrairSiglaExplicitaDisciplina({
+    discEntry: dEntry,
+    siglasMap: siglasDisciplinas,
+    discId,
+    slotSigla: slot?.disciplina_sigla || slot?.abreviatura || "",
+  });
+  return resolverSiglaDisciplina(extrairNomeDisciplina(dEntry, ""), siglaExp);
 }
 
 /**
@@ -713,6 +667,7 @@ export function gerarHtmlMosaicoProfessores({
   gradePorProfessor,
   nomesTurmas,
   nomesDisciplinas,
+  siglasDisciplinas = {},
   nomesProfessores,
   diasSemana = [1, 2, 3, 4, 5],
   periodosPorDia = 6,
@@ -749,9 +704,8 @@ export function gerarHtmlMosaicoProfessores({
                 cols += `<td class="vago-dots">· · · · · ·</td>`;
               } else {
                 const tNome = nomesTurmas[slot.turma_id] || `T${slot.turma_id}`;
-                const dNome = nomesDisciplinas[slot.disciplina_id] || "";
                 const tSigla = siglaTurmaCurta(tNome);
-                const dSigla = siglaDisciplina(dNome, slot.disciplina_sigla);
+                const dSigla = siglaSlotDisciplina(slot, nomesDisciplinas, siglasDisciplinas);
                 const cor = corPorChave(slot.disciplina_id || slot.turma_id, colorido);
 
                 // Verifica geminação com aula adjacente (sem atravessar intervalo)
@@ -832,6 +786,7 @@ export function gerarHtmlHorarioPorProfessor({
   gradePorProfessor,
   nomesTurmas,
   nomesDisciplinas,
+  siglasDisciplinas = {},
   nomesProfessores,
   diasSemana = [1, 2, 3, 4, 5],
   periodosPorDia = 6,
@@ -871,8 +826,11 @@ export function gerarHtmlHorarioPorProfessor({
                 } else {
                   totalAulasProf++;
                   const tNome = nomesTurmas[slot.turma_id] || `Turma ${slot.turma_id}`;
-                  const dNome = nomesDisciplinas[slot.disciplina_id] || `Disc ${slot.disciplina_id}`;
-                  const dSigla = siglaDisciplina(dNome, slot.disciplina_sigla);
+                  const dNome = extrairNomeDisciplina(
+                    nomesDisciplinas[slot.disciplina_id],
+                    `Disc ${slot.disciplina_id}`
+                  );
+                  const dSigla = siglaSlotDisciplina(slot, nomesDisciplinas, siglasDisciplinas);
                   const cor = corPorChave(slot.disciplina_id, colorido);
                   const k = `${slot.turma_id}|${slot.disciplina_id}`;
                   const prev = resumoTurmas.get(k) || { tNome, dNome, qtd: 0 };
@@ -1048,6 +1006,7 @@ export function gerarHtmlHorarioPorTurma({
   gradePorTurma,
   nomesTurmas,
   nomesDisciplinas,
+  siglasDisciplinas = {},
   nomesProfessores,
   diasSemana = [1, 2, 3, 4, 5],
   periodosPorDia = 6,
@@ -1083,9 +1042,8 @@ export function gerarHtmlHorarioPorTurma({
                 if (!slot || !slot.disciplina_id) {
                   cols += `<td class="vago-dots">· · · · · ·</td>`;
                 } else {
-                  const dNome = nomesDisciplinas[slot.disciplina_id] || "";
                   const pNome = nomesProfessores[slot.professor_id] || "";
-                  const dSigla = siglaDisciplina(dNome, slot.disciplina_sigla);
+                  const dSigla = siglaSlotDisciplina(slot, nomesDisciplinas, siglasDisciplinas);
                   const pCurto = String(pNome).trim().split(/\s+/)[0]?.slice(0, 8).toUpperCase() || "";
                   const cor = corPorChave(slot.disciplina_id, colorido);
                   cols += `<td class="color-fill" style="background:${cor.bg}; color:${cor.text};">
@@ -1161,9 +1119,9 @@ export function gerarHtmlHorarioPorTurma({
             totalAulasTurma++;
             const dId = slot.disciplina_id;
             const pId = slot.professor_id;
-            const dNome = nomesDisciplinas[dId] || `Disc ${dId}`;
+            const dNome = extrairNomeDisciplina(nomesDisciplinas[dId], `Disc ${dId}`);
             const pNome = nomesProfessores[pId] || `Prof ${pId}`;
-            const sigla = siglaDisciplina(dNome, slot.disciplina_sigla);
+            const sigla = siglaSlotDisciplina(slot, nomesDisciplinas, siglasDisciplinas);
             const pCurto = primeiroNomeProf(pNome);
             const cor = corPorChave(dId, colorido);
 
@@ -1238,6 +1196,7 @@ export function gerarHtmlQuadroGeralMural({
   gradePorTurma,
   nomesTurmas,
   nomesDisciplinas,
+  siglasDisciplinas = {},
   nomesProfessores,
   diasSemana = [1, 2, 3, 4, 5],
   periodosPorDia = 6,
@@ -1297,7 +1256,7 @@ export function gerarHtmlQuadroGeralMural({
               if (!slot || !slot.disciplina_id) {
                 cells += `<td style="font-size:7.5px; color:#cbd5e1; padding:1.5px; ${borderLeft} ${borderBreak}">·</td>`;
               } else {
-                const sigla = siglaDisciplina(nomesDisciplinas[slot.disciplina_id] || "", slot.disciplina_sigla);
+                const sigla = siglaSlotDisciplina(slot, nomesDisciplinas, siglasDisciplinas);
                 const pCurto =
                   String(nomesProfessores[slot.professor_id] || "")
                     .trim()
@@ -1349,6 +1308,7 @@ export function imprimirHorarioTurmaUnica({
   gradePorTurma,
   nomesTurmas,
   nomesDisciplinas,
+  siglasDisciplinas = {},
   nomesProfessores,
   diasSemana = [1, 2, 3, 4, 5],
   periodosPorDia = 6,
@@ -1361,6 +1321,7 @@ export function imprimirHorarioTurmaUnica({
     gradePorTurma,
     nomesTurmas,
     nomesDisciplinas,
+    siglasDisciplinas,
     nomesProfessores,
     diasSemana,
     periodosPorDia,
@@ -1377,6 +1338,7 @@ export function imprimirHorarioProfessorUnico({
   gradePorProfessor,
   nomesTurmas,
   nomesDisciplinas,
+  siglasDisciplinas = {},
   nomesProfessores,
   diasSemana = [1, 2, 3, 4, 5],
   periodosPorDia = 6,
@@ -1389,6 +1351,7 @@ export function imprimirHorarioProfessorUnico({
     gradePorProfessor,
     nomesTurmas,
     nomesDisciplinas,
+    siglasDisciplinas,
     nomesProfessores,
     diasSemana,
     periodosPorDia,
@@ -1490,6 +1453,7 @@ function desenharMosaicoVetorialPdf(doc, {
   gradeMap,
   nomesTurmas,
   nomesDisciplinas,
+  siglasDisciplinas = {},
   nomesProfessores,
   diasSemana,
   periodosPorDia,
@@ -1649,12 +1613,12 @@ function desenharMosaicoVetorialPdf(doc, {
 
             if (tipoItem === "professor") {
               const tSigla = siglaTurmaCurta(nomesTurmas[slot.turma_id] || `T${slot.turma_id}`);
-              const dSigla = siglaDisciplina(nomesDisciplinas[slot.disciplina_id] || "", slot.disciplina_sigla);
+              const dSigla = siglaSlotDisciplina(slot, nomesDisciplinas, siglasDisciplinas);
               const textoCelula = pdfSafeText(`${tSigla}/${dSigla}`);
               doc.setFontSize(rowsGrid >= 5 ? 6.8 : 7.4);
               doc.text(textoCelula, cx + dayColW / 2, curY + rowH * 0.68, { align: "center" });
             } else {
-              const dSigla = siglaDisciplina(nomesDisciplinas[slot.disciplina_id] || "", slot.disciplina_sigla);
+              const dSigla = siglaSlotDisciplina(slot, nomesDisciplinas, siglasDisciplinas);
               const pCurto =
                 String(nomesProfessores[slot.professor_id] || "")
                   .trim()
@@ -1704,6 +1668,7 @@ export function baixarPdfVetorialOficial({
   gradePorProfessor,
   nomesTurmas,
   nomesDisciplinas,
+  siglasDisciplinas = {},
   nomesProfessores,
   diasSemana = [1, 2, 3, 4, 5],
   periodosPorDia = 6,
@@ -1755,7 +1720,7 @@ export function baixarPdfVetorialOficial({
             if (!slot || !slot.disciplina_id) {
               row.push("·");
             } else {
-              const sigla = siglaDisciplina(nomesDisciplinas[slot.disciplina_id] || "", slot.disciplina_sigla);
+              const sigla = siglaSlotDisciplina(slot, nomesDisciplinas, siglasDisciplinas);
               const prof =
                 String(nomesProfessores[slot.professor_id] || "")
                   .trim()
@@ -1805,6 +1770,7 @@ export function baixarPdfVetorialOficial({
         gradeMap: gradePorTurma,
         nomesTurmas,
         nomesDisciplinas,
+        siglasDisciplinas,
         nomesProfessores,
         diasSemana,
         periodosPorDia,
@@ -1926,6 +1892,7 @@ export function baixarPdfVetorialOficial({
       gradeMap: gradePorProfessor,
       nomesTurmas,
       nomesDisciplinas,
+      siglasDisciplinas,
       nomesProfessores,
       diasSemana,
       periodosPorDia,
@@ -1986,8 +1953,8 @@ export function baixarPdfVetorialOficial({
             } else {
               totalAulas++;
               const tNome = nomesTurmas[slot.turma_id] || `Turma ${slot.turma_id}`;
-              const dNome = nomesDisciplinas[slot.disciplina_id] || "";
-              const dSigla = siglaDisciplina(dNome, slot.disciplina_sigla);
+              const dNome = extrairNomeDisciplina(nomesDisciplinas[slot.disciplina_id], "");
+              const dSigla = siglaSlotDisciplina(slot, nomesDisciplinas, siglasDisciplinas);
               row.push(pdfSafeText(`${tNome} · ${dSigla}`));
               const k = `${slot.turma_id}|${slot.disciplina_id}`;
               const prev = resumoSet.get(k) || { tNome, dNome, qtd: 0 };
@@ -2192,6 +2159,7 @@ export default function ExportarHorarioModal({
   turno = "matutino",
   nomesTurmas = {},
   nomesDisciplinas = {},
+  siglasDisciplinas = {},
   nomesProfessores = {},
   diasSemana = [1, 2, 3, 4, 5],
   periodosPorDia = 6,
@@ -2313,7 +2281,7 @@ export default function ExportarHorarioModal({
           const cell = resultado?.grade_por_professor?.[pId]?.[dia]?.[per];
           if (cell?.turma_id) {
             const tNome = String(nomesTurmas[cell.turma_id] || cell.turma_id);
-            const dSigla = siglaDisciplina(nomesDisciplinas[cell.disciplina_id] || "");
+            const dSigla = siglaSlotDisciplina(cell, nomesDisciplinas, siglasDisciplinas);
             linha.push(`${tNome} (${dSigla})`);
           } else {
             linha.push("");
@@ -2341,6 +2309,7 @@ export default function ExportarHorarioModal({
         gradePorTurma: resultado.grade_por_turma,
         nomesTurmas,
         nomesDisciplinas,
+        siglasDisciplinas,
         nomesProfessores,
         diasSemana,
         periodosPorDia,
@@ -2358,6 +2327,7 @@ export default function ExportarHorarioModal({
         gradePorTurma: resultado.grade_por_turma,
         nomesTurmas,
         nomesDisciplinas,
+        siglasDisciplinas,
         nomesProfessores,
         diasSemana,
         periodosPorDia,
@@ -2376,6 +2346,7 @@ export default function ExportarHorarioModal({
         gradePorProfessor: resultado.grade_por_professor,
         nomesTurmas,
         nomesDisciplinas,
+        siglasDisciplinas,
         nomesProfessores,
         diasSemana,
         periodosPorDia,
@@ -2395,6 +2366,7 @@ export default function ExportarHorarioModal({
       gradePorProfessor: resultado.grade_por_professor,
       nomesTurmas,
       nomesDisciplinas,
+      siglasDisciplinas,
       nomesProfessores,
       diasSemana,
       periodosPorDia,
@@ -2415,6 +2387,7 @@ export default function ExportarHorarioModal({
       gradePorProfessor: resultado.grade_por_professor,
       nomesTurmas,
       nomesDisciplinas,
+      siglasDisciplinas,
       nomesProfessores,
       diasSemana,
       periodosPorDia,

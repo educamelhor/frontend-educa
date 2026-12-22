@@ -3,6 +3,7 @@ import api from '../../../services/api';
 import { TrashIcon, PlusIcon } from '@heroicons/react/24/solid';
 import DisciplinaForm from './DisciplinaForm';
 import { PencilSquareIcon, ExclamationTriangleIcon } from "@heroicons/react/24/solid";
+import { resolverSiglaDisciplina } from "../horarios/disciplinaSiglaHelper";
 
 // ── Cores dos badges de etapa ────────────────────────────────────────────────
 const ETAPA_STYLE = {
@@ -466,11 +467,19 @@ export default function ListaDisciplinas() {
                       </td>
                       <td className="p-2.5 border text-center">
                         {d.abreviatura ? (
-                          <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-300">
-                            {d.abreviatura}
+                          <span
+                            className="inline-block px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-300"
+                            title="Abreviatura personalizada cadastrada pela escola (usada nas grades e impressões)"
+                          >
+                            {String(d.abreviatura).toUpperCase()}
                           </span>
                         ) : (
-                          <span className="text-slate-400 font-medium text-xs">-</span>
+                          <span
+                            className="inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-50 text-slate-500 border border-dashed border-slate-300"
+                            title="Sigla automática padrão usada nas grades e impressões (edite a disciplina se quiser personalizar)"
+                          >
+                            {resolverSiglaDisciplina(d.disciplina || d.nome)}
+                          </span>
                         )}
                       </td>
                       <td className="p-2.5 border text-center">

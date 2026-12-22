@@ -6,6 +6,12 @@
 
 import React from "react";
 import GradeBase from "./GradeBase.jsx";
+import {
+  extrairNomeDisciplina,
+  extrairNomeEntidade,
+  extrairSiglaExplicitaDisciplina,
+  resolverSiglaDisciplina,
+} from "./disciplinaSiglaHelper.js";
 
 export default function GradeTurma({
   turma,
@@ -22,6 +28,7 @@ export default function GradeTurma({
 }) {
   const dadosTurma = resultado?.grade_por_turma?.[turma.id] || {};
   const disciplinaById = maps.disciplinaById || {};
+  const siglaDisciplinaById = maps.siglaDisciplinaById || {};
   const professorById = maps.professorById || {};
 
   function getSlot(dia, ordem) {
@@ -38,27 +45,8 @@ export default function GradeTurma({
       .trim();
   }
 
-  function codDisciplina(nome) {
-    const n = sansAccent(String(nome || ""));
-    if (!n) return "";
-    const palavras = n.split(" ").filter(Boolean);
-    const compostas = ["EDUCACAO", "ED.", "ED", "CIENCIAS", "CIENCIA", "L. PORTUGUESA", "LINGUA"];
-    const ehComposta =
-      palavras.length >= 2 &&
-      (compostas.includes(palavras[0].toUpperCase()) || palavras[0].length <= 2);
-    if (ehComposta) {
-      const iniciais = palavras
-        .filter((w) => w.length > 1 && !["DE", "DA", "DO", "E"].includes(w.toLowerCase()))
-        .map((w) => w[0].toUpperCase())
-        .join("");
-      return iniciais.slice(0, 5);
-    }
-    const base = palavras[0].toUpperCase();
-    return base.length <= 4 ? base : base.slice(0, 4);
-  }
-
   function profCompacto(nome) {
-    const n = sansAccent(String(nome || ""));
+    const n = sansAccent(extrairNomeEntidade(nome, ""));
     if (!n) return "";
     const p = n.split(" ");
     return p[0].toUpperCase();
@@ -140,15 +128,27 @@ export default function GradeTurma({
     const discId = slot.disciplina_id ?? slot.disciplina ?? null;
     const profId = slot.professor_id ?? slot.professor ?? null;
 
-    const discNome =
-      (discId != null && (disciplinaById[String(discId)] || disciplinaById[discId])) ||
-      (discId != null ? `Disc ${discId}` : "—");
+    const discEntry =
+      discId != null ? (disciplinaById[String(discId)] ?? disciplinaById[discId]) : null;
+    const discNome = extrairNomeDisciplina(
+      discEntry,
+      discId != null ? `Disc ${discId}` : "—"
+    );
 
-    const profNome =
-      (profId != null && (professorById[String(profId)] || professorById[profId])) ||
-      (profId != null ? `Prof. ${profId}` : "—");
+    const profEntry =
+      profId != null ? (professorById[String(profId)] ?? professorById[profId]) : null;
+    const profNome = extrairNomeEntidade(
+      profEntry,
+      profId != null ? `Prof. ${profId}` : "—"
+    );
 
-    const cod = codDisciplina(discNome);
+    const siglaExp = extrairSiglaExplicitaDisciplina({
+      discEntry,
+      siglasMap: siglaDisciplinaById,
+      discId,
+      slotSigla: slot.disciplina_sigla || slot.abreviatura || "",
+    });
+    const cod = resolverSiglaDisciplina(discNome, siglaExp);
     const profShort = profCompacto(profNome);
     const { bg, text, ring } = corDisciplina(discId);
     const isLocked = Boolean(slot.locked);

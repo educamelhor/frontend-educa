@@ -815,9 +815,12 @@ export default function HorarioManualPage({ config, turnoInicial, modoGuiado = f
     for (const t of turmasTurno) {
       tMap[t.id] = t.turma || t.nome || `Turma ${t.id}`;
     }
-    const dMap = {};
+    const dMapReal = {};
+    const sMapReal = {};
     for (const d of disciplinas) {
-      dMap[d.id] = d.nome || d.disciplina || `Disc ${d.id}`;
+      dMapReal[d.id] = d.nome || d.disciplina || `Disc ${d.id}`;
+      const abrev = String(d.abreviatura || d.sigla || "").trim();
+      if (abrev) sMapReal[d.id] = abrev.toUpperCase();
     }
     const pMap = {};
     for (const p of professores) {
@@ -840,8 +843,8 @@ export default function HorarioManualPage({ config, turnoInicial, modoGuiado = f
           totalSlotsTurno++;
           const tId = Number(cell.turma_id);
           if (cell.turma_nome && !tMap[tId]) tMap[tId] = cell.turma_nome;
-          if (cell.disciplina_nome && cell.disciplina_id && !dMap[cell.disciplina_id]) {
-            dMap[cell.disciplina_id] = cell.disciplina_nome;
+          if (cell.disciplina_nome && cell.disciplina_id && !dMapReal[cell.disciplina_id]) {
+            dMapReal[cell.disciplina_id] = cell.disciplina_nome;
           }
           if (!gradePorTurma[tId]) gradePorTurma[tId] = {};
           if (!gradePorTurma[tId][diaNum]) gradePorTurma[tId][diaNum] = {};
@@ -879,7 +882,8 @@ export default function HorarioManualPage({ config, turnoInicial, modoGuiado = f
         grade_por_turma: gradePorTurma,
       },
       nomesTurmas: tMap,
-      nomesDisciplinas: dMap,
+      nomesDisciplinas: dMapReal,
+      siglasDisciplinas: sMapReal,
       nomesProfessores: pMap,
       totalSlotsTurno,
     };
@@ -1956,6 +1960,7 @@ export default function HorarioManualPage({ config, turnoInicial, modoGuiado = f
                       gradePorProfessor: grid,
                       nomesTurmas: dadosExportacao.nomesTurmas,
                       nomesDisciplinas: dadosExportacao.nomesDisciplinas,
+                      siglasDisciplinas: dadosExportacao.siglasDisciplinas,
                       nomesProfessores: dadosExportacao.nomesProfessores,
                       diasSemana: diasLetivos,
                       periodosPorDia: nPeriodos,
@@ -2350,6 +2355,7 @@ export default function HorarioManualPage({ config, turnoInicial, modoGuiado = f
         turno={turno}
         nomesTurmas={dadosExportacao.nomesTurmas}
         nomesDisciplinas={dadosExportacao.nomesDisciplinas}
+        siglasDisciplinas={dadosExportacao.siglasDisciplinas}
         nomesProfessores={dadosExportacao.nomesProfessores}
         diasSemana={diasLetivos}
         periodosPorDia={nPeriodos}

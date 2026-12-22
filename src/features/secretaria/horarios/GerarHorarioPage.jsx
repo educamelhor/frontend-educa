@@ -20,6 +20,7 @@ import ExportarHorarioModal, {
   imprimirHorarioProfessorUnico,
 } from "./ExportarHorarioModal.jsx";
 import BadgeVigenciaHorario, { resolverVigenciaFrontend } from "./BadgeVigenciaHorario.jsx";
+import { montarMapasDisciplinas } from "./disciplinaSiglaHelper.js";
 
 const DIAS_LABEL = { 1: "Segunda", 2: "Terça", 3: "Quarta", 4: "Quinta", 5: "Sexta", 6: "Sábado" };
 const DIAS_CURTO = { 1: "Seg", 2: "Ter", 3: "Qua", 4: "Qui", 5: "Sex", 6: "Sáb" };
@@ -754,8 +755,9 @@ export default function GerarHorarioPage({
     favorito: false,
   });
 
-  // Nomes para lookup
+  // Nomes e abreviaturas oficiais para lookup unificado (Tela === PDF === Cadastro de Disciplinas)
   const [nomesDisciplinas, setNomesDisciplinas] = useState({});
+  const [siglasDisciplinas, setSiglasDisciplinas] = useState({});
   const [nomesProfessores, setNomesProfessores] = useState({});
   const [nomesTurmas, setNomesTurmas] = useState({});
 
@@ -958,11 +960,15 @@ export default function GerarHorarioPage({
       for (const t of listaTurmas) tMap[t.id] = t.turma || t.nome || String(t.id);
       setNomesTurmas(tMap);
 
-      const dMap = {};
-      for (const d of Array.isArray(rDisc.data) ? rDisc.data : []) {
-        dMap[d.id] = d.nome || d.disciplina || `Disc ${d.id}`;
-      }
+      const listaDiscsBruta = Array.isArray(rDisc.data)
+        ? rDisc.data
+        : Array.isArray(rDisc.data?.disciplinas)
+          ? rDisc.data.disciplinas
+          : [];
+      const { nomesDisciplinas: dMap, siglasDisciplinas: sMap } =
+        montarMapasDisciplinas(listaDiscsBruta);
       setNomesDisciplinas(dMap);
+      setSiglasDisciplinas(sMap);
 
       const pMap = {};
       for (const p of Array.isArray(rProf.data) ? rProf.data : []) {
@@ -4344,6 +4350,7 @@ export default function GerarHorarioPage({
                                     gradePorTurma: resultado.grade_por_turma,
                                     nomesTurmas,
                                     nomesDisciplinas,
+                                    siglasDisciplinas,
                                     nomesProfessores,
                                     diasSemana: diasPadrao,
                                     periodosPorDia: periodosPadrao,
@@ -4377,7 +4384,11 @@ export default function GerarHorarioPage({
                                 periodosPadrao,
                                 config?.horarios_por_turno?.[String(turno || "").toLowerCase()]
                               )}
-                              maps={{ disciplinaById: nomesDisciplinas, professorById: nomesProfessores }}
+                              maps={{
+                                disciplinaById: nomesDisciplinas,
+                                siglaDisciplinaById: siglasDisciplinas,
+                                professorById: nomesProfessores,
+                              }}
                               dispoIndex={dispoIndex}
                               layoutMode="dias-colunas"
                               interativo={true}
@@ -4597,6 +4608,7 @@ export default function GerarHorarioPage({
                                     gradePorProfessor: resultado.grade_por_professor,
                                     nomesTurmas,
                                     nomesDisciplinas,
+                                    siglasDisciplinas,
                                     nomesProfessores,
                                     diasSemana: diasPadrao,
                                     periodosPorDia: periodosPadrao,
@@ -4630,7 +4642,11 @@ export default function GerarHorarioPage({
                                 periodosPadrao,
                                 config?.horarios_por_turno?.[String(turno || "").toLowerCase()]
                               )}
-                              maps={{ disciplinaById: nomesDisciplinas, turmaById: nomesTurmas }}
+                              maps={{
+                                disciplinaById: nomesDisciplinas,
+                                siglaDisciplinaById: siglasDisciplinas,
+                                turmaById: nomesTurmas,
+                              }}
                               dispoIndex={dispoIndex}
                               layoutMode="dias-colunas"
                               interativo={true}
@@ -4658,6 +4674,7 @@ export default function GerarHorarioPage({
         turno={turno}
         nomesTurmas={nomesTurmas}
         nomesDisciplinas={nomesDisciplinas}
+        siglasDisciplinas={siglasDisciplinas}
         nomesProfessores={nomesProfessores}
         diasSemana={diasPadrao}
         periodosPorDia={periodosPadrao}

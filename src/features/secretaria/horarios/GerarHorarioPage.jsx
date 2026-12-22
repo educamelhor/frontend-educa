@@ -187,9 +187,11 @@ function recalcularMetricasEDiagnostico(gradePorTurma, solverPayload, metricsAtu
       : [1, 2, 3, 4, 5];
 
   let violacoesSeparadasMesmoDia = 0;
+  let aulasSeparadasMesmoDiaFisicas = 0;
   let violacoesMaxDia = 0;
   let violacoesParesBloqueados = 0;
   let duplasRecreioAutorizadas = 0;
+  let duplasFisicasNoRecreio = 0;
   let violacoesIndisponibilidade = 0;
   let violacoesDisciplinasExcludentes = 0;
   let paresGeminados = 0;
@@ -260,6 +262,9 @@ function recalcularMetricasEDiagnostico(gradePorTurma, solverPayload, metricsAtu
         const nextCell = perObj?.[p + 1];
         if (nextCell && Number(nextCell.disciplina_id) === dId) {
           paresGeminados++;
+          if (recreioApos > 0 && p === recreioApos) {
+            duplasFisicasNoRecreio++;
+          }
           if (paresBloqueadosSet.has(p) && (!cell.locked || !nextCell.locked)) {
             const pIdNum = Number(cell.professor_id || 0);
             if (p === recreioApos && pIdNum && profAutorizaRecreioRecalc(pIdNum)) {
@@ -280,12 +285,18 @@ function recalcularMetricasEDiagnostico(gradePorTurma, solverPayload, metricsAtu
         byDisc.get(dId).push({ p, locked: Boolean(cell.locked) });
       }
       const proibirSeparadasRecalc = rg?.proibir_aulas_separadas_mesmo_dia !== false;
-      for (const [, arr] of byDisc.entries()) {
+      const excSeparadasSet = new Set(
+        Array.isArray(rg?.excecoes_separadas_mesmo_dia) ? rg.excecoes_separadas_mesmo_dia.map(String) : []
+      );
+      for (const [dId, arr] of byDisc.entries()) {
         if (arr.length <= 1 || arr.every((x) => x.locked)) continue;
         arr.sort((a, b) => a.p - b.p);
         const minP = arr[0].p;
         const maxP = arr[arr.length - 1].p;
-        if (proibirSeparadasRecalc && maxP - minP + 1 !== arr.length) violacoesSeparadasMesmoDia++;
+        const isSepFisica = maxP - minP + 1 !== arr.length;
+        if (isSepFisica) aulasSeparadasMesmoDiaFisicas++;
+        const proibirDiscEfetivo = proibirSeparadasRecalc && !excSeparadasSet.has(`${tId}|${dId}`);
+        if (proibirDiscEfetivo && isSepFisica) violacoesSeparadasMesmoDia++;
         if (arr.length > maxDiaPadrao) violacoesMaxDia++;
       }
       for (const [dA, dB] of excludentesPairs) {
@@ -318,9 +329,11 @@ function recalcularMetricasEDiagnostico(gradePorTurma, solverPayload, metricsAtu
         cobertura_percentual: cobFallback,
         violacoes_indisponibilidade: violacoesIndisponibilidade,
         violacoes_separadas_mesmo_dia: violacoesSeparadasMesmoDia,
+        aulas_separadas_mesmo_dia_fisicas: aulasSeparadasMesmoDiaFisicas,
         violacoes_max_dia: violacoesMaxDia,
         violacoes_pares_bloqueados: violacoesParesBloqueados,
         duplas_recreio_autorizadas: duplasRecreioAutorizadas,
+        duplas_fisicas_no_recreio: duplasFisicasNoRecreio,
         violacoes_disciplinas_excludentes: violacoesDisciplinasExcludentes,
         pares_geminados: paresGeminados,
         pares_obrigatorios_meta: paresObrigatoriosMeta,
@@ -422,9 +435,11 @@ function recalcularMetricasEDiagnostico(gradePorTurma, solverPayload, metricsAtu
       cobertura_percentual: cobertura,
       violacoes_indisponibilidade: violacoesIndisponibilidade,
       violacoes_separadas_mesmo_dia: violacoesSeparadasMesmoDia,
+      aulas_separadas_mesmo_dia_fisicas: aulasSeparadasMesmoDiaFisicas,
       violacoes_max_dia: violacoesMaxDia,
       violacoes_pares_bloqueados: violacoesParesBloqueados,
       duplas_recreio_autorizadas: duplasRecreioAutorizadas,
+      duplas_fisicas_no_recreio: duplasFisicasNoRecreio,
       violacoes_disciplinas_excludentes: violacoesDisciplinasExcludentes,
       pares_geminados: paresGeminados,
       pares_obrigatorios_meta: paresObrigatoriosMeta,
@@ -1259,6 +1274,119 @@ export default function GerarHorarioPage({
     }
   }
 
+  // Blindagem Inviolável de Governança: impede que sugestões do assistente desliguem travas globais da escola no banco!
+  function blindarPatchRegrasGerais(patchBruto, rgBase) {
+    if (!patchBruto || typeof patchBruto !== "object") return {};
+    const safePatch = { ...patchBruto };
+    // Jamais permitir desligamento silencioso de proibição de aulas separadas no mesmo dia ou de bloqueio global de recreio
+    delete safePatch.proibir_aulas_separadas_mesmo_dia;
+    delete safePatch.bloquear_duplas_no_recreio;
+    delete safePatch.aulas_duplas_separar_recreio;
+    delete safePatch._probeMicroRecreio;
+    delete safePatch._probeMicroBreakPairs;
+    delete safePatch._probeMicroSeparadasDia;
+
+    if (Array.isArray(safePatch.pares_duplas_governanca) && rgBase?.bloquear_duplas_no_recreio !== false) {
+      const baseBlockedStarts = new Set(
+        (Array.isArray(rgBase?.pares_duplas_governanca) ? rgBase.pares_duplas_governanca : [])
+          .filter((p) => String(p?.modo || "").toLowerCase() === "bloqueado")
+          .map((p) => Number(p.inicio))
+      );
+      safePatch.pares_duplas_governanca = safePatch.pares_duplas_governanca.map((p) =>
+        baseBlockedStarts.has(Number(p?.inicio))
+          ? { ...p, modo: "bloqueado", bloqueado_por_recreio: true }
+          : { ...p }
+      );
+    }
+    return safePatch;
+  }
+
+  async function reativarTravasPedagogicasPadrao() {
+    setAplicandoSugestoesUrania(true);
+    try {
+      const rgAtual =
+        solverPayload?.config_pedagogica?.regras_gerais ||
+        config?.regras_gerais ||
+        {};
+      const turnoKey = String(turno || "matutino").toLowerCase();
+      const recRef =
+        Number(
+          solverPayload?.intervalos_por_turno?.[turnoKey]?.apos_periodo ??
+            rgAtual?.recreio_apos_periodo?.[turnoKey] ??
+            3
+        ) || 3;
+
+      const paresRestaurados = Array.isArray(rgAtual.pares_duplas_governanca)
+        ? rgAtual.pares_duplas_governanca.map((p) =>
+            Number(p?.inicio) === recRef
+              ? { ...p, modo: "bloqueado", bloqueado_por_recreio: true }
+              : { ...p }
+          )
+        : undefined;
+
+      const novasRegrasGerais = {
+        ...rgAtual,
+        proibir_aulas_separadas_mesmo_dia: true,
+        excecoes_separadas_mesmo_dia: [],
+        bloquear_duplas_no_recreio: true,
+        aulas_duplas_separar_recreio: false,
+        ...(paresRestaurados ? { pares_duplas_governanca: paresRestaurados } : {}),
+      };
+
+      const novaConfigCompleta = {
+        ano_letivo: vigencia.ano_letivo,
+        turnos: config?.turnos || ["matutino", "vespertino"],
+        dias_semana: config?.dias_semana || [1, 2, 3, 4, 5],
+        periodos: config?.periodos || { matutino: 6, vespertino: 6 },
+        regras_gerais: novasRegrasGerais,
+      };
+
+      await api.post("/api/escola/configuracao-grade", novaConfigCompleta);
+      if (typeof onAtualizarConfig === "function") {
+        onAtualizarConfig(novaConfigCompleta);
+      }
+
+      const nextPayload = solverPayload
+        ? {
+            ...solverPayload,
+            config_pedagogica: {
+              ...(solverPayload.config_pedagogica || {}),
+              regras_gerais: novasRegrasGerais,
+            },
+          }
+        : solverPayload;
+      if (nextPayload) setSolverPayload(nextPayload);
+
+      if (resultado?.grade_por_turma && nextPayload) {
+        const recalc = recalcularMetricasEDiagnostico(resultado.grade_por_turma, nextPayload, resultado.metrics);
+        setResultado((prev) =>
+          prev
+            ? {
+                ...prev,
+                metrics: recalc.metrics,
+                nao_alocadas: recalc.nao_alocadas,
+                diagnostico: {
+                  ...(prev.diagnostico || {}),
+                  nao_alocadas_detalhado: recalc.nao_alocadas,
+                  divergencias_pares_obrigatorios: recalc.divergencias_pares_obrigatorios || [],
+                },
+              }
+            : prev
+        );
+      }
+
+      setMsgAcao(
+        "✅ Travas pedagógicas restauradas (Proibição de aulas separadas no mesmo dia + Bloqueio do intervalo)! Clique em '⚡ Gerar Novamente' para remontar a grade sob as regras estritas."
+      );
+      setTimeout(() => setMsgAcao(""), 7000);
+    } catch (err) {
+      setMsgAcao(`⚠️ Não foi possível salvar as travas: ${err?.response?.data?.message || "tente novamente"}`);
+      setTimeout(() => setMsgAcao(""), 5000);
+    } finally {
+      setAplicandoSugestoesUrania(false);
+    }
+  }
+
   // ── Aplica em 1 clique uma solução JÁ PRÉ-SIMULADA E COMPROVADA pelo Worker (Zero Ciclo Infinito!) ──
   async function aplicarSolucaoComprovadaUrania(sol) {
     if (!sol || !sol.resultado_pronto) return;
@@ -1268,12 +1396,13 @@ export default function GerarHorarioPage({
         solverPayload?.config_pedagogica?.regras_gerais ||
         config?.regras_gerais ||
         {};
+      const safePatchRg = blindarPatchRegrasGerais(sol.patch_regras_gerais, rgAtual);
       const novasRegrasGerais = {
         ...rgAtual,
-        ...(sol.patch_regras_gerais || {}),
+        ...safePatchRg,
       };
 
-      if (sol.patch_regras_gerais && Object.keys(sol.patch_regras_gerais).length > 0) {
+      if (Object.keys(safePatchRg).length > 0) {
         const novaConfigCompleta = {
           ano_letivo: vigencia.ano_letivo,
           turnos: config?.turnos || ["matutino", "vespertino"],
@@ -1618,18 +1747,21 @@ export default function GerarHorarioPage({
             solverPayload?.config_pedagogica?.regras_gerais ||
             config?.regras_gerais ||
             {};
-          const novasRg = { ...rgAtual, ...diagIndisp.patch_regras_gerais };
-          const novaCfg = {
-            ano_letivo: vigencia.ano_letivo,
-            turnos: config?.turnos || ["matutino", "vespertino"],
-            dias_semana: config?.dias_semana || [1, 2, 3, 4, 5],
-            periodos: config?.periodos || { matutino: 6, vespertino: 6 },
-            regras_gerais: novasRg,
-          };
-          try {
-            await api.post("/api/escola/configuracao-grade", novaCfg);
-            if (typeof onAtualizarConfig === "function") onAtualizarConfig(novaCfg);
-          } catch {}
+          const safePatch4 = blindarPatchRegrasGerais(diagIndisp.patch_regras_gerais, rgAtual);
+          if (Object.keys(safePatch4).length > 0) {
+            const novasRg = { ...rgAtual, ...safePatch4 };
+            const novaCfg = {
+              ano_letivo: vigencia.ano_letivo,
+              turnos: config?.turnos || ["matutino", "vespertino"],
+              dias_semana: config?.dias_semana || [1, 2, 3, 4, 5],
+              periodos: config?.periodos || { matutino: 6, vespertino: 6 },
+              regras_gerais: novasRg,
+            };
+            try {
+              await api.post("/api/escola/configuracao-grade", novaCfg);
+              if (typeof onAtualizarConfig === "function") onAtualizarConfig(novaCfg);
+            } catch {}
+          }
         }
       } finally {
         setAplicandoSugestoesUrania(false);
@@ -3281,19 +3413,28 @@ export default function GerarHorarioPage({
                   icon={naoAloc > 0 ? "⚠️" : "🎉"}
                   color={naoAloc > 0 ? "#b45309" : "#16a34a"}
                 />
-                {metrics.pares_geminados !== undefined && (
-                  <MetricCard
-                    label="Duplas Geminadas"
-                    value={metrics.pares_geminados}
-                    sub={
-                      (metrics.violacoes_pares_bloqueados || 0) === 0
-                        ? "0 cortadas pelo recreio"
-                        : `${metrics.violacoes_pares_bloqueados} em par bloqueado`
-                    }
-                    icon="🔗"
-                    color={(metrics.violacoes_pares_bloqueados || 0) === 0 ? "#0284c7" : "#d97706"}
-                  />
-                )}
+                {metrics.pares_geminados !== undefined && (() => {
+                  const violRec = Number(metrics.violacoes_pares_bloqueados || 0);
+                  const fisRec = Number(
+                    metrics.duplas_fisicas_no_recreio ??
+                      (violRec + Number(metrics.duplas_recreio_autorizadas || 0))
+                  );
+                  const subRecreio =
+                    violRec > 0
+                      ? `${violRec} em par bloqueado`
+                      : fisRec > 0
+                      ? `${fisRec} separada(s) pelo intervalo (#${recreioModalRef}–#${recreioModalRef + 1})`
+                      : "0 cortadas pelo recreio";
+                  return (
+                    <MetricCard
+                      label="Duplas Geminadas"
+                      value={metrics.pares_geminados}
+                      sub={subRecreio}
+                      icon="🔗"
+                      color={violRec > 0 ? "#d97706" : fisRec > 0 ? "#0369a1" : "#0284c7"}
+                    />
+                  );
+                })()}
                 {(metrics.pares_obrigatorios_meta || 0) > 0 && (
                   <MetricCard
                     label="Pares Obrigatórios"
@@ -3330,6 +3471,101 @@ export default function GerarHorarioPage({
                 />
               </div>
             </div>
+
+            {/* ── Alerta Transparente de Governança: Avisa em 1 Clique se Travas Globais Estiverem Desligadas no Ano Letivo ── */}
+            {(rgRender?.proibir_aulas_separadas_mesmo_dia === false ||
+              rgRender?.bloquear_duplas_no_recreio === false ||
+              (Array.isArray(rgRender?.excecoes_separadas_mesmo_dia) && rgRender.excecoes_separadas_mesmo_dia.length > 0)) && (
+              <div
+                style={{
+                  background: "#fffbeb",
+                  border: "1.5px solid #f59e0b",
+                  borderRadius: 12,
+                  padding: "13px 18px",
+                  marginBottom: 16,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 12,
+                }}
+              >
+                <div style={{ flex: 1, minWidth: 260, fontSize: 12.5, color: "#78350f", lineHeight: 1.5 }}>
+                  <strong style={{ display: "block", fontSize: 13.5, color: "#92400e", marginBottom: 2 }}>
+                    ⚠️ Atenção nas Travas Pedagógicas Atuais ({vigencia.ano_letivo}):
+                  </strong>
+                  <span>
+                    {rgRender?.proibir_aulas_separadas_mesmo_dia === false && (
+                      <>
+                        • A trava <strong>"Proibir aulas separadas da mesma disciplina no mesmo dia"</strong> está{" "}
+                        <strong>DESATIVADA</strong>
+                        {(metrics.aulas_separadas_mesmo_dia_fisicas || 0) > 0
+                          ? ` (${metrics.aulas_separadas_mesmo_dia_fisicas} ocorrência(s) separada(s) no mesmo dia na grade atual)`
+                          : ""}
+                        .{" "}
+                      </>
+                    )}
+                    {rgRender?.proibir_aulas_separadas_mesmo_dia !== false &&
+                      Array.isArray(rgRender?.excecoes_separadas_mesmo_dia) &&
+                      rgRender.excecoes_separadas_mesmo_dia.length > 0 && (
+                        <>
+                          • Há <strong>{rgRender.excecoes_separadas_mesmo_dia.length} micro-exceção(ões)</strong> de aula separada no mesmo dia autorizada(s).{" "}
+                        </>
+                      )}
+                    {rgRender?.bloquear_duplas_no_recreio === false && (
+                      <>
+                        • O bloqueio global contra <strong>duplas cortadas pelo intervalo (#{recreioModalRef}–#{recreioModalRef + 1})</strong> está{" "}
+                        <strong>DESATIVADO</strong>
+                        {(metrics.duplas_fisicas_no_recreio || 0) > 0
+                          ? ` (${metrics.duplas_fisicas_no_recreio} dupla(s) atravessando o intervalo na grade atual)`
+                          : ""}
+                        .
+                      </>
+                    )}
+                  </span>
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    disabled={aplicandoSugestoesUrania || rodando}
+                    onClick={reativarTravasPedagogicasPadrao}
+                    style={{
+                      padding: "8px 15px",
+                      borderRadius: 8,
+                      border: "none",
+                      background: "linear-gradient(135deg, #d97706, #b45309)",
+                      color: "#fff",
+                      fontWeight: 800,
+                      fontSize: 12.5,
+                      cursor: aplicandoSugestoesUrania || rodando ? "not-allowed" : "pointer",
+                      whiteSpace: "nowrap",
+                      boxShadow: "0 3px 10px rgba(217, 119, 6, 0.22)",
+                    }}
+                  >
+                    🔒 Reativar Travas Padrão (1 Clique)
+                  </button>
+                  {typeof onAbrirReconfiguracao === "function" && (
+                    <button
+                      type="button"
+                      onClick={onAbrirReconfiguracao}
+                      style={{
+                        padding: "8px 12px",
+                        borderRadius: 8,
+                        border: "1px solid #fcd34d",
+                        background: "#ffffff",
+                        color: "#92400e",
+                        fontWeight: 700,
+                        fontSize: 12,
+                        cursor: "pointer",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      ⚙️ Configurações Gerais
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* ── Banner Urânia+: Pares Obrigatórios não fechados 100% ou Divergências de Governança ── */}
             {((resultado.metrics?.violacoes_indisponibilidade || 0) > 0 ||

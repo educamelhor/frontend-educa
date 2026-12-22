@@ -658,10 +658,13 @@ export default function WizardConfiguracaoGrade({
     try {
       const periodosAtivos = {};
       turnos.forEach(t => { periodosAtivos[t] = periodos[t] || 5; });
-      const payloadRegras = {
+      const payloadRegrasBruto = {
         ...regrasGerais,
         aulas_duplas_separar_recreio: !regrasGerais.bloquear_duplas_no_recreio,
       };
+      const payloadRegras = Object.fromEntries(
+        Object.entries(payloadRegrasBruto).filter(([k]) => !k.startsWith("_") || k === "_intervalos_governanca")
+      );
       await api.post("/api/escola/configuracao-grade", {
         ano_letivo: anoRef,
         turnos,

@@ -1274,6 +1274,17 @@ export default function GerarHorarioPage({
     }
   }
 
+  // Remove qualquer cache interno `_*` (Maps/Sets/refs do solver) antes de gravar `regras_gerais` no MySQL
+  function limparCachesRuntimeRegrasGerais(rgObj) {
+    if (!rgObj || typeof rgObj !== "object") return {};
+    const out = {};
+    for (const [k, v] of Object.entries(rgObj)) {
+      if (k.startsWith("_") && k !== "_intervalos_governanca") continue;
+      out[k] = v;
+    }
+    return out;
+  }
+
   // Blindagem Inviolável de Governança: impede que sugestões do assistente desliguem travas globais da escola no banco!
   function blindarPatchRegrasGerais(patchBruto, rgBase) {
     if (!patchBruto || typeof patchBruto !== "object") return {};
@@ -1324,14 +1335,14 @@ export default function GerarHorarioPage({
           )
         : undefined;
 
-      const novasRegrasGerais = {
+      const novasRegrasGerais = limparCachesRuntimeRegrasGerais({
         ...rgAtual,
         proibir_aulas_separadas_mesmo_dia: true,
         excecoes_separadas_mesmo_dia: [],
         bloquear_duplas_no_recreio: true,
         aulas_duplas_separar_recreio: false,
         ...(paresRestaurados ? { pares_duplas_governanca: paresRestaurados } : {}),
-      };
+      });
 
       const novaConfigCompleta = {
         ano_letivo: vigencia.ano_letivo,
@@ -1397,10 +1408,10 @@ export default function GerarHorarioPage({
         config?.regras_gerais ||
         {};
       const safePatchRg = blindarPatchRegrasGerais(sol.patch_regras_gerais, rgAtual);
-      const novasRegrasGerais = {
+      const novasRegrasGerais = limparCachesRuntimeRegrasGerais({
         ...rgAtual,
         ...safePatchRg,
-      };
+      });
 
       if (Object.keys(safePatchRg).length > 0) {
         const novaConfigCompleta = {
@@ -1749,7 +1760,7 @@ export default function GerarHorarioPage({
             {};
           const safePatch4 = blindarPatchRegrasGerais(diagIndisp.patch_regras_gerais, rgAtual);
           if (Object.keys(safePatch4).length > 0) {
-            const novasRg = { ...rgAtual, ...safePatch4 };
+            const novasRg = limparCachesRuntimeRegrasGerais({ ...rgAtual, ...safePatch4 });
             const novaCfg = {
               ano_letivo: vigencia.ano_letivo,
               turnos: config?.turnos || ["matutino", "vespertino"],
@@ -1884,7 +1895,7 @@ export default function GerarHorarioPage({
           )
         : undefined;
 
-      const novasRegrasGerais = {
+      const novasRegrasGerais = limparCachesRuntimeRegrasGerais({
         ...rgAtual,
         preferencia_aulas_duplas: true,
         proibir_aulas_separadas_mesmo_dia: true,
@@ -1893,7 +1904,7 @@ export default function GerarHorarioPage({
         pares_duplas_governanca: novaListaPares,
         ...(novoInterturnoRegras ? { interturno_regras: novoInterturnoRegras } : {}),
         ...(novosRecursosFisicos ? { recursos_fisicos: novosRecursosFisicos } : {}),
-      };
+      });
 
       // Salva no backend para que a escola já fique com a governança atualizada
       const novaConfigCompleta = {

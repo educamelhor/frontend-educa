@@ -198,6 +198,12 @@ function recalcularMetricasEDiagnostico(gradePorTurma, solverPayload, metricsAtu
   let paresObrigatoriosMeta = 0;
   let paresObrigatoriosAtendidos = 0;
   let paresObrigatoriosIsentosManual = 0;
+  const prioDiscSetRecalc = new Set(
+    (Array.isArray(rg?.prioridade_geminacao_disciplinas) ? rg.prioridade_geminacao_disciplinas : [])
+      .map(Number)
+      .filter((n) => n > 0)
+  );
+  let duplasPrioridadeDiscAtendidas = 0;
   const divergenciasParesObrigatorios = [];
 
   const dispoBloqueadaSet = new Set();
@@ -262,6 +268,12 @@ function recalcularMetricasEDiagnostico(gradePorTurma, solverPayload, metricsAtu
         const nextCell = perObj?.[p + 1];
         if (nextCell && Number(nextCell.disciplina_id) === dId) {
           paresGeminados++;
+          if (prioDiscSetRecalc.has(dId)) {
+            const prevCell = p > 1 ? perObj?.[p - 1] : null;
+            if (!prevCell || Number(prevCell.disciplina_id) !== dId) {
+              duplasPrioridadeDiscAtendidas++;
+            }
+          }
           if (recreioApos > 0 && p === recreioApos) {
             duplasFisicasNoRecreio++;
           }
@@ -422,6 +434,20 @@ function recalcularMetricasEDiagnostico(gradePorTurma, solverPayload, metricsAtu
     }
   }
 
+  let duplasPrioridadeDiscMeta = 0;
+  if (prioDiscSetRecalc.size > 0) {
+    for (const d of demandas) {
+      const tId = Number(d.turma_id);
+      const dId = Number(d.disciplina_id);
+      const carga = Number(d.carga || d.aulas_semanais || 0);
+      const pId = Number(d.professor_id || modIdx.get(`${tId}|${dId}`) || 0);
+      if (!tId || !dId || !pId || carga < 2) continue;
+      if (!prioDiscSetRecalc.has(dId)) continue;
+      if (getModoProfRecalc(pId) === "simples") continue;
+      duplasPrioridadeDiscMeta += Math.floor(carga / 2);
+    }
+  }
+
   demandaTotal = Math.max(demandaTotal, totalAlocadas + naoAlocadasList.length);
   const cobertura = demandaTotal > 0 ? Math.round((totalAlocadas / demandaTotal) * 10000) / 100 : 100;
 
@@ -442,6 +468,11 @@ function recalcularMetricasEDiagnostico(gradePorTurma, solverPayload, metricsAtu
       duplas_fisicas_no_recreio: duplasFisicasNoRecreio,
       violacoes_disciplinas_excludentes: violacoesDisciplinasExcludentes,
       pares_geminados: paresGeminados,
+      duplas_prioridade_disciplinas_meta: duplasPrioridadeDiscMeta,
+      duplas_prioridade_disciplinas_atendidas: Math.min(
+        duplasPrioridadeDiscMeta || duplasPrioridadeDiscAtendidas,
+        duplasPrioridadeDiscAtendidas
+      ),
       pares_obrigatorios_meta: paresObrigatoriosMeta,
       pares_obrigatorios_atendidos: paresObrigatoriosAtendidos,
       pares_obrigatorios_isentos_manual: paresObrigatoriosIsentosManual,
@@ -1293,6 +1324,7 @@ export default function GerarHorarioPage({
     delete safePatch.proibir_aulas_separadas_mesmo_dia;
     delete safePatch.bloquear_duplas_no_recreio;
     delete safePatch.aulas_duplas_separar_recreio;
+    delete safePatch.prioridade_geminacao_disciplinas;
     delete safePatch._probeMicroRecreio;
     delete safePatch._probeMicroBreakPairs;
     delete safePatch._probeMicroSeparadasDia;
@@ -3823,6 +3855,9 @@ export default function GerarHorarioPage({
                       </div>
                       <div style={{ fontSize: 12.5, color: "#047857" }}>
                         Zero conflitos • 100% das disponibilidades respeitadas • {metrics.pares_geminados ?? 0} duplas geminadas
+                        {Number(metrics.duplas_prioridade_disciplinas_meta || 0) > 0
+                          ? ` (🏆 ${metrics.duplas_prioridade_disciplinas_atendidas ?? 0}/${metrics.duplas_prioridade_disciplinas_meta} do ranking prioritário)`
+                          : ""}
                         {(resultado.warnings_payload || []).length > 0
                           ? ` • ${resultado.warnings_payload.length} docentes de carga máxima encaixados sem colisão`
                           : ""}

@@ -451,6 +451,23 @@ export default function HorariosShell() {
                   <span style={{ fontSize: 11.5, fontWeight: 700, padding: "3px 10px", borderRadius: 999, background: "#f1f5f9", color: "#334155" }}>
                     {rg.preferencia_aulas_duplas !== false ? "Aulas Duplas" : "Aulas Simples"}
                   </span>
+                  {rg.preferencia_aulas_duplas !== false &&
+                    Array.isArray(rg.prioridade_geminacao_disciplinas) &&
+                    rg.prioridade_geminacao_disciplinas.length > 0 && (
+                      <span
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: 800,
+                          padding: "3px 10px",
+                          borderRadius: 999,
+                          background: "#eff6ff",
+                          color: "#1d4ed8",
+                          border: "1px solid #bfdbfe",
+                        }}
+                      >
+                        🏆 Prioridade Duplas ({rg.prioridade_geminacao_disciplinas.length} disc.)
+                      </span>
+                    )}
                 </div>
               </div>
 

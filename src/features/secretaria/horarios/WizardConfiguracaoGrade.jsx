@@ -209,6 +209,16 @@ export default function WizardConfiguracaoGrade({
 
   // Regras Gerais
   const rg = configInicial?.regras_gerais || {};
+  const initPrioDiscs = Array.isArray(rg.prioridade_geminacao_disciplinas)
+    ? Array.from(
+        new Set(
+          rg.prioridade_geminacao_disciplinas
+            .map((x) => Number(typeof x === "object" && x !== null ? x.disciplina_id ?? x.id : x))
+            .filter((n) => Number.isFinite(n) && n > 0)
+        )
+      )
+    : [];
+  const [painelPrioDiscAberto, setPainelPrioDiscAberto] = useState(initPrioDiscs.length > 0);
   const initTurnos = configInicial?.turnos || ["matutino", "vespertino"];
   const initPeriodos = configInicial?.periodos || { matutino: 5, vespertino: 5, noturno: 4 };
   const initMaxPeriodos = Math.max(4, ...initTurnos.map(t => Number(initPeriodos[t]) || 6));
@@ -240,6 +250,7 @@ export default function WizardConfiguracaoGrade({
       initBloquearRecreio,
       rg.pares_duplas_governanca
     ),
+    prioridade_geminacao_disciplinas: initPrioDiscs,
     disciplinas_excludentes: rg.disciplinas_excludentes || [],
     blocos_simultaneos: Array.isArray(rg.blocos_simultaneos) ? rg.blocos_simultaneos : [],
     recursos_fisicos: Array.isArray(rg.recursos_fisicos) ? rg.recursos_fisicos : [],
@@ -440,6 +451,95 @@ export default function WizardConfiguracaoGrade({
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
       .toUpperCase();
+
+  // ── Governança de Prioridade de Geminação por Disciplina (Bloco 2) ──
+  const adicionarDisciplinaPrioridade = (discIdRaw) => {
+    const idNum = Number(discIdRaw);
+    if (!Number.isFinite(idNum) || idNum <= 0) return;
+    setRegrasGerais((prev) => {
+      const atual = Array.isArray(prev.prioridade_geminacao_disciplinas)
+        ? prev.prioridade_geminacao_disciplinas.map(Number).filter((n) => n > 0)
+        : [];
+      if (atual.includes(idNum)) return prev;
+      return {
+        ...prev,
+        prioridade_geminacao_disciplinas: [...atual, idNum],
+      };
+    });
+  };
+
+  const moverDisciplinaPrioridade = (idx, direcao) => {
+    setRegrasGerais((prev) => {
+      const lista = [...(prev.prioridade_geminacao_disciplinas || [])];
+      const novoIdx = idx + direcao;
+      if (novoIdx < 0 || novoIdx >= lista.length) return prev;
+      const tmp = lista[idx];
+      lista[idx] = lista[novoIdx];
+      lista[novoIdx] = tmp;
+      return { ...prev, prioridade_geminacao_disciplinas: lista };
+    });
+  };
+
+  const removerDisciplinaPrioridade = (discIdRaw) => {
+    const idNum = Number(discIdRaw);
+    setRegrasGerais((prev) => ({
+      ...prev,
+      prioridade_geminacao_disciplinas: (prev.prioridade_geminacao_disciplinas || []).filter(
+        (x) => Number(x) !== idNum
+      ),
+    }));
+  };
+
+  const limparPrioridadeDisciplinas = () => {
+    setRegrasGerais((prev) => ({
+      ...prev,
+      prioridade_geminacao_disciplinas: [],
+    }));
+  };
+
+  const aplicarOrdemClassicaDisciplinas = () => {
+    if (!Array.isArray(disciplinasDisponiveis) || disciplinasDisponiveis.length === 0) return;
+
+    const classificarPesoSugestao = (d) => {
+      const tipoUpper = normAscii(d?.tipo || "");
+      const modoUpper = normAscii(d?.modo_oferta || "");
+      if (modoUpper === "AGRUPAMENTO" || ["IFA", "ELETIVA"].includes(tipoUpper)) return 999;
+      if (Number(d?.carga) === 1) return 999;
+
+      const cod = normAscii(d?.codigo_canonico || "");
+      const nm = normAscii(d?.nome || d?.descricao || "");
+
+      if (cod.includes("PORTUGUES") || /\b(LINGUA\s+PORTUGUESA|PORTUGUES)\b/.test(nm)) return 10;
+      if (cod.includes("MATEMATICA") || /\b(MATEMATICA)\b/.test(nm)) return 20;
+      if (cod.includes("REDACAO") || /\b(REDACAO|PRODUCAO\s+DE\s+TEXTO)\b/.test(nm)) return 30;
+      if (cod.includes("FISICA") && !cod.includes("EDUCACAO_FISICA") && /\bFISICA\b/.test(nm) && !/EDUCACAO\s+FISICA|ED\.?\s*FISICA/.test(nm)) return 40;
+      if (cod.includes("QUIMICA") || /\bQUIMICA\b/.test(nm)) return 42;
+      if (cod.includes("BIOLOGIA") || /\bBIOLOGIA\b/.test(nm)) return 44;
+      if (cod.includes("CIENCIAS") || /\bCIENCIAS\b/.test(nm)) return 46;
+      if (cod.includes("HISTORIA") || /\bHISTORIA\b/.test(nm)) return 60;
+      if (cod.includes("GEOGRAFIA") || /\bGEOGRAFIA\b/.test(nm)) return 62;
+      if (cod.includes("INGLES") || /\b(LINGUA\s+INGLESA|INGLES)\b/.test(nm)) return 75;
+      return 999;
+    };
+
+    const sugeridas = [...disciplinasDisponiveis]
+      .map((d) => ({
+        id: Number(d.id),
+        nome: String(d.nome || d.descricao || ""),
+        tier: classificarPesoSugestao(d),
+      }))
+      .filter((x) => x.id > 0 && x.tier < 999)
+      .sort((a, b) => a.tier - b.tier || a.nome.localeCompare(b.nome, "pt-BR"))
+      .map((x) => x.id);
+
+    if (sugeridas.length > 0) {
+      setRegrasGerais((prev) => ({
+        ...prev,
+        prioridade_geminacao_disciplinas: Array.from(new Set(sugeridas)),
+      }));
+      setPainelPrioDiscAberto(true);
+    }
+  };
 
   const autoDetectarBlocosIfa = () => {
     const regexIfa = /(IFA|ELETIV|ITINER|TRILHA|PROJETO DE VIDA|SEGREDO|APROFUND|OFICINA)/i;
@@ -658,9 +758,23 @@ export default function WizardConfiguracaoGrade({
     try {
       const periodosAtivos = {};
       turnos.forEach(t => { periodosAtivos[t] = periodos[t] || 5; });
+      const validDiscIdsSet = new Set(
+        (disciplinasDisponiveis || []).map((d) => Number(d.id)).filter((n) => n > 0)
+      );
+      const prioDiscsClean = Array.from(
+        new Set(
+          (Array.isArray(regrasGerais.prioridade_geminacao_disciplinas)
+            ? regrasGerais.prioridade_geminacao_disciplinas
+            : []
+          )
+            .map(Number)
+            .filter((n) => n > 0 && (validDiscIdsSet.size === 0 || validDiscIdsSet.has(n)))
+        )
+      );
       const payloadRegrasBruto = {
         ...regrasGerais,
         aulas_duplas_separar_recreio: !regrasGerais.bloquear_duplas_no_recreio,
+        prioridade_geminacao_disciplinas: prioDiscsClean,
       };
       const payloadRegras = Object.fromEntries(
         Object.entries(payloadRegrasBruto).filter(([k]) => !k.startsWith("_") || k === "_intervalos_governanca")
@@ -1296,6 +1410,311 @@ export default function WizardConfiguracaoGrade({
                     </div>
                   </div>
                 )}
+
+                {/* Prioridade de Geminação por Disciplina (Revelação Progressiva Clean) */}
+                {regrasGerais.preferencia_aulas_duplas && (() => {
+                  const prioDiscs = Array.isArray(regrasGerais.prioridade_geminacao_disciplinas)
+                    ? regrasGerais.prioridade_geminacao_disciplinas
+                        .map(Number)
+                        .filter((idNum) =>
+                          idNum > 0 &&
+                          (disciplinasDisponiveis.length === 0 ||
+                            disciplinasDisponiveis.some((d) => Number(d.id) === idNum))
+                        )
+                    : [];
+                  const restantesParaAdicionar = [...disciplinasDisponiveis]
+                    .filter((d) => Number(d.id) > 0 && !prioDiscs.includes(Number(d.id)))
+                    .sort((a, b) =>
+                      String(a.nome || a.descricao || "").localeCompare(
+                        String(b.nome || b.descricao || ""),
+                        "pt-BR"
+                      )
+                    );
+                  const previewTop = prioDiscs
+                    .slice(0, 2)
+                    .map((id, i) => `${i + 1}º ${getDiscNome(id)}`)
+                    .join(" • ");
+
+                  return (
+                    <div
+                      style={{
+                        marginTop: 12,
+                        background: "#ffffff",
+                        borderRadius: 14,
+                        border: prioDiscs.length > 0 ? "1px solid #93c5fd" : "1px solid #cbd5e1",
+                        overflow: "hidden",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setPainelPrioDiscAberto((prev) => !prev)}
+                        style={{
+                          width: "100%",
+                          padding: "13px 16px",
+                          border: "none",
+                          background: prioDiscs.length > 0 ? "#eff6ff" : "#f8fafc",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 10,
+                          cursor: "pointer",
+                          textAlign: "left",
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 800, fontSize: 13, color: "#1e3a8a" }}>
+                            🏆 Ordem de Prioridade de Geminação por Disciplina (Opcional)
+                          </div>
+                          <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 2 }}>
+                            Escolha quais matérias têm preferência nas janelas de aulas duplas (ex.: 1º Português, 2º Matemática).
+                          </div>
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                          <Pill color={prioDiscs.length > 0 ? "#1d4ed8" : "#64748b"}>
+                            {prioDiscs.length > 0
+                              ? `${previewTop}${prioDiscs.length > 2 ? ` (+${prioDiscs.length - 2})` : ""}`
+                              : "Equilibrado (todas iguais)"}
+                          </Pill>
+                          <span style={{ color: "#475569", fontWeight: 800, fontSize: 13 }}>
+                            {painelPrioDiscAberto ? "▴" : "▾"}
+                          </span>
+                        </div>
+                      </button>
+
+                      {painelPrioDiscAberto && (
+                        <div style={{ padding: "14px 16px", borderTop: "1px solid #e2e8f0" }}>
+                          {disciplinasDisponiveis.length === 0 ? (
+                            <div
+                              style={{
+                                background: "#f8fafc",
+                                border: "1px solid #e2e8f0",
+                                borderRadius: 10,
+                                padding: "10px 14px",
+                                fontSize: 12,
+                                color: "#475569",
+                              }}
+                            >
+                              ℹ️ Suas disciplinas aparecerão aqui assim que forem cadastradas. Por padrão, todas as disciplinas com 2+ aulas já geminam de forma equilibrada.
+                            </div>
+                          ) : (
+                            <>
+                              <div
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "space-between",
+                                  flexWrap: "wrap",
+                                  gap: 8,
+                                  marginBottom: 12,
+                                }}
+                              >
+                                <select
+                                  value=""
+                                  onChange={(e) => {
+                                    if (e.target.value) {
+                                      adicionarDisciplinaPrioridade(e.target.value);
+                                    }
+                                  }}
+                                  style={{ ...S.inputLight, flex: 1, minWidth: 230 }}
+                                >
+                                  <option value="">
+                                    {restantesParaAdicionar.length > 0
+                                      ? "+ Adicionar disciplina à lista de prioridade..."
+                                      : "✓ Todas as disciplinas já foram adicionadas"}
+                                  </option>
+                                  {restantesParaAdicionar.map((d) => {
+                                    const abrev = d.abreviatura ? ` (${d.abreviatura})` : "";
+                                    const info1h = Number(d.carga) === 1 ? " — 1h/sem" : "";
+                                    return (
+                                      <option key={d.id} value={d.id}>
+                                        {d.nome || d.descricao}{abrev}{info1h}
+                                      </option>
+                                    );
+                                  })}
+                                </select>
+
+                                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                                  <button
+                                    type="button"
+                                    onClick={aplicarOrdemClassicaDisciplinas}
+                                    style={{
+                                      padding: "7px 11px",
+                                      borderRadius: 9,
+                                      fontSize: 11.5,
+                                      fontWeight: 700,
+                                      cursor: "pointer",
+                                      background: "#eff6ff",
+                                      border: "1px solid #93c5fd",
+                                      color: "#1d4ed8",
+                                    }}
+                                  >
+                                    ✨ Sugerir Ordem Clássica (Port → Mat → Ciências → Humanas)
+                                  </button>
+                                  {prioDiscs.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={limparPrioridadeDisciplinas}
+                                      style={{
+                                        padding: "7px 11px",
+                                        borderRadius: 9,
+                                        fontSize: 11.5,
+                                        fontWeight: 700,
+                                        cursor: "pointer",
+                                        background: "#fff",
+                                        border: "1px solid #cbd5e1",
+                                        color: "#64748b",
+                                      }}
+                                    >
+                                      Limpar
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              {prioDiscs.length === 0 ? (
+                                <div
+                                  style={{
+                                    textAlign: "center",
+                                    padding: "12px 10px",
+                                    borderRadius: 10,
+                                    background: "#f8fafc",
+                                    border: "1px dashed #cbd5e1",
+                                    fontSize: 12,
+                                    color: "#64748b",
+                                  }}
+                                >
+                                  Nenhuma prioridade específica definida — todas as disciplinas disputam aulas duplas com peso igual. Selecione acima ou use a sugestão em 1 clique.
+                                </div>
+                              ) : (
+                                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                                  {prioDiscs.map((discId, idx) => {
+                                    const discObj = disciplinasDisponiveis.find((x) => Number(x.id) === Number(discId));
+                                    const isTop1 = idx === 0;
+                                    const isTop3 = idx <= 2;
+                                    const medal = idx === 0 ? "🥇" : idx === 1 ? "🥈" : idx === 2 ? "🥉" : "⭐";
+                                    return (
+                                      <div
+                                        key={discId}
+                                        style={{
+                                          display: "flex",
+                                          alignItems: "center",
+                                          justifyContent: "space-between",
+                                          gap: 8,
+                                          padding: "7px 10px",
+                                          borderRadius: 10,
+                                          background: isTop1 ? "#fffbeb" : isTop3 ? "#eff6ff" : "#f8fafc",
+                                          border: `1px solid ${isTop1 ? "#fcd34d" : isTop3 ? "#bfdbfe" : "#e2e8f0"}`,
+                                        }}
+                                      >
+                                        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flexWrap: "wrap" }}>
+                                          <span
+                                            style={{
+                                              minWidth: 86,
+                                              textAlign: "center",
+                                              padding: "3px 8px",
+                                              borderRadius: 6,
+                                              fontSize: 10.5,
+                                              fontWeight: 800,
+                                              background: isTop1 ? "#d97706" : isTop3 ? "#2563eb" : "#e2e8f0",
+                                              color: isTop3 ? "#fff" : "#334155",
+                                            }}
+                                          >
+                                            {medal} PRIORIDADE {idx + 1}
+                                          </span>
+                                          <span style={{ fontWeight: 800, fontSize: 13, color: "#0f172a" }}>
+                                            {discObj ? discObj.nome || discObj.descricao : getDiscNome(discId)}
+                                          </span>
+                                          {discObj?.abreviatura && (
+                                            <span
+                                              style={{
+                                                fontSize: 10.5,
+                                                fontWeight: 700,
+                                                color: "#475569",
+                                                background: "#e2e8f0",
+                                                padding: "2px 6px",
+                                                borderRadius: 5,
+                                              }}
+                                            >
+                                              {discObj.abreviatura}
+                                            </span>
+                                          )}
+                                        </div>
+
+                                        <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
+                                          <button
+                                            type="button"
+                                            disabled={idx === 0}
+                                            onClick={() => moverDisciplinaPrioridade(idx, -1)}
+                                            title="Subir prioridade"
+                                            style={{
+                                              width: 26,
+                                              height: 26,
+                                              borderRadius: 6,
+                                              border: "1px solid #cbd5e1",
+                                              background: "#fff",
+                                              color: idx === 0 ? "#cbd5e1" : "#334155",
+                                              cursor: idx === 0 ? "not-allowed" : "pointer",
+                                              fontSize: 11,
+                                              fontWeight: 800,
+                                            }}
+                                          >
+                                            ▲
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={idx === prioDiscs.length - 1}
+                                            onClick={() => moverDisciplinaPrioridade(idx, 1)}
+                                            title="Descer prioridade"
+                                            style={{
+                                              width: 26,
+                                              height: 26,
+                                              borderRadius: 6,
+                                              border: "1px solid #cbd5e1",
+                                              background: "#fff",
+                                              color: idx === prioDiscs.length - 1 ? "#cbd5e1" : "#334155",
+                                              cursor: idx === prioDiscs.length - 1 ? "not-allowed" : "pointer",
+                                              fontSize: 11,
+                                              fontWeight: 800,
+                                            }}
+                                          >
+                                            ▼
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => removerDisciplinaPrioridade(discId)}
+                                            title="Remover da lista de prioridade"
+                                            style={{
+                                              width: 26,
+                                              height: 26,
+                                              borderRadius: 6,
+                                              border: "1px solid #fecaca",
+                                              background: "#fef2f2",
+                                              color: "#dc2626",
+                                              cursor: "pointer",
+                                              fontSize: 14,
+                                              fontWeight: 800,
+                                              lineHeight: 1,
+                                            }}
+                                          >
+                                            ×
+                                          </button>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                              <div style={{ marginTop: 10, fontSize: 11, color: "#64748b", lineHeight: 1.45 }}>
+                                💡 As demais disciplinas com 2+ aulas continuam geminando normalmente nas janelas restantes. Exceções individuais por docente na etapa <strong>1. Disponibilidades</strong> (como <em>Aula Simples</em> ou <em>Dupla Obrigatória</em>) permanecem respeitadas.
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           )}
@@ -1990,6 +2409,21 @@ export default function WizardConfiguracaoGrade({
                     })}
                 </ResumoCard>
               )}
+
+              {regrasGerais.preferencia_aulas_duplas &&
+                Array.isArray(regrasGerais.prioridade_geminacao_disciplinas) &&
+                regrasGerais.prioridade_geminacao_disciplinas.length > 0 && (
+                  <ResumoCard icon="🏆" titulo="Prioridade de Geminação por Disciplina">
+                    {regrasGerais.prioridade_geminacao_disciplinas.map((discId, idx) => (
+                      <Pill
+                        key={discId}
+                        color={idx === 0 ? "#b45309" : idx <= 2 ? "#1d4ed8" : "#475569"}
+                      >
+                        {idx + 1}º {getDiscNome(discId)}
+                      </Pill>
+                    ))}
+                  </ResumoCard>
+                )}
             </div>
           )}
         </div>

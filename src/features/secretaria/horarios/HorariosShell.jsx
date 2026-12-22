@@ -468,6 +468,22 @@ export default function HorariosShell() {
                         🏆 Prioridade Duplas ({rg.prioridade_geminacao_disciplinas.length} disc.)
                       </span>
                     )}
+                  {Array.isArray(rg.disciplinas_intervalo_48h) &&
+                    rg.disciplinas_intervalo_48h.length > 0 && (
+                      <span
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: 800,
+                          padding: "3px 10px",
+                          borderRadius: 999,
+                          background: "#f0fdfa",
+                          color: "#0f766e",
+                          border: "1px solid #99f6e4",
+                        }}
+                      >
+                        ⏱️ Intervalo 48h ({rg.disciplinas_intervalo_48h.length} disc.)
+                      </span>
+                    )}
                 </div>
               </div>
 

@@ -4068,6 +4068,9 @@ export default function GerarHorarioPage({
                         {Number(metrics.duplas_prioridade_disciplinas_meta || 0) > 0
                           ? ` (🏆 ${metrics.duplas_prioridade_disciplinas_atendidas ?? 0}/${metrics.duplas_prioridade_disciplinas_meta} do ranking prioritário)`
                           : ""}
+                        {Number(metrics.intervalo_48h_pares_dias_meta || 0) > 0
+                          ? ` • ⏱️ ${metrics.intervalo_48h_pares_dias_atendidos ?? 0}/${metrics.intervalo_48h_pares_dias_meta} intervalos 48h`
+                          : ""}
                         {(resultado.warnings_payload || []).length > 0
                           ? ` • ${resultado.warnings_payload.length} docentes de carga máxima encaixados sem colisão`
                           : ""}

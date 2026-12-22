@@ -205,7 +205,7 @@ export default function WizardConfiguracaoGrade({
   const [disciplinasDisponiveis, setDisciplinasDisponiveis] = useState([]);
 
   // Acordeões do Bloco 3 (Avançado Opcional — fechados por padrão para zero fadiga visual)
-  const [secaoAvancadaAberta, setSecaoAvancadaAberta] = useState(null); // "cpf" | "salas" | "simultaneos" | "excludentes" | null
+  const [secaoAvancadaAberta, setSecaoAvancadaAberta] = useState(null); // "cpf" | "salas" | "simultaneos" | "excludentes" | "intervalo48h" | null
 
   // Regras Gerais
   const rg = configInicial?.regras_gerais || {};
@@ -218,6 +218,18 @@ export default function WizardConfiguracaoGrade({
         )
       )
     : [];
+  const initIntervalo48h = Array.isArray(rg.disciplinas_intervalo_48h)
+    ? Array.from(
+        new Set(
+          rg.disciplinas_intervalo_48h
+            .map((x) => Number(typeof x === "object" && x !== null ? x.disciplina_id ?? x.id : x))
+            .filter((n) => Number.isFinite(n) && n > 0)
+        )
+      ).slice(0, 4)
+    : [];
+  const [camposIntervalo48h, setCamposIntervalo48h] = useState(
+    initIntervalo48h.length > 0 ? initIntervalo48h.map(String) : [""]
+  );
   const [painelPrioDiscAberto, setPainelPrioDiscAberto] = useState(initPrioDiscs.length > 0);
   const initTurnos = configInicial?.turnos || ["matutino", "vespertino"];
   const initPeriodos = configInicial?.periodos || { matutino: 5, vespertino: 5, noturno: 4 };
@@ -251,6 +263,7 @@ export default function WizardConfiguracaoGrade({
       rg.pares_duplas_governanca
     ),
     prioridade_geminacao_disciplinas: initPrioDiscs,
+    disciplinas_intervalo_48h: initIntervalo48h,
     disciplinas_excludentes: rg.disciplinas_excludentes || [],
     blocos_simultaneos: Array.isArray(rg.blocos_simultaneos) ? rg.blocos_simultaneos : [],
     recursos_fisicos: Array.isArray(rg.recursos_fisicos) ? rg.recursos_fisicos : [],
@@ -432,6 +445,48 @@ export default function WizardConfiguracaoGrade({
       ...prev,
       disciplinas_excludentes: prev.disciplinas_excludentes.filter((_, i) => i !== idx)
     }));
+  };
+
+  // ── Governança Avançada: Espaçamento Pedagógico / Intervalo 48 Horas (Máx. 4 disciplinas) ──
+  const LIMITE_INTERVALO_48H = 4;
+
+  const sincronizarCamposIntervalo48h = (novosCampos) => {
+    const cortados = novosCampos.slice(0, LIMITE_INTERVALO_48H);
+    setCamposIntervalo48h(cortados.length > 0 ? cortados : [""]);
+    const idsLimpos = Array.from(
+      new Set(
+        cortados
+          .map((v) => Number(v))
+          .filter((n) => Number.isFinite(n) && n > 0)
+      )
+    ).slice(0, LIMITE_INTERVALO_48H);
+    setRegrasGerais((prev) => ({
+      ...prev,
+      disciplinas_intervalo_48h: idsLimpos,
+    }));
+  };
+
+  const selecionarDisciplinaIntervalo48h = (idx, valorRaw) => {
+    const idNum = Number(valorRaw);
+    const copia = [...camposIntervalo48h];
+    if (idNum > 0 && copia.some((v, i) => i !== idx && Number(v) === idNum)) {
+      return;
+    }
+    copia[idx] = idNum > 0 ? String(idNum) : "";
+    sincronizarCamposIntervalo48h(copia);
+  };
+
+  const adicionarCampoIntervalo48h = () => {
+    if (camposIntervalo48h.length >= LIMITE_INTERVALO_48H) return;
+    sincronizarCamposIntervalo48h([...camposIntervalo48h, ""]);
+  };
+
+  const removerCampoIntervalo48h = (idx) => {
+    if (camposIntervalo48h.length <= 1) {
+      sincronizarCamposIntervalo48h([""]);
+      return;
+    }
+    sincronizarCamposIntervalo48h(camposIntervalo48h.filter((_, i) => i !== idx));
   };
 
   const getDiscNome = (idStr) => {
@@ -771,10 +826,21 @@ export default function WizardConfiguracaoGrade({
             .filter((n) => n > 0 && (validDiscIdsSet.size === 0 || validDiscIdsSet.has(n)))
         )
       );
+      const intervalo48hClean = Array.from(
+        new Set(
+          (Array.isArray(regrasGerais.disciplinas_intervalo_48h)
+            ? regrasGerais.disciplinas_intervalo_48h
+            : []
+          )
+            .map(Number)
+            .filter((n) => n > 0 && (validDiscIdsSet.size === 0 || validDiscIdsSet.has(n)))
+        )
+      ).slice(0, LIMITE_INTERVALO_48H);
       const payloadRegrasBruto = {
         ...regrasGerais,
         aulas_duplas_separar_recreio: !regrasGerais.bloquear_duplas_no_recreio,
         prioridade_geminacao_disciplinas: prioDiscsClean,
+        disciplinas_intervalo_48h: intervalo48hClean,
       };
       const payloadRegras = Object.fromEntries(
         Object.entries(payloadRegrasBruto).filter(([k]) => !k.startsWith("_") || k === "_intervalos_governanca")
@@ -2325,6 +2391,202 @@ export default function WizardConfiguracaoGrade({
                   </div>
                 )}
               </div>
+
+              {/* Acordeão 5: Espaçamento Pedagógico / Intervalo 48 Horas (Máx. 4 Disciplinas) */}
+              <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 14, overflow: "hidden" }}>
+                <button
+                  type="button"
+                  onClick={() => toggleSecaoAvancada("intervalo48h")}
+                  style={{
+                    width: "100%", padding: "14px 18px", border: "none", background: "#f8fafc",
+                    display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer",
+                  }}
+                >
+                  <div style={{ textAlign: "left" }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 800, color: "#0f172a" }}>
+                      ⏱️ Espaçamento Pedagógico entre Aulas (Intervalo 48h)
+                    </div>
+                    <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 2 }}>
+                      Prioriza pular pelo menos 1 dia da semana antes de repetir a mesma matéria na turma (tempo hábil para tarefas e entregas).
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                    <Pill color={(regrasGerais.disciplinas_intervalo_48h || []).length > 0 ? "#0d9488" : "#64748b"}>
+                      {(regrasGerais.disciplinas_intervalo_48h || []).length > 0
+                        ? `${(regrasGerais.disciplinas_intervalo_48h || []).length} de ${LIMITE_INTERVALO_48H} • INTERVALO 48H`
+                        : `0 de ${LIMITE_INTERVALO_48H}`}
+                    </Pill>
+                    <span style={{ color: "#64748b", fontWeight: 800 }}>{secaoAvancadaAberta === "intervalo48h" ? "▴" : "▾"}</span>
+                  </div>
+                </button>
+                {secaoAvancadaAberta === "intervalo48h" && (
+                  <div style={{ padding: "16px 18px", borderTop: "1px solid #e2e8f0" }}>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                      {camposIntervalo48h.map((val, idx) => {
+                        const selId = Number(val) || 0;
+                        const usadosNosOutros = new Set(
+                          camposIntervalo48h
+                            .map((v, i) => (i !== idx ? Number(v) : 0))
+                            .filter((n) => n > 0)
+                        );
+                        const opcoesLinha = [...disciplinasDisponiveis]
+                          .filter((d) => Number(d.id) > 0 && (!usadosNosOutros.has(Number(d.id)) || Number(d.id) === selId))
+                          .sort((a, b) =>
+                            String(a.nome || a.descricao || "").localeCompare(
+                              String(b.nome || b.descricao || ""),
+                              "pt-BR"
+                            )
+                          );
+
+                        return (
+                          <div
+                            key={`i48-${idx}`}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 10,
+                              flexWrap: "wrap",
+                              padding: "9px 12px",
+                              borderRadius: 11,
+                              background: selId > 0 ? "#f0fdfa" : "#f8fafc",
+                              border: selId > 0 ? "1px solid #99f6e4" : "1px solid #e2e8f0",
+                            }}
+                          >
+                            <span
+                              style={{
+                                minWidth: 28,
+                                height: 26,
+                                borderRadius: 7,
+                                background: selId > 0 ? "#0d9488" : "#e2e8f0",
+                                color: selId > 0 ? "#fff" : "#475569",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                fontSize: 11.5,
+                                fontWeight: 800,
+                                flexShrink: 0,
+                              }}
+                            >
+                              {idx + 1}ª
+                            </span>
+
+                            <select
+                              value={selId > 0 ? String(selId) : ""}
+                              onChange={(e) => selecionarDisciplinaIntervalo48h(idx, e.target.value)}
+                              style={{ ...S.inputLight, flex: 1, minWidth: 210 }}
+                            >
+                              <option value="">Selecione a disciplina...</option>
+                              {opcoesLinha.map((d) => {
+                                const abrev = d.abreviatura ? ` (${d.abreviatura})` : "";
+                                return (
+                                  <option key={d.id} value={d.id}>
+                                    {d.nome || d.descricao}{abrev}
+                                  </option>
+                                );
+                              })}
+                            </select>
+
+                            {selId > 0 && (
+                              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                                <span
+                                  style={{
+                                    padding: "5px 11px",
+                                    borderRadius: 999,
+                                    background: "#ccfbf1",
+                                    border: "1px solid #5eead4",
+                                    color: "#115e59",
+                                    fontSize: 11,
+                                    fontWeight: 800,
+                                    letterSpacing: "0.03em",
+                                    whiteSpace: "nowrap",
+                                  }}
+                                >
+                                  ⏱️ INTERVALO 48 HORAS
+                                </span>
+                                <span
+                                  style={{
+                                    padding: "4px 9px",
+                                    borderRadius: 999,
+                                    background: "#eff6ff",
+                                    border: "1px solid #bfdbfe",
+                                    color: "#1d4ed8",
+                                    fontSize: 10.5,
+                                    fontWeight: 700,
+                                    whiteSpace: "nowrap",
+                                  }}
+                                >
+                                  Prioridade
+                                </span>
+                              </div>
+                            )}
+
+                            {(selId > 0 || camposIntervalo48h.length > 1) && (
+                              <button
+                                type="button"
+                                onClick={() => removerCampoIntervalo48h(idx)}
+                                title="Remover disciplina"
+                                style={{
+                                  width: 28,
+                                  height: 28,
+                                  borderRadius: 7,
+                                  border: "1px solid #fecaca",
+                                  background: "#fef2f2",
+                                  color: "#dc2626",
+                                  cursor: "pointer",
+                                  fontSize: 15,
+                                  fontWeight: 800,
+                                  lineHeight: 1,
+                                  flexShrink: 0,
+                                }}
+                              >
+                                ×
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        flexWrap: "wrap",
+                        gap: 10,
+                        marginTop: 12,
+                      }}
+                    >
+                      {camposIntervalo48h.length < LIMITE_INTERVALO_48H ? (
+                        <button
+                          type="button"
+                          onClick={adicionarCampoIntervalo48h}
+                          style={{
+                            padding: "7px 14px",
+                            borderRadius: 9,
+                            border: "1px solid #5eead4",
+                            background: "#f0fdfa",
+                            color: "#0f766e",
+                            fontSize: 12,
+                            fontWeight: 800,
+                            cursor: "pointer",
+                          }}
+                        >
+                          + Adicionar disciplina ({camposIntervalo48h.length}/{LIMITE_INTERVALO_48H})
+                        </button>
+                      ) : (
+                        <span style={{ fontSize: 11.5, fontWeight: 700, color: "#0f766e" }}>
+                          ✓ Limite máximo de {LIMITE_INTERVALO_48H} disciplinas prioritárias configurado
+                        </span>
+                      )}
+
+                      <span style={{ fontSize: 11, color: "#64748b" }}>
+                        💡 Prioridade inteligente (não impeditiva): pula ao menos 1 dia na semana (ex.: Seg → Qua) sem travar o fechamento em 100%.
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -2376,7 +2638,23 @@ export default function WizardConfiguracaoGrade({
                     🏛️ {(regrasGerais.recursos_fisicos || []).length} Espaço(s) c/ Capacidade
                   </Pill>
                 )}
+                {(regrasGerais.disciplinas_intervalo_48h || []).length > 0 && (
+                  <Pill color="#0d9488">
+                    ⏱️ {(regrasGerais.disciplinas_intervalo_48h || []).length} disc. c/ Intervalo 48h
+                  </Pill>
+                )}
               </ResumoCard>
+
+              {Array.isArray(regrasGerais.disciplinas_intervalo_48h) &&
+                regrasGerais.disciplinas_intervalo_48h.length > 0 && (
+                  <ResumoCard icon="⏱️" titulo="Espaçamento Pedagógico (Intervalo 48 Horas)">
+                    {regrasGerais.disciplinas_intervalo_48h.map((discId, idx) => (
+                      <Pill key={`rev48-${discId}`} color="#0d9488">
+                        {idx + 1}ª {getDiscNome(discId)} • INTERVALO 48 HORAS
+                      </Pill>
+                    ))}
+                  </ResumoCard>
+                )}
 
               {regrasGerais.preferencia_aulas_duplas && (
                 <ResumoCard icon="🎯" titulo="Prioridade de Pares de Aulas Duplas">

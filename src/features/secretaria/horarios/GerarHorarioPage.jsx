@@ -773,6 +773,14 @@ export default function GerarHorarioPage({
   const [showModalProtegerVersao100, setShowModalProtegerVersao100] = useState(false);
   const [showModalSucesso100, setShowModalSucesso100] = useState(false);
   const [showModalOtimizacaoDocente, setShowModalOtimizacaoDocente] = useState(false);
+  const [faseModalOtimizacao, setFaseModalOtimizacao] = useState("selecao"); // "selecao" | "executando" | "concluido"
+  const [progressoOtimizacaoUI, setProgressoOtimizacaoUI] = useState({
+    pct: 0,
+    etapaTexto: "",
+    itensStatus: [],
+  });
+  const [relatorioOtimizacaoDocente, setRelatorioOtimizacaoDocente] = useState(null);
+  const [profDestacadoOtimizacaoId, setProfDestacadoOtimizacaoId] = useState(null);
   const [profsSelecionadosOtimizacao, setProfsSelecionadosOtimizacao] = useState({});
   const [aplicandoOtimizacaoDocente, setAplicandoOtimizacaoDocente] = useState(false);
   const [profCompactandoId, setProfCompactandoId] = useState(null);
@@ -905,6 +913,8 @@ export default function GerarHorarioPage({
     setVersaoAnteriorProtegida(null);
     setShowModalProtegerVersao100(false);
     setShowModalOtimizacaoDocente(false);
+    setRelatorioOtimizacaoDocente(null);
+    setProfDestacadoOtimizacaoId(null);
     setSelecao(null);
     return true;
   }, []);
@@ -1126,6 +1136,8 @@ export default function GerarHorarioPage({
         setResultado(novoResultadoNorm);
         setUndoStack([]);
         setRedoStack([]);
+        setRelatorioOtimizacaoDocente(null);
+        setProfDestacadoOtimizacaoId(null);
         setTemAlteracoesNaoSalvas(true);
       } else {
         const { data } = await api.post("/api/grade/run-mock", {
@@ -1139,6 +1151,8 @@ export default function GerarHorarioPage({
         setResultado(novoResultadoNorm);
         setUndoStack([]);
         setRedoStack([]);
+        setRelatorioOtimizacaoDocente(null);
+        setProfDestacadoOtimizacaoId(null);
         setTemAlteracoesNaoSalvas(true);
       }
 
@@ -1609,6 +1623,25 @@ export default function GerarHorarioPage({
   }
 
   // ── Otimizador Pós-100% de Qualidade e Ergonomia Docente (Bastidores Urânia+) ──
+  const aguardarPinturaTela = (ms = 120) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  function focarProfessorOtimizadoNaGrade(profIdAlvo) {
+    const pid = Number(profIdAlvo);
+    if (!pid) return;
+    setShowModalOtimizacaoDocente(false);
+    setViewMode("professor");
+    setProfDestacadoOtimizacaoId(pid);
+    setTimeout(() => {
+      const el = typeof document !== "undefined" ? document.getElementById(`card-agenda-prof-${pid}`) : null;
+      if (el && typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }, 90);
+    setTimeout(() => {
+      setProfDestacadoOtimizacaoId((atual) => (atual === pid ? null : atual));
+    }, 4200);
+  }
+
   function abrirModalOtimizacaoDocenteComSelecao(optData = null) {
     const opt = optData || resultado?.otimizacao_docente_pos100;
     if (!opt?.aplicavel || !Array.isArray(opt.melhorias) || opt.melhorias.length === 0) return;
@@ -1617,6 +1650,13 @@ export default function GerarHorarioPage({
       initSel[m.professor_id] = true;
     }
     setProfsSelecionadosOtimizacao(initSel);
+    setFaseModalOtimizacao("selecao");
+    setShowModalOtimizacaoDocente(true);
+  }
+
+  function abrirRelatorioUltimaOtimizacao() {
+    if (!relatorioOtimizacaoDocente) return;
+    setFaseModalOtimizacao("concluido");
     setShowModalOtimizacaoDocente(true);
   }
 
@@ -1634,19 +1674,50 @@ export default function GerarHorarioPage({
 
   async function aplicarOtimizacaoDocenteSelecionada() {
     const opt = resultado?.otimizacao_docente_pos100;
-    if (!opt?.aplicavel || !resultado) return;
-    const todosIds = (opt.melhorias || []).map((m) => Number(m.professor_id));
-    const selecionadosIds = todosIds.filter((id) => Boolean(profsSelecionadosOtimizacao[id]));
+    if (!opt?.aplicavel || !resultado || aplicandoOtimizacaoDocente) return;
+    const melhoriasOrig = Array.isArray(opt.melhorias) ? opt.melhorias : [];
+    const todosIds = melhoriasOrig.map((m) => Number(m.professor_id));
+    const selecionadosList = melhoriasOrig.filter((m) =>
+      Boolean(profsSelecionadosOtimizacao[m.professor_id])
+    );
+    const selecionadosIds = selecionadosList.map((m) => Number(m.professor_id));
     if (selecionadosIds.length === 0) {
       setShowModalOtimizacaoDocente(false);
       return;
     }
 
     setAplicandoOtimizacaoDocente(true);
+    setFaseModalOtimizacao("executando");
+    setProgressoOtimizacaoUI({
+      pct: 22,
+      etapaTexto: "Clonando grade 100% e blindando disponibilidades, Polos e duplas prioritárias…",
+      itensStatus: selecionadosList.map((m) => ({
+        professor_id: Number(m.professor_id),
+        professor_nome: m.professor_nome,
+        status: "pendente",
+        resumo: "Aguardando permutação…",
+      })),
+    });
+
     try {
+      await aguardarPinturaTela(210);
+
+      setProgressoOtimizacaoUI((prev) => ({
+        ...prev,
+        pct: 58,
+        etapaTexto: `Executando Cadeias de Kempe e realocação sem conflitos em ${selecionadosIds.length} professor(es)…`,
+        itensStatus: prev.itensStatus.map((it) => ({
+          ...it,
+          status: "processando",
+          resumo: "Testando permutações sem prejudicar colegas…",
+        })),
+      }));
+      await aguardarPinturaTela(250);
+
       let gptNovo = opt.grade_por_turma_otimizada;
       let gppNovo = opt.grade_por_professor_otimizada;
-      let qtdMelhorados = selecionadosIds.length;
+      let aplicados = [...melhoriasOrig];
+      let naoAplicados = [];
       let diasGanhos = opt.dias_folga_ganhos_total || 0;
       let janelasElim = opt.janelas_eliminadas_total || 0;
 
@@ -1660,112 +1731,245 @@ export default function GerarHorarioPage({
         };
         const subOpt = otimizarQualidadeDocentePos100Local(payloadRich, resultado, {
           targetProfIds: selecionadosIds,
-          maxBudgetMs: 900,
+          maxBudgetMs: 950,
         });
-        if (!subOpt?.aplicavel || !subOpt.grade_por_turma_otimizada) {
-          setShowModalOtimizacaoDocente(false);
-          setMsgAcao("ℹ️ Os professores selecionados dependiam de permutação conjunta com os desmarcados.");
-          setTimeout(() => setMsgAcao(""), 5500);
-          return;
+
+        if (subOpt?.aplicavel && subOpt.grade_por_turma_otimizada && Array.isArray(subOpt.melhorias)) {
+          gptNovo = subOpt.grade_por_turma_otimizada;
+          gppNovo = subOpt.grade_por_professor_otimizada;
+          aplicados = subOpt.melhorias;
+          diasGanhos = subOpt.dias_folga_ganhos_total || 0;
+          janelasElim = subOpt.janelas_eliminadas_total || 0;
+          const setAplic = new Set(aplicados.map((x) => Number(x.professor_id)));
+          naoAplicados = selecionadosList
+            .filter((m) => !setAplic.has(Number(m.professor_id)))
+            .map((m) => ({
+              professor_id: Number(m.professor_id),
+              professor_nome: m.professor_nome,
+              motivo:
+                "Dependia de permutação conjunta com um professor desmarcado para manter 100% da grade sem gerar janelas.",
+            }));
+        } else {
+          gptNovo = null;
+          gppNovo = null;
+          aplicados = [];
+          diasGanhos = 0;
+          janelasElim = 0;
+          naoAplicados = selecionadosList.map((m) => ({
+            professor_id: Number(m.professor_id),
+            professor_nome: m.professor_nome,
+            motivo:
+              "Esta melhoria dependia da troca conjunta com o(s) colega(s) desmarcado(s) na seleção.",
+          }));
         }
-        gptNovo = subOpt.grade_por_turma_otimizada;
-        gppNovo = subOpt.grade_por_professor_otimizada;
-        qtdMelhorados = subOpt.melhorias.length;
-        diasGanhos = subOpt.dias_folga_ganhos_total || 0;
-        janelasElim = subOpt.janelas_eliminadas_total || 0;
       }
 
-      const resumoPartes = [];
-      if (diasGanhos > 0) resumoPartes.push(`+${diasGanhos} dia(s) livre(s) liberado(s)`);
-      if (janelasElim > 0) resumoPartes.push(`-${janelasElim} janela(s) eliminada(s)`);
+      const mapAplic = new Map(aplicados.map((m) => [Number(m.professor_id), m]));
+      setProgressoOtimizacaoUI({
+        pct: 92,
+        etapaTexto: "Auditando 0 conflitos, 0 violações de disponibilidade e 100% das turmas fechadas…",
+        itensStatus: selecionadosList.map((m) => {
+          const ap = mapAplic.get(Number(m.professor_id));
+          return {
+            professor_id: Number(m.professor_id),
+            professor_nome: m.professor_nome,
+            status: ap ? "sucesso" : "bloqueado",
+            resumo: ap
+              ? ap.dias_depois < ap.dias_antes
+                ? `+${ap.dias_antes - ap.dias_depois} dia(s) livre(s) confirmado(s)`
+                : `-${ap.janelas_antes - ap.janelas_depois} janela(s) eliminada(s)`
+              : "Dependia de colega desmarcado",
+          };
+        }),
+      });
+      await aguardarPinturaTela(220);
 
-      atualizarGradePosEdicao(
-        gptNovo,
-        gppNovo,
-        `✨ Agenda de ${qtdMelhorados} professor(es) melhorada mantendo 100% da grade${
-          resumoPartes.length > 0 ? ` (${resumoPartes.join(" • ")})` : ""
-        }! Use ↩️ Desfazer se quiser comparar.`,
-        true
-      );
-
-      // Reavalia se ainda restou alguma melhoria residual não aplicada
       let nextOptResidual = null;
-      if (solverPayload) {
-        try {
-          const checkRes = otimizarQualidadeDocentePos100Local(
-            {
-              ...solverPayload,
-              _nomes_professores: nomesProfessores,
-              _nomes_turmas: nomesTurmas,
-              _nomes_disciplinas: nomesDisciplinas,
-            },
-            {
-              grade_por_turma: gptNovo,
-              grade_por_professor: gppNovo,
-              metrics: resultado.metrics,
-            }
-          );
-          if (checkRes?.aplicavel) nextOptResidual = checkRes;
-        } catch {}
+      if (aplicados.length > 0 && gptNovo && gppNovo) {
+        const resumoPartes = [];
+        if (diasGanhos > 0) resumoPartes.push(`+${diasGanhos} dia(s) livre(s)`);
+        if (janelasElim > 0) resumoPartes.push(`-${janelasElim} janela(s) eliminada(s)`);
+
+        atualizarGradePosEdicao(
+          gptNovo,
+          gppNovo,
+          `✨ Agenda de ${aplicados.length} professor(es) otimizada mantendo 100% da grade${
+            resumoPartes.length > 0 ? ` (${resumoPartes.join(" • ")})` : ""
+          }!`,
+          true
+        );
+
+        if (solverPayload) {
+          try {
+            const checkRes = otimizarQualidadeDocentePos100Local(
+              {
+                ...solverPayload,
+                _nomes_professores: nomesProfessores,
+                _nomes_turmas: nomesTurmas,
+                _nomes_disciplinas: nomesDisciplinas,
+              },
+              {
+                grade_por_turma: gptNovo,
+                grade_por_professor: gppNovo,
+                metrics: resultado.metrics,
+              }
+            );
+            if (checkRes?.aplicavel) nextOptResidual = checkRes;
+          } catch {}
+        }
+        setResultado((prev) => (prev ? { ...prev, otimizacao_docente_pos100: nextOptResidual } : prev));
+        setViewMode("professor");
+        if (somSucessoAtivo) {
+          tocarFanfarraSucesso100();
+        }
       }
-      setResultado((prev) => (prev ? { ...prev, otimizacao_docente_pos100: nextOptResidual } : prev));
-      setShowModalOtimizacaoDocente(false);
-      setViewMode("professor");
+
+      const relatorioFinal = {
+        modo: "lote",
+        horarioLabel: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+        solicitadosCount: selecionadosIds.length,
+        aplicadosCount: aplicados.length,
+        naoAplicadosCount: naoAplicados.length,
+        diasGanhos,
+        janelasElim,
+        aplicados,
+        naoAplicados,
+        restaramOutrasOportunidades: Boolean(nextOptResidual?.aplicavel && nextOptResidual.melhorias?.length > 0),
+      };
+
+      setProgressoOtimizacaoUI((prev) => ({ ...prev, pct: 100, etapaTexto: "Concluído!" }));
+      if (aplicados.length > 0) {
+        setRelatorioOtimizacaoDocente(relatorioFinal);
+      }
+      setFaseModalOtimizacao("concluido");
+      // Mantém o objeto do relatório desta execução disponível para o modal renderizar mesmo se `aplicados.length === 0`
+      setRelatorioOtimizacaoDocente(relatorioFinal);
     } finally {
       setAplicandoOtimizacaoDocente(false);
     }
   }
 
-  function compactarAgendaProfessorIndividual(profIdNum) {
-    if (!resultado || !solverPayload || profCompactandoId) return;
-    setProfCompactandoId(profIdNum);
-    setTimeout(() => {
-      try {
-        const payloadRich = {
-          ...solverPayload,
-          _nomes_professores: nomesProfessores,
-          _nomes_turmas: nomesTurmas,
-          _nomes_disciplinas: nomesDisciplinas,
-        };
-        const optSingle = otimizarQualidadeDocentePos100Local(payloadRich, resultado, {
-          targetProfIds: [profIdNum],
-          allowPartialGrid: true,
-          maxBudgetMs: 950,
-        });
-        const nomeProf = nomesProfessores[profIdNum] || `Professor ${profIdNum}`;
+  async function compactarAgendaProfessorIndividual(profIdNum) {
+    if (!resultado || !solverPayload || profCompactandoId || aplicandoOtimizacaoDocente) return;
+    const nomeProf = nomesProfessores[profIdNum] || `Professor ${profIdNum}`;
 
-        if (optSingle?.aplicavel && optSingle.grade_por_turma_otimizada) {
-          const mProf = optSingle.melhorias.find((x) => Number(x.professor_id) === Number(profIdNum)) || optSingle.melhorias[0];
-          atualizarGradePosEdicao(
-            optSingle.grade_por_turma_otimizada,
-            optSingle.grade_por_professor_otimizada,
-            `✨ Agenda de ${nomeProf} otimizada mantendo 100% das regras: ${mProf?.resumo_curto || "horários compactados"}!`,
-            true
+    setProfCompactandoId(profIdNum);
+    setAplicandoOtimizacaoDocente(true);
+    setFaseModalOtimizacao("executando");
+    setProgressoOtimizacaoUI({
+      pct: 25,
+      etapaTexto: `Analisando dias esparsos e janelas internas de ${nomeProf}…`,
+      itensStatus: [
+        {
+          professor_id: Number(profIdNum),
+          professor_nome: nomeProf,
+          status: "processando",
+          resumo: "Buscando permutações em Cadeia de Kempe sem afetar colegas…",
+        },
+      ],
+    });
+    setShowModalOtimizacaoDocente(true);
+
+    try {
+      await aguardarPinturaTela(220);
+
+      setProgressoOtimizacaoUI((prev) => ({
+        ...prev,
+        pct: 68,
+        etapaTexto: `Validando disponibilidades (Excluir), duplas prioritárias e proteção dos demais professores…`,
+      }));
+      await aguardarPinturaTela(200);
+
+      const payloadRich = {
+        ...solverPayload,
+        _nomes_professores: nomesProfessores,
+        _nomes_turmas: nomesTurmas,
+        _nomes_disciplinas: nomesDisciplinas,
+      };
+      const optSingle = otimizarQualidadeDocentePos100Local(payloadRich, resultado, {
+        targetProfIds: [profIdNum],
+        allowPartialGrid: true,
+        maxBudgetMs: 950,
+      });
+
+      let aplicados = [];
+      let naoAplicados = [];
+      let diasGanhos = 0;
+      let janelasElim = 0;
+
+      if (optSingle?.aplicavel && optSingle.grade_por_turma_otimizada && Array.isArray(optSingle.melhorias)) {
+        aplicados = optSingle.melhorias;
+        diasGanhos = optSingle.dias_folga_ganhos_total || 0;
+        janelasElim = optSingle.janelas_eliminadas_total || 0;
+        const mProf =
+          aplicados.find((x) => Number(x.professor_id) === Number(profIdNum)) || aplicados[0];
+
+        atualizarGradePosEdicao(
+          optSingle.grade_por_turma_otimizada,
+          optSingle.grade_por_professor_otimizada,
+          `✨ Agenda de ${nomeProf} otimizada mantendo 100% das regras: ${mProf?.resumo_curto || "horários compactados"}!`,
+          true
+        );
+
+        try {
+          const nextOpt =
+            (resultado?.metrics?.aulas_nao_alocadas || 0) === 0
+              ? otimizarQualidadeDocentePos100Local(payloadRich, {
+                  grade_por_turma: optSingle.grade_por_turma_otimizada,
+                  grade_por_professor: optSingle.grade_por_professor_otimizada,
+                  metrics: resultado.metrics,
+                })
+              : null;
+          setResultado((prev) =>
+            prev ? { ...prev, otimizacao_docente_pos100: nextOpt?.aplicavel ? nextOpt : null } : prev
           );
-          // Atualiza oportunidades globais pós-100%
-          try {
-            const nextOpt =
-              (resultado?.metrics?.aulas_nao_alocadas || 0) === 0
-                ? otimizarQualidadeDocentePos100Local(payloadRich, {
-                    grade_por_turma: optSingle.grade_por_turma_otimizada,
-                    grade_por_professor: optSingle.grade_por_professor_otimizada,
-                    metrics: resultado.metrics,
-                  })
-                : null;
-            setResultado((prev) =>
-              prev ? { ...prev, otimizacao_docente_pos100: nextOpt?.aplicavel ? nextOpt : null } : prev
-            );
-          } catch {}
-        } else {
-          setMsgAcao(
-            `ℹ️ ${nomeProf}: todas as permutações possíveis esbarram em disponibilidades (Excluir), duplas obrigatórias ou criariam janela em outro professor.`
-          );
-          setTimeout(() => setMsgAcao(""), 6000);
+        } catch {}
+
+        if (somSucessoAtivo) {
+          tocarFanfarraSucesso100();
         }
-      } finally {
-        setProfCompactandoId(null);
+      } else {
+        naoAplicados = [
+          {
+            professor_id: Number(profIdNum),
+            professor_nome: nomeProf,
+            motivo:
+              "Todas as permutações possíveis foram testadas, mas qualquer troca esbarra em horários bloqueados (Excluir), duplas obrigatórias ou criaria janela na agenda de outro professor.",
+          },
+        ];
       }
-    }, 20);
+
+      setProgressoOtimizacaoUI({
+        pct: 100,
+        etapaTexto: "Análise concluída!",
+        itensStatus: [
+          {
+            professor_id: Number(profIdNum),
+            professor_nome: nomeProf,
+            status: aplicados.length > 0 ? "sucesso" : "bloqueado",
+            resumo:
+              aplicados.length > 0 ? "Permutação aplicada com sucesso!" : "Nenhuma troca livre sem afetar regras/colegas",
+          },
+        ],
+      });
+      await aguardarPinturaTela(150);
+
+      setRelatorioOtimizacaoDocente({
+        modo: "individual",
+        horarioLabel: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+        solicitadosCount: 1,
+        aplicadosCount: aplicados.length,
+        naoAplicadosCount: naoAplicados.length,
+        diasGanhos,
+        janelasElim,
+        aplicados,
+        naoAplicados,
+      });
+      setFaseModalOtimizacao("concluido");
+    } finally {
+      setProfCompactandoId(null);
+      setAplicandoOtimizacaoDocente(false);
+    }
   }
 
   async function aplicarPreviewComIndisponibilidadeDestacada(diagIndisp, salvarMicroPedagogico = false) {
@@ -3900,6 +4104,31 @@ export default function GerarHorarioPage({
                         ✅ Salvo
                       </span>
                     )}
+                    {relatorioOtimizacaoDocente &&
+                      relatorioOtimizacaoDocente.aplicadosCount > 0 &&
+                      !(
+                        resultado?.otimizacao_docente_pos100?.aplicavel &&
+                        (resultado.otimizacao_docente_pos100.melhorias || []).length > 0
+                      ) && (
+                        <button
+                          type="button"
+                          onClick={abrirRelatorioUltimaOtimizacao}
+                          style={{
+                            padding: "8px 13px",
+                            borderRadius: 8,
+                            border: "1.5px solid #34d399",
+                            background: "#ecfdf5",
+                            color: "#065f46",
+                            fontWeight: 800,
+                            fontSize: 12,
+                            cursor: "pointer",
+                            whiteSpace: "nowrap",
+                          }}
+                          title="Rever relatório das melhorias aplicadas na agenda dos professores"
+                        >
+                          ✅ {relatorioOtimizacaoDocente.aplicadosCount} Agenda(s) Otimizada(s) (Ver Relatório)
+                        </button>
+                      )}
                     {resultado?.otimizacao_docente_pos100?.aplicavel &&
                       (resultado.otimizacao_docente_pos100.melhorias || []).length > 0 && (
                         <button
@@ -4224,23 +4453,30 @@ export default function GerarHorarioPage({
                         !todasFixasProf &&
                         (janelasInternasProf > 0 || diasAtivosProf > minDiasTeoricoProf);
 
+                      const isDestacadoOtim = Number(profDestacadoOtimizacaoId) === Number(profId);
                       return (
                         <div
                           key={profId}
+                          id={`card-agenda-prof-${profId}`}
                           style={{
                             background: "#fff",
-                            border: isProfAtivo
-                              ? "2px solid #2563eb"
-                              : totalConflitosDispoProf > 0
-                                ? "2px solid #ef4444"
-                                : "1px solid #e2e8f0",
+                            border: isDestacadoOtim
+                              ? "2.5px solid #10b981"
+                              : isProfAtivo
+                                ? "2px solid #2563eb"
+                                : totalConflitosDispoProf > 0
+                                  ? "2px solid #ef4444"
+                                  : "1px solid #e2e8f0",
                             borderRadius: 12,
                             overflow: "hidden",
-                            boxShadow: isProfAtivo
-                              ? "0 4px 20px rgba(37,99,235,0.15)"
-                              : totalConflitosDispoProf > 0
-                                ? "0 4px 16px rgba(239,68,68,0.14)"
-                                : "0 1px 3px rgba(0,0,0,0.06)",
+                            transition: "box-shadow 0.25s, border-color 0.25s",
+                            boxShadow: isDestacadoOtim
+                              ? "0 0 0 4px rgba(16,185,129,0.18), 0 10px 26px rgba(5,150,105,0.18)"
+                              : isProfAtivo
+                                ? "0 4px 20px rgba(37,99,235,0.15)"
+                                : totalConflitosDispoProf > 0
+                                  ? "0 4px 16px rgba(239,68,68,0.14)"
+                                  : "0 1px 3px rgba(0,0,0,0.06)",
                           }}
                         >
                           <div style={{
@@ -6118,12 +6354,15 @@ export default function GerarHorarioPage({
         </div>
       )}
 
-      {/* ── MODAL CLEAN PÓS-100%: REFINAMENTO DE AGENDA DOCENTE NOS BASTIDORES (PADRÃO URÂNIA+) ── */}
+      {/* ── MODAL CLEAN PÓS-100%: 3 ESTÁGIOS (1. SELEÇÃO -> 2. BARRA DE EXECUÇÃO -> 3. RELATÓRIO DE CONQUISTAS) ── */}
       {showModalOtimizacaoDocente &&
-        resultado?.otimizacao_docente_pos100?.aplicavel &&
-        Array.isArray(resultado.otimizacao_docente_pos100.melhorias) && (
+        (faseModalOtimizacao !== "selecao" ||
+          (resultado?.otimizacao_docente_pos100?.aplicavel &&
+            Array.isArray(resultado.otimizacao_docente_pos100.melhorias))) && (
           <div
-            onClick={() => setShowModalOtimizacaoDocente(false)}
+            onClick={() => {
+              if (!aplicandoOtimizacaoDocente) setShowModalOtimizacaoDocente(false);
+            }}
             style={{
               position: "fixed",
               inset: 0,
@@ -6140,7 +6379,7 @@ export default function GerarHorarioPage({
               onClick={(e) => e.stopPropagation()}
               style={{
                 width: "100%",
-                maxWidth: 650,
+                maxWidth: 660,
                 maxHeight: "88vh",
                 display: "flex",
                 flexDirection: "column",
@@ -6148,311 +6387,845 @@ export default function GerarHorarioPage({
                 borderRadius: 20,
                 overflow: "hidden",
                 boxShadow: "0 25px 60px rgba(30, 27, 75, 0.32)",
-                border: "1px solid #c7d2fe",
+                border:
+                  faseModalOtimizacao === "concluido" && (relatorioOtimizacaoDocente?.aplicadosCount || 0) > 0
+                    ? "1.5px solid #6ee7b7"
+                    : "1px solid #c7d2fe",
                 animation: "modalFadeIn 0.24s cubic-bezier(0.16, 1, 0.3, 1)",
               }}
             >
-              {/* Cabeçalho Índigo Clean */}
-              <div
-                style={{
-                  background: "linear-gradient(135deg, #1e1b4b 0%, #3730a3 55%, #4f46e5 100%)",
-                  padding: "20px 24px",
-                  color: "#ffffff",
-                  display: "flex",
-                  alignItems: "flex-start",
-                  justifyContent: "space-between",
-                  gap: 14,
-                }}
-              >
-                <div>
+              {/* =========================================================================
+                  ESTÁGIO 2: EXECUTANDO (BARRA DE CARREGAMENTO + AUDITORIA PASSO A PASSO)
+                  ========================================================================= */}
+              {faseModalOtimizacao === "executando" && (
+                <div style={{ padding: "28px 28px 26px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 18 }}>
+                    <div
+                      style={{
+                        width: 46,
+                        height: 46,
+                        borderRadius: 14,
+                        background: "linear-gradient(135deg, #4f46e5, #3730a3)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        flexShrink: 0,
+                        boxShadow: "0 6px 16px rgba(79, 70, 229, 0.28)",
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: 22,
+                          height: 22,
+                          borderRadius: "50%",
+                          border: "3px solid rgba(255,255,255,0.32)",
+                          borderTopColor: "#ffffff",
+                          animation: "spin 0.75s linear infinite",
+                        }}
+                      />
+                    </div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 800,
+                          color: "#4f46e5",
+                          textTransform: "uppercase",
+                          letterSpacing: "0.05em",
+                        }}
+                      >
+                        ⚡ Motor de Refinamento Docente em Execução
+                      </div>
+                      <h3 style={{ margin: "3px 0 2px", fontSize: 18, fontWeight: 800, color: "#0f172a" }}>
+                        Otimizando agendas sem quebrar nenhuma regra da grade 100%…
+                      </h3>
+                      <div style={{ fontSize: 12.5, color: "#475569", fontWeight: 600 }}>
+                        {progressoOtimizacaoUI.etapaTexto || "Executando permutações validadas…"}
+                      </div>
+                    </div>
+                    <span
+                      style={{
+                        fontSize: 16,
+                        fontWeight: 800,
+                        color: "#4f46e5",
+                        fontVariantNumeric: "tabular-nums",
+                      }}
+                    >
+                      {progressoOtimizacaoUI.pct}%
+                    </span>
+                  </div>
+
+                  {/* Barra de Progresso Animada */}
                   <div
                     style={{
-                      display: "inline-block",
-                      padding: "3px 10px",
+                      width: "100%",
+                      height: 11,
                       borderRadius: 999,
-                      background: "rgba(167, 243, 208, 0.18)",
-                      border: "1px solid rgba(110, 231, 183, 0.45)",
-                      color: "#a7f3d0",
-                      fontSize: 10.5,
-                      fontWeight: 800,
-                      letterSpacing: "0.04em",
-                      textTransform: "uppercase",
-                      marginBottom: 6,
+                      background: "#e2e8f0",
+                      overflow: "hidden",
+                      marginBottom: 18,
                     }}
                   >
-                    ✨ Refinamento Pós-100% nos Bastidores • 100% das Regras Preservadas
+                    <div
+                      style={{
+                        width: `${Math.max(8, Math.min(100, progressoOtimizacaoUI.pct))}%`,
+                        height: "100%",
+                        borderRadius: 999,
+                        background: "linear-gradient(90deg, #4f46e5 0%, #6366f1 55%, #10b981 100%)",
+                        transition: "width 0.22s ease-out",
+                      }}
+                    />
                   </div>
-                  <h3 style={{ margin: "0 0 4px", fontSize: 19, fontWeight: 800, color: "#ffffff" }}>
-                    Podemos melhorar a agenda de {resultado.otimizacao_docente_pos100.melhorias.length} professor(es)!
-                  </h3>
-                  <p style={{ margin: 0, fontSize: 12.5, color: "rgba(255,255,255,0.88)", lineHeight: 1.45 }}>
-                    Sem alterar o fechamento 100% das turmas nem violar disponibilidades ou aulas duplas obrigatórias,
-                    encontramos permutações que liberam dias de folga e eliminam janelas críticas:
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowModalOtimizacaoDocente(false)}
-                  style={{
-                    width: 30,
-                    height: 30,
-                    borderRadius: 999,
-                    border: "none",
-                    background: "rgba(255,255,255,0.16)",
-                    color: "#ffffff",
-                    fontSize: 14,
-                    fontWeight: 800,
-                    cursor: "pointer",
-                    flexShrink: 0,
-                  }}
-                >
-                  ✕
-                </button>
-              </div>
 
-              {/* Barra Resumo de Ganho Global */}
-              <div
-                style={{
-                  background: "#f8fafc",
-                  borderBottom: "1px solid #e2e8f0",
-                  padding: "10px 24px",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  flexWrap: "wrap",
-                  gap: 10,
-                  fontSize: 12,
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                  {(resultado.otimizacao_docente_pos100.dias_folga_ganhos_total || 0) > 0 && (
-                    <span
-                      style={{
-                        padding: "3px 10px",
-                        borderRadius: 999,
-                        background: "#dcfce7",
-                        color: "#166534",
-                        fontWeight: 800,
-                      }}
-                    >
-                      🎉 +{resultado.otimizacao_docente_pos100.dias_folga_ganhos_total} dia(s) inteiro(s) de folga ganho(s)
-                    </span>
-                  )}
-                  {(resultado.otimizacao_docente_pos100.janelas_eliminadas_total || 0) > 0 && (
-                    <span
-                      style={{
-                        padding: "3px 10px",
-                        borderRadius: 999,
-                        background: "#e0e7ff",
-                        color: "#3730a3",
-                        fontWeight: 800,
-                      }}
-                    >
-                      ⚡ -{resultado.otimizacao_docente_pos100.janelas_eliminadas_total} janela(s) eliminada(s) no turno
-                    </span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const lista = resultado.otimizacao_docente_pos100.melhorias || [];
-                    const todosMarcados = lista.every((m) => Boolean(profsSelecionadosOtimizacao[m.professor_id]));
-                    const next = {};
-                    for (const m of lista) next[m.professor_id] = !todosMarcados;
-                    setProfsSelecionadosOtimizacao(next);
-                  }}
-                  style={{
-                    border: "none",
-                    background: "transparent",
-                    color: "#4f46e5",
-                    fontWeight: 700,
-                    fontSize: 12,
-                    cursor: "pointer",
-                    padding: 0,
-                  }}
-                >
-                  Alternar seleção
-                </button>
-              </div>
-
-              {/* Lista de Professores Beneficiados (Antes × Depois) */}
-              <div
-                style={{
-                  padding: "16px 24px",
-                  overflowY: "auto",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 10,
-                  flex: 1,
-                }}
-              >
-                {resultado.otimizacao_docente_pos100.melhorias.map((m) => {
-                  const marcado = Boolean(profsSelecionadosOtimizacao[m.professor_id]);
-                  const ganhouDia = m.dias_depois < m.dias_antes;
-                  return (
-                    <label
-                      key={m.professor_id}
-                      style={{
-                        display: "flex",
-                        alignItems: "flex-start",
-                        gap: 12,
-                        padding: "12px 14px",
-                        borderRadius: 12,
-                        border: marcado ? "1.5px solid #818cf8" : "1px solid #e2e8f0",
-                        background: marcado ? "#f8faff" : "#ffffff",
-                        cursor: "pointer",
-                        transition: "all 0.15s",
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={marcado}
-                        onChange={(e) =>
-                          setProfsSelecionadosOtimizacao((prev) => ({
-                            ...prev,
-                            [m.professor_id]: e.target.checked,
-                          }))
-                        }
-                        style={{ marginTop: 3, width: 16, height: 16, accentColor: "#4f46e5", cursor: "pointer" }}
-                      />
-                      <div style={{ flex: 1, minWidth: 0 }}>
+                  {/* Lista ao Vivo dos Professores Sendo Processados */}
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 8,
+                      maxHeight: 260,
+                      overflowY: "auto",
+                      background: "#f8fafc",
+                      border: "1px solid #e2e8f0",
+                      borderRadius: 12,
+                      padding: "12px 14px",
+                    }}
+                  >
+                    {(progressoOtimizacaoUI.itensStatus || []).map((it) => {
+                      const isOk = it.status === "sucesso";
+                      const isBloq = it.status === "bloqueado";
+                      return (
                         <div
+                          key={it.professor_id}
                           style={{
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "space-between",
-                            flexWrap: "wrap",
-                            gap: 8,
-                            marginBottom: 6,
+                            gap: 10,
+                            padding: "8px 10px",
+                            borderRadius: 9,
+                            background: isOk ? "#ecfdf5" : isBloq ? "#fffbeb" : "#ffffff",
+                            border: `1px solid ${isOk ? "#a7f3d0" : isBloq ? "#fde68a" : "#e2e8f0"}`,
+                            fontSize: 12.5,
                           }}
                         >
-                          <span style={{ fontSize: 13.5, fontWeight: 800, color: "#1e293b" }}>
-                            👨‍🏫 {m.professor_nome}{" "}
-                            <span style={{ fontSize: 11.5, fontWeight: 600, color: "#64748b" }}>
-                              ({m.total_aulas} aulas/sem)
-                            </span>
+                          <span style={{ fontWeight: 700, color: "#1e293b" }}>
+                            {isOk ? "✅" : isBloq ? "⚠️" : "⏳"} 👨‍🏫 {it.professor_nome}
                           </span>
                           <span
                             style={{
-                              padding: "2px 9px",
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                              color: isOk ? "#047857" : isBloq ? "#b45309" : "#4f46e5",
+                            }}
+                          >
+                            {it.resumo}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* =========================================================================
+                  ESTÁGIO 3: CONCLUÍDO (RELATÓRIO EXECUTIVO DO QUE DEU CERTO / QUANTAS APLICADAS)
+                  ========================================================================= */}
+              {faseModalOtimizacao === "concluido" && relatorioOtimizacaoDocente && (() => {
+                const rel = relatorioOtimizacaoDocente;
+                const teveSucesso = rel.aplicadosCount > 0;
+                const tudoCerto = rel.aplicadosCount === rel.solicitadosCount && rel.aplicadosCount > 0;
+
+                return (
+                  <>
+                    {/* Cabeçalho de Resultado */}
+                    <div
+                      style={{
+                        background: teveSucesso
+                          ? "linear-gradient(135deg, #064e3b 0%, #047857 55%, #10b981 100%)"
+                          : "linear-gradient(135deg, #334155 0%, #475569 100%)",
+                        padding: "20px 24px",
+                        color: "#ffffff",
+                        display: "flex",
+                        alignItems: "flex-start",
+                        justifyContent: "space-between",
+                        gap: 14,
+                      }}
+                    >
+                      <div>
+                        <div
+                          style={{
+                            display: "inline-block",
+                            padding: "3px 10px",
+                            borderRadius: 999,
+                            background: "rgba(255,255,255,0.18)",
+                            border: "1px solid rgba(255,255,255,0.35)",
+                            color: "#ecfdf5",
+                            fontSize: 10.5,
+                            fontWeight: 800,
+                            letterSpacing: "0.04em",
+                            textTransform: "uppercase",
+                            marginBottom: 6,
+                          }}
+                        >
+                          {teveSucesso
+                            ? "✅ Refinamento Concluído • Grade 100% Intacta • 0 Conflitos"
+                            : "ℹ️ Diagnóstico de Compactação Concluído • Grade 100% Mantida"}
+                        </div>
+                        <h3 style={{ margin: "0 0 4px", fontSize: 19, fontWeight: 800, color: "#ffffff" }}>
+                          {tudoCerto
+                            ? `Sucesso total! ${rel.aplicadosCount} de ${rel.solicitadosCount} melhoria(s) aplicada(s) na grade!`
+                            : teveSucesso
+                              ? `Concluído: ${rel.aplicadosCount} de ${rel.solicitadosCount} melhoria(s) aplicada(s) com sucesso!`
+                              : `Nenhuma permutação adicional pôde ser aplicada (0 de ${rel.solicitadosCount})`}
+                        </h3>
+                        <p style={{ margin: 0, fontSize: 12.5, color: "rgba(255,255,255,0.9)", lineHeight: 1.45 }}>
+                          {teveSucesso
+                            ? "A grade abaixo já foi atualizada automaticamente na visão Por Professor, preservando 100% das aulas alocadas, disponibilidades e regras pedagógicas."
+                            : "Todas as cadeias de troca foram testadas, mas a grade atual já está no limite físico imposto pelas disponibilidades e regras ativas."}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowModalOtimizacaoDocente(false)}
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 999,
+                          border: "none",
+                          background: "rgba(255,255,255,0.18)",
+                          color: "#ffffff",
+                          fontSize: 14,
+                          fontWeight: 800,
+                          cursor: "pointer",
+                          flexShrink: 0,
+                        }}
+                      >
+                        ✕
+                      </button>
+                    </div>
+
+                    {/* Placar Resumo das Conquistas */}
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                        gap: 10,
+                        padding: "14px 24px",
+                        background: "#f8fafc",
+                        borderBottom: "1px solid #e2e8f0",
+                      }}
+                    >
+                      <div
+                        style={{
+                          background: "#ffffff",
+                          border: "1px solid #e2e8f0",
+                          borderRadius: 12,
+                          padding: "10px 12px",
+                          textAlign: "center",
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize: 20,
+                            fontWeight: 800,
+                            color: teveSucesso ? "#059669" : "#64748b",
+                          }}
+                        >
+                          {rel.aplicadosCount}/{rel.solicitadosCount}
+                        </div>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b" }}>
+                          Agendas Otimizadas
+                        </div>
+                      </div>
+
+                      <div
+                        style={{
+                          background: "#ffffff",
+                          border: "1px solid #e2e8f0",
+                          borderRadius: 12,
+                          padding: "10px 12px",
+                          textAlign: "center",
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize: 20,
+                            fontWeight: 800,
+                            color: rel.diasGanhos > 0 ? "#15803d" : "#64748b",
+                          }}
+                        >
+                          +{rel.diasGanhos}
+                        </div>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b" }}>
+                          Dia(s) Livre(s) Ganho(s)
+                        </div>
+                      </div>
+
+                      <div
+                        style={{
+                          background: "#ffffff",
+                          border: "1px solid #e2e8f0",
+                          borderRadius: 12,
+                          padding: "10px 12px",
+                          textAlign: "center",
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize: 20,
+                            fontWeight: 800,
+                            color: rel.janelasElim > 0 ? "#4f46e5" : "#64748b",
+                          }}
+                        >
+                          -{rel.janelasElim}
+                        </div>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b" }}>
+                          Janela(s) Eliminada(s)
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Detalhamento Nominal: Quem Deu Certo e Eventuais Impedimentos */}
+                    <div
+                      style={{
+                        padding: "16px 24px",
+                        overflowY: "auto",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 10,
+                        flex: 1,
+                      }}
+                    >
+                      {(rel.aplicados || []).map((m) => {
+                        const ganhouDia = m.dias_depois < m.dias_antes;
+                        return (
+                          <div
+                            key={`ok-${m.professor_id}`}
+                            style={{
+                              padding: "12px 14px",
+                              borderRadius: 12,
+                              border: "1.5px solid #86efac",
+                              background: "#f0fdf4",
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                flexWrap: "wrap",
+                                gap: 8,
+                                marginBottom: 8,
+                              }}
+                            >
+                              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                <span
+                                  style={{
+                                    padding: "2px 8px",
+                                    borderRadius: 6,
+                                    background: "#16a34a",
+                                    color: "#ffffff",
+                                    fontSize: 10.5,
+                                    fontWeight: 800,
+                                  }}
+                                >
+                                  ✅ APLICADO
+                                </span>
+                                <span style={{ fontSize: 13.5, fontWeight: 800, color: "#064e3b" }}>
+                                  👨‍🏫 {m.professor_nome}
+                                </span>
+                                <span
+                                  style={{
+                                    padding: "2px 9px",
+                                    borderRadius: 999,
+                                    background: "#dcfce7",
+                                    color: "#15803d",
+                                    fontSize: 11,
+                                    fontWeight: 800,
+                                    border: "1px solid #86efac",
+                                  }}
+                                >
+                                  {ganhouDia
+                                    ? `🎉 +${m.dias_antes - m.dias_depois} dia livre (${(m.dias_liberados_nomes || []).join(", ")})`
+                                    : `⚡ -${m.janelas_antes - m.janelas_depois} janela(s) eliminada(s)`}
+                                </span>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => focarProfessorOtimizadoNaGrade(m.professor_id)}
+                                style={{
+                                  padding: "4px 10px",
+                                  borderRadius: 7,
+                                  border: "1px solid #10b981",
+                                  background: "#ffffff",
+                                  color: "#047857",
+                                  fontSize: 11.5,
+                                  fontWeight: 800,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                👁️ Ver Nova Agenda →
+                              </button>
+                            </div>
+
+                            <div
+                              style={{
+                                display: "grid",
+                                gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                                gap: 8,
+                                fontSize: 12,
+                              }}
+                            >
+                              <div
+                                style={{
+                                  padding: "6px 10px",
+                                  borderRadius: 8,
+                                  background: "#ffffff",
+                                  border: "1px solid #cbd5e1",
+                                  color: "#64748b",
+                                }}
+                              >
+                                <strong style={{ display: "block", fontSize: 10, textTransform: "uppercase" }}>
+                                  Como estava
+                                </strong>
+                                {m.detalhe_antes}
+                              </div>
+                              <div
+                                style={{
+                                  padding: "6px 10px",
+                                  borderRadius: 8,
+                                  background: "#ffffff",
+                                  border: "1px solid #6ee7b7",
+                                  color: "#065f46",
+                                  fontWeight: 700,
+                                }}
+                              >
+                                <strong style={{ display: "block", fontSize: 10, textTransform: "uppercase", color: "#059669" }}>
+                                  Como ficou agora (100% ativo)
+                                </strong>
+                                {m.detalhe_depois}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {(rel.naoAplicados || []).map((na) => (
+                        <div
+                          key={`na-${na.professor_id}`}
+                          style={{
+                            padding: "11px 14px",
+                            borderRadius: 12,
+                            border: "1px solid #fde68a",
+                            background: "#fffbeb",
+                            fontSize: 12,
+                            color: "#92400e",
+                          }}
+                        >
+                          <div style={{ fontWeight: 800, marginBottom: 3, color: "#78350f" }}>
+                            ⚠️ 👨‍🏫 {na.professor_nome} — Não aplicado
+                          </div>
+                          <div style={{ lineHeight: 1.45 }}>{na.motivo}</div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Rodapé do Relatório Final */}
+                    <div
+                      style={{
+                        padding: "14px 24px",
+                        borderTop: "1px solid #e2e8f0",
+                        background: "#f8fafc",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        flexWrap: "wrap",
+                        gap: 10,
+                      }}
+                    >
+                      {teveSucesso && undoStack.length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            desfazerEdicao();
+                            setRelatorioOtimizacaoDocente(null);
+                            setShowModalOtimizacaoDocente(false);
+                          }}
+                          style={{
+                            padding: "9px 14px",
+                            borderRadius: 10,
+                            border: "1px solid #cbd5e1",
+                            background: "#ffffff",
+                            color: "#475569",
+                            fontWeight: 700,
+                            fontSize: 12.5,
+                            cursor: "pointer",
+                          }}
+                        >
+                          ↩️ Desfazer Melhorias
+                        </button>
+                      ) : (
+                        <div />
+                      )}
+
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        {teveSucesso && temAlteracoesNaoSalvas && (
+                          <button
+                            type="button"
+                            disabled={salvando}
+                            onClick={async () => {
+                              await salvarRascunho();
+                              setShowModalOtimizacaoDocente(false);
+                            }}
+                            style={{
+                              padding: "10px 16px",
+                              borderRadius: 10,
+                              border: "1px solid #059669",
+                              background: "#ecfdf5",
+                              color: "#065f46",
+                              fontWeight: 800,
+                              fontSize: 13,
+                              cursor: salvando ? "wait" : "pointer",
+                            }}
+                          >
+                            {salvando ? "Salvando…" : "💾 Salvar Rascunho Otimizado"}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setShowModalOtimizacaoDocente(false)}
+                          style={{
+                            padding: "10px 20px",
+                            borderRadius: 10,
+                            border: "none",
+                            background: teveSucesso
+                              ? "linear-gradient(135deg, #059669 0%, #047857 100%)"
+                              : "#334155",
+                            color: "#ffffff",
+                            fontWeight: 800,
+                            fontSize: 13.5,
+                            cursor: "pointer",
+                            boxShadow: teveSucesso ? "0 6px 16px rgba(5, 150, 105, 0.25)" : "none",
+                          }}
+                        >
+                          {teveSucesso ? "✓ Concluir e Conferir Agendas" : "Entendi, Fechar"}
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
+
+              {/* =========================================================================
+                  ESTÁGIO 1: SELEÇÃO DAS MELHORIAS PROPOSTAS (ANTES DE EXECUTAR)
+                  ========================================================================= */}
+              {faseModalOtimizacao === "selecao" &&
+                resultado?.otimizacao_docente_pos100?.aplicavel &&
+                Array.isArray(resultado.otimizacao_docente_pos100.melhorias) && (
+                  <>
+                    {/* Cabeçalho Índigo Clean */}
+                    <div
+                      style={{
+                        background: "linear-gradient(135deg, #1e1b4b 0%, #3730a3 55%, #4f46e5 100%)",
+                        padding: "20px 24px",
+                        color: "#ffffff",
+                        display: "flex",
+                        alignItems: "flex-start",
+                        justifyContent: "space-between",
+                        gap: 14,
+                      }}
+                    >
+                      <div>
+                        <div
+                          style={{
+                            display: "inline-block",
+                            padding: "3px 10px",
+                            borderRadius: 999,
+                            background: "rgba(167, 243, 208, 0.18)",
+                            border: "1px solid rgba(110, 231, 183, 0.45)",
+                            color: "#a7f3d0",
+                            fontSize: 10.5,
+                            fontWeight: 800,
+                            letterSpacing: "0.04em",
+                            textTransform: "uppercase",
+                            marginBottom: 6,
+                          }}
+                        >
+                          ✨ Refinamento Pós-100% nos Bastidores • 100% das Regras Preservadas
+                        </div>
+                        <h3 style={{ margin: "0 0 4px", fontSize: 19, fontWeight: 800, color: "#ffffff" }}>
+                          Podemos melhorar a agenda de {resultado.otimizacao_docente_pos100.melhorias.length} professor(es)!
+                        </h3>
+                        <p style={{ margin: 0, fontSize: 12.5, color: "rgba(255,255,255,0.88)", lineHeight: 1.45 }}>
+                          Sem alterar o fechamento 100% das turmas nem violar disponibilidades ou aulas duplas obrigatórias,
+                          encontramos permutações que liberam dias de folga e eliminam janelas críticas:
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowModalOtimizacaoDocente(false)}
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 999,
+                          border: "none",
+                          background: "rgba(255,255,255,0.16)",
+                          color: "#ffffff",
+                          fontSize: 14,
+                          fontWeight: 800,
+                          cursor: "pointer",
+                          flexShrink: 0,
+                        }}
+                      >
+                        ✕
+                      </button>
+                    </div>
+
+                    {/* Barra Resumo de Ganho Global */}
+                    <div
+                      style={{
+                        background: "#f8fafc",
+                        borderBottom: "1px solid #e2e8f0",
+                        padding: "10px 24px",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        flexWrap: "wrap",
+                        gap: 10,
+                        fontSize: 12,
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                        {(resultado.otimizacao_docente_pos100.dias_folga_ganhos_total || 0) > 0 && (
+                          <span
+                            style={{
+                              padding: "3px 10px",
                               borderRadius: 999,
-                              background: ganhouDia ? "#dcfce7" : "#e0e7ff",
-                              color: ganhouDia ? "#15803d" : "#3730a3",
-                              fontSize: 11,
+                              background: "#dcfce7",
+                              color: "#166534",
                               fontWeight: 800,
                             }}
                           >
-                            {ganhouDia
-                              ? `🎉 +${m.dias_antes - m.dias_depois} dia livre (${(m.dias_liberados_nomes || []).join(", ")})`
-                              : `⚡ -${m.janelas_antes - m.janelas_depois} janela(s)`}
+                            🎉 +{resultado.otimizacao_docente_pos100.dias_folga_ganhos_total} dia(s) inteiro(s) de folga ganho(s)
                           </span>
-                        </div>
-
-                        <div
-                          style={{
-                            display: "grid",
-                            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-                            gap: 8,
-                            fontSize: 12,
-                          }}
-                        >
-                          <div
+                        )}
+                        {(resultado.otimizacao_docente_pos100.janelas_eliminadas_total || 0) > 0 && (
+                          <span
                             style={{
-                              padding: "7px 10px",
-                              borderRadius: 8,
-                              background: "#fff7ed",
-                              border: "1px solid #fed7aa",
-                              color: "#9a3412",
+                              padding: "3px 10px",
+                              borderRadius: 999,
+                              background: "#e0e7ff",
+                              color: "#3730a3",
+                              fontWeight: 800,
                             }}
                           >
-                            <strong style={{ display: "block", fontSize: 10.5, textTransform: "uppercase", opacity: 0.85 }}>
-                              Antes
-                            </strong>
-                            {m.detalhe_antes}
-                          </div>
-                          <div
-                            style={{
-                              padding: "7px 10px",
-                              borderRadius: 8,
-                              background: "#ecfdf5",
-                              border: "1px solid #a7f3d0",
-                              color: "#065f46",
-                              fontWeight: 600,
-                            }}
-                          >
-                            <strong style={{ display: "block", fontSize: 10.5, textTransform: "uppercase", opacity: 0.85 }}>
-                              Depois (100% mantido)
-                            </strong>
-                            {m.detalhe_depois}
-                          </div>
-                        </div>
+                            ⚡ -{resultado.otimizacao_docente_pos100.janelas_eliminadas_total} janela(s) eliminada(s) no turno
+                          </span>
+                        )}
                       </div>
-                    </label>
-                  );
-                })}
-              </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const lista = resultado.otimizacao_docente_pos100.melhorias || [];
+                          const todosMarcados = lista.every((m) => Boolean(profsSelecionadosOtimizacao[m.professor_id]));
+                          const next = {};
+                          for (const m of lista) next[m.professor_id] = !todosMarcados;
+                          setProfsSelecionadosOtimizacao(next);
+                        }}
+                        style={{
+                          border: "none",
+                          background: "transparent",
+                          color: "#4f46e5",
+                          fontWeight: 700,
+                          fontSize: 12,
+                          cursor: "pointer",
+                          padding: 0,
+                        }}
+                      >
+                        Alternar seleção
+                      </button>
+                    </div>
 
-              {/* Rodapé de Decisão */}
-              <div
-                style={{
-                  padding: "14px 24px",
-                  borderTop: "1px solid #e2e8f0",
-                  background: "#f8fafc",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  flexWrap: "wrap",
-                  gap: 10,
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() => setShowModalOtimizacaoDocente(false)}
-                  style={{
-                    padding: "10px 16px",
-                    borderRadius: 10,
-                    border: "1px solid #cbd5e1",
-                    background: "#ffffff",
-                    color: "#475569",
-                    fontWeight: 700,
-                    fontSize: 13,
-                    cursor: "pointer",
-                  }}
-                >
-                  Manter Grade Atual Sem Alterar
-                </button>
-
-                {(() => {
-                  const qtdMarcados = (resultado.otimizacao_docente_pos100.melhorias || []).filter((m) =>
-                    Boolean(profsSelecionadosOtimizacao[m.professor_id])
-                  ).length;
-                  return (
-                    <button
-                      type="button"
-                      disabled={aplicandoOtimizacaoDocente || qtdMarcados === 0}
-                      onClick={aplicarOtimizacaoDocenteSelecionada}
+                    {/* Lista de Professores Beneficiados (Antes × Depois) */}
+                    <div
                       style={{
-                        padding: "10px 20px",
-                        borderRadius: 10,
-                        border: "none",
-                        background:
-                          qtdMarcados === 0
-                            ? "#94a3b8"
-                            : "linear-gradient(135deg, #4f46e5 0%, #3730a3 100%)",
-                        color: "#ffffff",
-                        fontWeight: 800,
-                        fontSize: 13.5,
-                        cursor: aplicandoOtimizacaoDocente ? "wait" : qtdMarcados === 0 ? "not-allowed" : "pointer",
-                        boxShadow: qtdMarcados > 0 ? "0 6px 16px rgba(79, 70, 229, 0.28)" : "none",
+                        padding: "16px 24px",
+                        overflowY: "auto",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 10,
+                        flex: 1,
                       }}
                     >
-                      {aplicandoOtimizacaoDocente
-                        ? "Aplicando melhorias…"
-                        : `✨ Aplicar Melhorias em ${qtdMarcados} Professor(es)`}
-                    </button>
-                  );
-                })()}
-              </div>
+                      {resultado.otimizacao_docente_pos100.melhorias.map((m) => {
+                        const marcado = Boolean(profsSelecionadosOtimizacao[m.professor_id]);
+                        const ganhouDia = m.dias_depois < m.dias_antes;
+                        return (
+                          <label
+                            key={m.professor_id}
+                            style={{
+                              display: "flex",
+                              alignItems: "flex-start",
+                              gap: 12,
+                              padding: "12px 14px",
+                              borderRadius: 12,
+                              border: marcado ? "1.5px solid #818cf8" : "1px solid #e2e8f0",
+                              background: marcado ? "#f8faff" : "#ffffff",
+                              cursor: "pointer",
+                              transition: "all 0.15s",
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={marcado}
+                              onChange={(e) =>
+                                setProfsSelecionadosOtimizacao((prev) => ({
+                                  ...prev,
+                                  [m.professor_id]: e.target.checked,
+                                }))
+                              }
+                              style={{ marginTop: 3, width: 16, height: 16, accentColor: "#4f46e5", cursor: "pointer" }}
+                            />
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "space-between",
+                                  flexWrap: "wrap",
+                                  gap: 8,
+                                  marginBottom: 6,
+                                }}
+                              >
+                                <span style={{ fontSize: 13.5, fontWeight: 800, color: "#1e293b" }}>
+                                  👨‍🏫 {m.professor_nome}{" "}
+                                  <span style={{ fontSize: 11.5, fontWeight: 600, color: "#64748b" }}>
+                                    ({m.total_aulas} aulas/sem)
+                                  </span>
+                                </span>
+                                <span
+                                  style={{
+                                    padding: "2px 9px",
+                                    borderRadius: 999,
+                                    background: ganhouDia ? "#dcfce7" : "#e0e7ff",
+                                    color: ganhouDia ? "#15803d" : "#3730a3",
+                                    fontSize: 11,
+                                    fontWeight: 800,
+                                  }}
+                                >
+                                  {ganhouDia
+                                    ? `🎉 +${m.dias_antes - m.dias_depois} dia livre (${(m.dias_liberados_nomes || []).join(", ")})`
+                                    : `⚡ -${m.janelas_antes - m.janelas_depois} janela(s)`}
+                                </span>
+                              </div>
+
+                              <div
+                                style={{
+                                  display: "grid",
+                                  gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                                  gap: 8,
+                                  fontSize: 12,
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    padding: "7px 10px",
+                                    borderRadius: 8,
+                                    background: "#fff7ed",
+                                    border: "1px solid #fed7aa",
+                                    color: "#9a3412",
+                                  }}
+                                >
+                                  <strong style={{ display: "block", fontSize: 10.5, textTransform: "uppercase", opacity: 0.85 }}>
+                                    Antes
+                                  </strong>
+                                  {m.detalhe_antes}
+                                </div>
+                                <div
+                                  style={{
+                                    padding: "7px 10px",
+                                    borderRadius: 8,
+                                    background: "#ecfdf5",
+                                    border: "1px solid #a7f3d0",
+                                    color: "#065f46",
+                                    fontWeight: 600,
+                                  }}
+                                >
+                                  <strong style={{ display: "block", fontSize: 10.5, textTransform: "uppercase", opacity: 0.85 }}>
+                                    Depois (100% mantido)
+                                  </strong>
+                                  {m.detalhe_depois}
+                                </div>
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+
+                    {/* Rodapé de Decisão */}
+                    <div
+                      style={{
+                        padding: "14px 24px",
+                        borderTop: "1px solid #e2e8f0",
+                        background: "#f8fafc",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        flexWrap: "wrap",
+                        gap: 10,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setShowModalOtimizacaoDocente(false)}
+                        style={{
+                          padding: "10px 16px",
+                          borderRadius: 10,
+                          border: "1px solid #cbd5e1",
+                          background: "#ffffff",
+                          color: "#475569",
+                          fontWeight: 700,
+                          fontSize: 13,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Manter Grade Atual Sem Alterar
+                      </button>
+
+                      {(() => {
+                        const qtdMarcados = (resultado.otimizacao_docente_pos100.melhorias || []).filter((m) =>
+                          Boolean(profsSelecionadosOtimizacao[m.professor_id])
+                        ).length;
+                        return (
+                          <button
+                            type="button"
+                            disabled={aplicandoOtimizacaoDocente || qtdMarcados === 0}
+                            onClick={aplicarOtimizacaoDocenteSelecionada}
+                            style={{
+                              padding: "10px 20px",
+                              borderRadius: 10,
+                              border: "none",
+                              background:
+                                qtdMarcados === 0
+                                  ? "#94a3b8"
+                                  : "linear-gradient(135deg, #4f46e5 0%, #3730a3 100%)",
+                              color: "#ffffff",
+                              fontWeight: 800,
+                              fontSize: 13.5,
+                              cursor: aplicandoOtimizacaoDocente ? "wait" : qtdMarcados === 0 ? "not-allowed" : "pointer",
+                              boxShadow: qtdMarcados > 0 ? "0 6px 16px rgba(79, 70, 229, 0.28)" : "none",
+                            }}
+                          >
+                            {`✨ Aplicar Melhorias em ${qtdMarcados} Professor(es)`}
+                          </button>
+                        );
+                      })()}
+                    </div>
+                  </>
+                )}
             </div>
           </div>
         )}

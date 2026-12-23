@@ -28,11 +28,6 @@ const DISCIPLINAS_PADRAO_BNCC = [
 ];
 
 const SERIES_INICIAIS = [
-  { segmento: "FUND_I", serie: "1º ANO", turno: "Matutino", qtd_turmas: 0 },
-  { segmento: "FUND_I", serie: "2º ANO", turno: "Matutino", qtd_turmas: 0 },
-  { segmento: "FUND_I", serie: "3º ANO", turno: "Matutino", qtd_turmas: 0 },
-  { segmento: "FUND_I", serie: "4º ANO", turno: "Matutino", qtd_turmas: 0 },
-  { segmento: "FUND_I", serie: "5º ANO", turno: "Matutino", qtd_turmas: 0 },
   { segmento: "FUND_II", serie: "6º ANO", turno: "Matutino", qtd_turmas: 2 },
   { segmento: "FUND_II", serie: "7º ANO", turno: "Matutino", qtd_turmas: 2 },
   { segmento: "FUND_II", serie: "8º ANO", turno: "Matutino", qtd_turmas: 2 },
@@ -307,6 +302,9 @@ export default function SetupRapidoBnccPage() {
                   </div>
                 ))}
               </div>
+              <p className="text-[11px] text-slate-500 pt-1">
+                💡 Possui também aulas de especialistas (ex.: Educação Física, Inglês ou Arte) em turmas do 1º ao 5º Ano? Você poderá adicioná-las livremente depois em <strong>Cadastros da Base → Turmas</strong>.
+              </p>
             </div>
 
             {/* Passo 3: Matriz Curricular BNCC */}
@@ -321,9 +319,8 @@ export default function SetupRapidoBnccPage() {
                       <th className="p-2 text-left">Usar</th>
                       <th className="p-2 text-left">Disciplina</th>
                       <th className="p-2 text-center">Sigla</th>
-                      <th className="p-2 text-center">Aulas Fund. I</th>
-                      <th className="p-2 text-center">Aulas Fund. II</th>
-                      <th className="p-2 text-center">Aulas Médio</th>
+                      <th className="p-2 text-center">Aulas Fund. II (6º ao 9º)</th>
+                      <th className="p-2 text-center">Aulas Ensino Médio (1ª à 3ª)</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -342,7 +339,7 @@ export default function SetupRapidoBnccPage() {
                         </td>
                         <td className="p-2 font-bold text-slate-800">{d.nome}</td>
                         <td className="p-2 text-center font-mono text-slate-500">{d.abreviatura}</td>
-                        {["carga_fund1", "carga_fund2", "carga_medio"].map((campo) => (
+                        {["carga_fund2", "carga_medio"].map((campo) => (
                           <td key={campo} className="p-2 text-center">
                             <input
                               type="number"

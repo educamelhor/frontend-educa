@@ -184,12 +184,12 @@ export default function Sidebar({ isOpen, onClose }) {
           setModulos(incoming);
         }
       } else if (data.modulos_ativos === null) {
-        // CEO / super_admin → acesso irrestrito
+        // CEO / super_admin → acesso irrestrito (persiste 'null' explícito para não colapsar para [] ao navegar)
         const rawCurrent = localStorage.getItem('modulos_ativos');
-        if (rawCurrent && rawCurrent !== 'null') {
-          localStorage.removeItem('modulos_ativos');
-          setModulos(null);
+        if (rawCurrent !== 'null') {
+          localStorage.setItem('modulos_ativos', 'null');
         }
+        setModulos(null);
       }
     } catch (_) { /* silent — não bloqueia o sidebar */ }
   }, []);
@@ -209,7 +209,7 @@ export default function Sidebar({ isOpen, onClose }) {
     const lastRefresh = parseInt(sessionStorage.getItem('modulos_last_refresh') || '0');
     const agora = Date.now();
     const rawModulos = localStorage.getItem('modulos_ativos');
-    const modulosParecemVazios = rawModulos === '[]' || rawModulos === '';
+    const modulosParecemVazios = rawModulos === null || rawModulos === '[]' || rawModulos === '';
     if (!modulosParecemVazios && agora - lastRefresh < 30 * 1000) return;
     sessionStorage.setItem('modulos_last_refresh', String(agora));
     applyModulosFromServer();
@@ -1493,6 +1493,8 @@ export default function Sidebar({ isOpen, onClose }) {
           </>
         )}
 
+        {!isHorariosStandalone && (
+          <>
         {/* ═══════════════════════════════
             MÓDULO GABARITO UNIFICADO
             Professor/Coord: Corrigir + Resultados
@@ -3130,6 +3132,8 @@ export default function Sidebar({ isOpen, onClose }) {
                 </li>
               </ul>
             )}
+          </>
+        )}
           </>
         )}
 

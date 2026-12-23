@@ -247,8 +247,17 @@ function RequireAuth({ children }) {
   if (!token) return <Navigate to="/login" replace />;
   const payload = parseJwtPayload(token);
   const scope = String(payload?.scope || "").toLowerCase();
-  if (scope !== "escola") {
-    try { localStorage.removeItem("token"); } catch { }
+  const escolaId = Number(payload?.escola_id ?? payload?.escolaId ?? 0);
+  if (scope !== "escola" || !escolaId || Number.isNaN(escolaId) || escolaId <= 0) {
+    try {
+      localStorage.removeItem("token");
+      localStorage.removeItem("escola_id");
+      localStorage.removeItem("nome_escola");
+      localStorage.removeItem("perfil");
+      localStorage.removeItem("userName");
+      localStorage.removeItem("modulos_ativos");
+      localStorage.removeItem("scope");
+    } catch { }
     return <Navigate to="/login" replace />;
   }
   return children;
@@ -377,11 +386,15 @@ function RequirePerm({ perm, children }) {
 // ✅ [GOVERNANÇA v2] Módulos: bloqueia rota se módulo não está ativo para este usuário
 // Fallback zero: sem lista de módulos = acesso negado (menu vazio)
 function RequireModulo({ modulo, children }) {
+  const rawModulos = localStorage.getItem('modulos_ativos');
+  if (rawModulos === 'null') {
+    return children;
+  }
+
   const getModulos = () => {
     try {
-      const raw = localStorage.getItem('modulos_ativos');
-      if (!raw) return []; // ✅ [GOVERNANÇA v2] sem config = acesso zero
-      const arr = JSON.parse(raw);
+      if (!rawModulos) return []; // ✅ [GOVERNANÇA v2] sem config = acesso zero
+      const arr = JSON.parse(rawModulos);
       return Array.isArray(arr) ? arr : [];
     } catch { return []; }
   };

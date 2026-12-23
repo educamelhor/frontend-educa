@@ -104,10 +104,11 @@ function getEscolaId() {
 function getModulos() {
   try {
     const raw = localStorage.getItem('modulos_ativos');
-    if (!raw) return null;
+    if (!raw) return [];
+    if (raw === 'null') return null;
     const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? arr : null;
-  } catch { return null; }
+    return Array.isArray(arr) ? arr : [];
+  } catch { return []; }
 }
 function hasModulo(mod) {
   const mods = getModulos();

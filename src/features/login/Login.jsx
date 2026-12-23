@@ -342,6 +342,18 @@ export default function Login() {
     } catch {}
   };
 
+  const serializarModulosAtivos = (val) =>
+    val === null ? "null" : JSON.stringify(Array.isArray(val) ? val : []);
+
+  const persistirEscolaIdSeguro = (val) => {
+    const num = Number(val);
+    if (Number.isFinite(num) && num > 0) {
+      localStorage.setItem("escola_id", String(num));
+    } else {
+      localStorage.removeItem("escola_id");
+    }
+  };
+
   const limparSessaoCre = () => {
     try {
       localStorage.removeItem("regional_id");
@@ -779,7 +791,7 @@ export default function Login() {
         limparSessaoContabilidade();
         localStorage.setItem("token", data.token);
         localStorage.setItem("userName", data.nome || "Usuário");
-        localStorage.setItem("escola_id", data.escola_id ?? 1);
+        persistirEscolaIdSeguro(data.escola_id);
         localStorage.setItem("escola_origem", data.escola_origem || "publica");
         localStorage.setItem("modo_contratacao", data.modo_contratacao || "ERP_COMPLETO");
         localStorage.setItem("tipo_rede", data.tipo_rede || "");
@@ -788,7 +800,7 @@ export default function Login() {
         localStorage.setItem("scope", data.scope || "escola");
         localStorage.setItem("perfis", JSON.stringify(Array.isArray(data?.perfis) ? data.perfis : []));
         localStorage.setItem("permissoes", JSON.stringify(Array.isArray(data?.permissoes) ? data.permissoes : []));
-        localStorage.setItem("modulos_ativos", JSON.stringify(Array.isArray(data?.modulos_ativos) ? data.modulos_ativos : []));
+        localStorage.setItem("modulos_ativos", serializarModulosAtivos(data?.modulos_ativos));
         sessionStorage.removeItem("modulos_last_refresh");
 
         await carregarDisciplinasProfessor(data.token);
@@ -917,9 +929,13 @@ export default function Login() {
         localStorage.setItem("scope", data.scope || "plataforma");
         localStorage.setItem("perfis", JSON.stringify(Array.isArray(data?.perfis) ? data.perfis : []));
         localStorage.setItem("permissoes", JSON.stringify(Array.isArray(data?.permissoes) ? data.permissoes : []));
+        localStorage.setItem("modulos_ativos", "null");
+        sessionStorage.removeItem("modulos_last_refresh");
 
         localStorage.removeItem("escola_id");
         localStorage.removeItem("escola_origem");
+        localStorage.removeItem("modo_contratacao");
+        localStorage.removeItem("tipo_rede");
         localStorage.removeItem("nome_escola");
         localStorage.removeItem("cpf");
         localStorage.removeItem("foto_url");
@@ -944,6 +960,7 @@ export default function Login() {
       });
 
       if (data?.multi_escola) {
+        if (data?.device_token) saveDeviceToken(data.device_token);
         const lista = Array.isArray(data?.escolas) ? data.escolas : [];
         setEscolasVinculadas(lista);
         const ultima = localStorage.getItem("last_escola_id");
@@ -990,7 +1007,7 @@ export default function Login() {
       limparSessaoContabilidade();
       localStorage.setItem("token", data.token);
       localStorage.setItem("userName", data.nome || "Usuário");
-      localStorage.setItem("escola_id", data.escola_id ?? 1);
+      persistirEscolaIdSeguro(data.escola_id);
       localStorage.setItem("escola_origem", data.escola_origem || "publica");
       localStorage.setItem("modo_contratacao", data.modo_contratacao || "ERP_COMPLETO");
       localStorage.setItem("tipo_rede", data.tipo_rede || "");
@@ -1010,7 +1027,7 @@ export default function Login() {
       if (data?.device_token) saveDeviceToken(data.device_token);
       if (!confirarDispositivo && !getDeviceToken()) clearDeviceToken();
 
-      localStorage.setItem("modulos_ativos", JSON.stringify(Array.isArray(data?.modulos_ativos) ? data.modulos_ativos : []));
+      localStorage.setItem("modulos_ativos", serializarModulosAtivos(data?.modulos_ativos));
       sessionStorage.removeItem("modulos_last_refresh");
 
       setNomeUsuarioLogin(data.nome || "");
@@ -1051,8 +1068,10 @@ export default function Login() {
 
       localStorage.setItem("token", data.token);
       limparSessaoPlataforma();
+      limparSessaoCre();
+      limparSessaoContabilidade();
       localStorage.setItem("userName", data.nome || "Usuário");
-      localStorage.setItem("escola_id", data.escola_id || 1);
+      persistirEscolaIdSeguro(data.escola_id);
       localStorage.setItem("escola_origem", data.escola_origem || "publica");
       localStorage.setItem("modo_contratacao", data.modo_contratacao || "ERP_COMPLETO");
       localStorage.setItem("tipo_rede", data.tipo_rede || "");
@@ -1071,7 +1090,7 @@ export default function Login() {
       localStorage.setItem("last_escola_id", String(data.escola_id || ""));
       localStorage.setItem(
         "modulos_ativos",
-        JSON.stringify(Array.isArray(data?.modulos_ativos) ? data.modulos_ativos : [])
+        serializarModulosAtivos(data?.modulos_ativos)
       );
       sessionStorage.removeItem("modulos_last_refresh");
 

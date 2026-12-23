@@ -69,7 +69,7 @@ const PLANOS_FALLBACK = [
     min_turmas: 1,
     max_turmas: 12,
     valor_ancora: 1190,
-    valor_anual: 690,
+    valor_anual: 590,
     destaque: 0,
   },
   {
@@ -79,7 +79,7 @@ const PLANOS_FALLBACK = [
     min_turmas: 13,
     max_turmas: 30,
     valor_ancora: 1890,
-    valor_anual: 1190,
+    valor_anual: 990,
     destaque: 1,
   },
   {
@@ -89,7 +89,7 @@ const PLANOS_FALLBACK = [
     min_turmas: 31,
     max_turmas: 60,
     valor_ancora: 2690,
-    valor_anual: 1790,
+    valor_anual: 1590,
     destaque: 0,
   },
   {
@@ -358,7 +358,7 @@ export default function HorariosLandingPage() {
 
   const custoPorTurmaMes = useMemo(() => {
     const n = Math.max(1, Number(turmasSimuladas || 1));
-    const valorAnual = Number(planoRecomendado?.valor_anual || 1190);
+    const valorAnual = Number(planoRecomendado?.valor_anual || 990);
     return valorAnual / 12 / n;
   }, [planoRecomendado, turmasSimuladas]);
 

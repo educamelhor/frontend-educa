@@ -135,9 +135,9 @@ export default function CadastroEscolaHorariosPage() {
   };
 
   const planos = precificacao?.planos || [
-    { codigo: "FAIXA_P", nome_plano: "Até 12 Turmas", valor_ancora: 1190, valor_anual: 690 },
-    { codigo: "FAIXA_M", nome_plano: "13 a 30 Turmas", valor_ancora: 1890, valor_anual: 1190, destaque: true },
-    { codigo: "FAIXA_G", nome_plano: "31 a 60 Turmas", valor_ancora: 2690, valor_anual: 1790 },
+    { codigo: "FAIXA_P", nome_plano: "Até 12 Turmas", valor_ancora: 1190, valor_anual: 590 },
+    { codigo: "FAIXA_M", nome_plano: "13 a 30 Turmas", valor_ancora: 1890, valor_anual: 990, destaque: true },
+    { codigo: "FAIXA_G", nome_plano: "31 a 60 Turmas", valor_ancora: 2690, valor_anual: 1590 },
     { codigo: "FAIXA_REDE", nome_plano: "61 a 200 Turmas", valor_ancora: 3890, valor_anual: 2490 },
   ];
 

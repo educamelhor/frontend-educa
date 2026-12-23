@@ -2,7 +2,7 @@
 // ============================================================================
 // EDUCA HORÁRIOS — Landing Page B2B de Alta Conversão (/horarios)
 // - Carregamento instantâneo (0ms splash) focado em Diretores e Coordenadores
-// - Simulador interativo ao vivo: Grade 100% + Diagnóstico de Hall 1-Clique + PDFs A4
+// - Simulador interativo ao vivo: Grade 100% + Diagnóstico Inteligente 1-Clique + PDFs A4
 // - Matriz comparativa direta contra softwares legados instalados (.exe / Urânia) e planilhas
 // - Calculadora interativa de porte por número de turmas + links WhatsApp tagueados [EDUCA HORÁRIOS]
 // ============================================================================
@@ -113,9 +113,9 @@ const MATRIZ_COMPARATIVA = [
   },
   {
     criterio: "Quando a grade trava em 96% ou 98%",
-    legado: "Caixa-preta: o motor para sem explicar qual professor ou turma causou o bloqueio matemático.",
+    legado: "Caixa-preta: o programa para sem explicar qual professor ou turma causou o bloqueio.",
     manual: "Noites em claro caçando no olho onde está o choque de disponibilidade.",
-    educa: "Diagnóstico Matemático (Teorema de Hall) aponta o culpado exato + Correção Cirúrgica em 1 Clique.",
+    educa: "Diagnóstico Inteligente Anti-Travamento aponta o bloqueio exato + Solução em 1 Clique.",
   },
   {
     criterio: "Eliminação de 'janelas' e folgas docentes",
@@ -170,9 +170,9 @@ const MATRIZ_COMPARATIVA = [
 const DIFERENCIAIS_CARDS = [
   {
     badge: "FIM DA CAIXA-PRETA",
-    titulo: "Diagnóstico Matemático Teorema de Hall + 1 Clique",
+    titulo: "Diagnóstico Inteligente de Conflitos + Solução em 1 Clique",
     texto:
-      "Quando uma restrição impossível impede os 100%, você não perde 3 madrugadas adivinhando. O motor prova matematicamente qual grupo de professores/dias estourou a capacidade e oferece botões de destravamento cirúrgico em 1 clique.",
+      "Quando uma restrição impossível impede os 100%, você não perde 3 madrugadas adivinhando. O sistema aponta na hora exatamente qual grupo de professores, turmas ou dias esgotou os horários e oferece botões para resolver em 1 clique.",
     icone: CpuChipIcon,
     cor: "from-amber-500/20 to-orange-500/10 border-amber-400/30 text-amber-300",
   },
@@ -180,7 +180,7 @@ const DIFERENCIAIS_CARDS = [
     badge: "QUALIDADE DE VIDA DOCENTE",
     titulo: "Otimizador Pós-100% (Zero Janelas + Folgas)",
     texto:
-      "Fechar 100% das aulas é só o começo. Na etapa seguinte, o algoritmo lapida a grade já fechada para eliminar aulas vazias ('buracos') no meio da manhã/tarde e concentrar dias inteiros livres, mostrando o ganho Antes × Depois por professor.",
+      "Fechar 100% das aulas é só o começo. Na etapa seguinte, o sistema refina automaticamente a grade já fechada para eliminar aulas vazias ('buracos') no meio da manhã/tarde e concentrar dias inteiros livres, mostrando o ganho Antes × Depois por professor.",
     icone: SparklesIcon,
     cor: "from-emerald-500/20 to-teal-500/10 border-emerald-400/30 text-emerald-300",
   },
@@ -222,7 +222,7 @@ const FAQ_ITEMS = [
   {
     pergunta: "Preciso instalar algum programa no Windows ou usar pendrive de licença?",
     resposta:
-      "Não. O Educa Horários é 100% Web e processa a matemática em alta velocidade direto no navegador (Web Worker). Você pode começar a montar a grade no computador da direção na escola e continuar em casa no seu notebook pessoal ou Mac, sem depender de TI ou instaladores .exe.",
+      "Não. O Educa Horários é 100% Web e processa toda a grade em alta velocidade direto na nuvem, sem exigir computador potente. Você pode começar a montar o horário no computador da direção na escola e continuar em casa no seu notebook pessoal ou Mac, sem depender de TI ou instaladores .exe.",
   },
   {
     pergunta: "Ainda não tenho o nome ou CPF de todos os professores de 2027. Consigo gerar o horário mesmo assim?",
@@ -322,7 +322,7 @@ export default function HorariosLandingPage() {
     if (metaDesc) {
       metaDesc.setAttribute(
         "content",
-        "Feche 100% do horário escolar em minutos, sem janelas docentes e sem instalar nada no Windows. Diagnóstico Matemático de Hall, Eletivas, Semestral e PDFs A4."
+        "Feche 100% do horário escolar em minutos, sem janelas docentes e sem instalar nada no Windows. Diagnóstico Inteligente de Conflitos em 1 Clique, Eletivas, Semestral e PDFs A4."
       );
     }
 
@@ -409,7 +409,7 @@ export default function HorariosLandingPage() {
               onClick={() => scrollToSection("diferenciais")}
               className="hover:text-amber-300 transition cursor-pointer"
             >
-              6 Armas Matemáticas
+              6 Diferenciais Exclusivos
             </button>
             <button
               type="button"
@@ -478,7 +478,7 @@ export default function HorariosLandingPage() {
             <p className="text-base sm:text-lg text-blue-100/85 leading-relaxed">
               Chega de perder 4 madrugadas de janeiro tentando adivinhar por que a grade travou em 96%. O{" "}
               <strong className="text-white">Educa Horários</strong> é o gerador inteligente 100% Web que{" "}
-              <strong className="text-emerald-300">explica matematicamente qualquer conflito</strong>, destrava em 1 clique,
+              <strong className="text-emerald-300">aponta na hora a causa exata de qualquer conflito</strong>, destrava em 1 clique,
               elimina buracos na agenda docente e já imprime o mosaico oficial A4 da secretaria.
             </p>
 
@@ -542,7 +542,7 @@ export default function HorariosLandingPage() {
                   <span className="h-2.5 w-2.5 rounded-full bg-amber-400/80" />
                   <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/80" />
                   <span className="ml-2 text-[11px] font-bold text-slate-400">
-                    sistemaeducamelhor.com.br • Motor Web Worker
+                    sistemaeducamelhor.com.br • Processamento Instantâneo na Nuvem
                   </span>
                 </div>
                 {YOUTUBE_DEMO_EMBED_URL ? (
@@ -695,7 +695,7 @@ export default function HorariosLandingPage() {
                           </div>
                           <p className="text-xs text-amber-100/90 leading-relaxed">
                             Em softwares antigos, você ficaria no escuro tentando descobrir o porquê. Veja o que o{" "}
-                            <strong>Diagnóstico Matemático de Hall</strong> do Educa Horários entrega em 0,2s:
+                            <strong>Diagnóstico Inteligente Educa</strong> entrega em 0,2s:
                           </p>
                         </div>
                         <span className="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 font-extrabold text-xs shrink-0">
@@ -705,7 +705,7 @@ export default function HorariosLandingPage() {
 
                       <div className="p-4 rounded-2xl bg-slate-950 border border-rose-400/35 space-y-2.5">
                         <div className="text-[11px] font-extrabold uppercase tracking-wider text-rose-300">
-                          🔍 Causa Raiz Matemática Identificada (Teorema de Hall):
+                          🔍 Causa Exata do Bloqueio Identificada Automaticamente:
                         </div>
                         <p className="text-xs text-slate-200 leading-relaxed">
                           Na <strong>Quarta-feira (1º e 2º horários)</strong>, as turmas{" "}
@@ -966,7 +966,7 @@ export default function HorariosLandingPage() {
       </section>
 
       {/* =====================================================================
-          AS 6 ARMAS MATEMÁTICAS E OPERACIONAIS
+          OS 6 DIFERENCIAIS EXCLUSIVOS EDUCA HORÁRIOS
          ===================================================================== */}
       <section id="diferenciais" className="py-16 sm:py-24 bg-slate-900/50 border-b border-white/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-12">
@@ -1237,7 +1237,7 @@ export default function HorariosLandingPage() {
                       </li>
                       <li className="flex items-center gap-2">
                         <CheckCircleIcon className="h-4 w-4 text-emerald-400 shrink-0" />
-                        <span>Diagnóstico Hall + Pós-Otimizador</span>
+                        <span>Diagnóstico 1-Clique + Zero Janelas</span>
                       </li>
                       <li className="flex items-center gap-2">
                         <CheckCircleIcon className="h-4 w-4 text-emerald-400 shrink-0" />

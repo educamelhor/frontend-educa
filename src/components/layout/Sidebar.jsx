@@ -3063,10 +3063,10 @@ export default function Sidebar({ isOpen, onClose }) {
 
         {/* ────────────────────────────────────────────────────
             GRUPO: SALA DE RECURSOS (AEE)
-            Acesso: Sala de recurso, coordenação, pedagógico, direção
-            Guard: isScopeEscola && !isDisciplinar && (isSalaRecurso || hasModulo('sala_recurso'))
+            Acesso: Sala de recurso, coordenação, pedagógico, direção (exceto HORARIOS_STANDALONE)
+            Guard: isScopeEscola && !isHorariosStandalone && !isDisciplinar && (isSalaRecurso || hasModulo('sala_recurso'))
         ──────────────────────────────────────────────────── */}
-        {isScopeEscola && !isDisciplinar && (isSalaRecurso || hasModulo('sala_recurso')) && (
+        {isScopeEscola && !isHorariosStandalone && !isDisciplinar && (isSalaRecurso || hasModulo('sala_recurso')) && (
           <>
             <button
               className="flex items-center w-full py-2 px-3 rounded hover:bg-blue-700 mt-2 transition"

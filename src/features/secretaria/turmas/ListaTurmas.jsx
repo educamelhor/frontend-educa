@@ -10,6 +10,12 @@ import api from "../../../services/api";
 
 function anoLetivoPadrao() {
   const hoje = new Date();
+  if (
+    typeof window !== "undefined" &&
+    localStorage.getItem("modo_contratacao") === "HORARIOS_STANDALONE"
+  ) {
+    return hoje.getMonth() >= 9 ? hoje.getFullYear() + 1 : hoje.getFullYear();
+  }
   const mes = hoje.getMonth() + 1;
   return mes <= 1 ? hoje.getFullYear() - 1 : hoje.getFullYear();
 }
@@ -21,7 +27,8 @@ export default function ListaTurmas() {
   const [search, setSearch] = useState("");
   const [anosLetivos, setAnosLetivos] = useState(() => {
     const padrao = anoLetivoPadrao();
-    return [padrao + 1, padrao];
+    const cal = new Date().getFullYear();
+    return padrao > cal ? [padrao, cal] : [padrao + 1, padrao];
   });
   const [anoLetivo, setAnoLetivo] = useState(anoLetivoPadrao());
   const [isFormOpen, setFormOpen] = useState(false);

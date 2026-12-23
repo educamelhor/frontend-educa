@@ -21,6 +21,12 @@ const ATALHOS_QUANTIDADE_LOTE = [2, 3, 5, 8, 10, 12];
 
 function anoLetivoPadrao() {
   const hoje = new Date();
+  if (
+    typeof window !== "undefined" &&
+    localStorage.getItem("modo_contratacao") === "HORARIOS_STANDALONE"
+  ) {
+    return hoje.getMonth() >= 9 ? hoje.getFullYear() + 1 : hoje.getFullYear();
+  }
   const mes = hoje.getMonth() + 1;
   return mes <= 1 ? hoje.getFullYear() - 1 : hoje.getFullYear();
 }

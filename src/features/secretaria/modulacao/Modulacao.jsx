@@ -60,11 +60,16 @@ function resumirRotuloAgrupamento(nomeAgr = "", nomeDisc = "") {
 function getAnoLetivoAtual() {
   const hoje = new Date();
   const ano = hoje.getFullYear();
-  const isStandaloneOrPriv =
+  const isStandalone =
     typeof window !== "undefined" &&
-    (localStorage.getItem("modo_contratacao") === "HORARIOS_STANDALONE" ||
-      localStorage.getItem("escola_origem") === "particular");
-  if (!isStandaloneOrPriv && hoje.getMonth() === 0) {
+    localStorage.getItem("modo_contratacao") === "HORARIOS_STANDALONE";
+  if (isStandalone) {
+    return hoje.getMonth() >= 9 ? ano + 1 : ano;
+  }
+  const isPriv =
+    typeof window !== "undefined" &&
+    localStorage.getItem("escola_origem") === "particular";
+  if (!isPriv && hoje.getMonth() === 0) {
     return ano - 1;
   }
   return ano;
@@ -167,8 +172,12 @@ function filtraPorTurno(lista, turnoAlvo) {
 export default function Modulacao() {
   const navigate = useNavigate();
   // Ano Letivo, Turno e Semestre
-  const [anoSelecionado, setAnoSelecionado] = useState(anoAtual);
-  const [anosDisponiveis, setAnosDisponiveis] = useState([anoAtual + 1, anoAtual]);
+  const [anoSelecionado, setAnoSelecionado] = useState(() => getAnoLetivoAtual());
+  const [anosDisponiveis, setAnosDisponiveis] = useState(() => {
+    const padrao = getAnoLetivoAtual();
+    const cal = new Date().getFullYear();
+    return padrao > cal ? [padrao, cal] : [padrao + 1, padrao];
+  });
   const [turnoSelecionado, setTurnoSelecionado] = useState("");
   const [semestreSelecionado, setSemestreSelecionado] = useState(() => {
     const isStandaloneOrPriv =

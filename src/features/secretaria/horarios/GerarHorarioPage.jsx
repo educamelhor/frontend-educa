@@ -36,7 +36,7 @@ const ESTRATEGIA_LABELS = {
   weight_desc: "Maior Carga Semanal",
   reverse_weight: "Inversão de Blocos",
   random: "Perturbação Monte Carlo",
-  diagnostico_certeiro: "Diagnóstico Matemático Urânia+",
+  diagnostico_certeiro: "Diagnóstico Inteligente Educa",
   degrau1_intervalo_cirurgico: "Diagnóstico 100% (Micro-Intervalo)",
   degrau2_dupla_individual: "Diagnóstico 100% (Dupla Cirúrgica)",
   degrau3_micro_combinado: "Diagnóstico 100% (Combinação Interna)",
@@ -3041,7 +3041,7 @@ export default function GerarHorarioPage({
             >
               <option value={15000}>15s (Rápido)</option>
               <option value={30000}>30s (Profundo)</option>
-              <option value={60000}>60s (Exaustivo / Urânia)</option>
+              <option value={60000}>60s (Exaustivo Máximo)</option>
             </select>
           </div>
 
@@ -3867,8 +3867,8 @@ export default function GerarHorarioPage({
                     {(resultado.metrics?.violacoes_indisponibilidade || 0) > 0
                       ? "A disponibilidade de algum professor foi alterada para 'Excluir' em aulas não fixadas. Clique em '⚡ Tentar Regerar' para realocar automaticamente respeitando os horários excluídos (aulas fixas 📌 permanecem soberanas)."
                       : (resultado.metrics?.pares_obrigatorios_faltantes || 0) > 0
-                      ? `Devido à combinação de disciplinas com carga ímpar (5h/3h/1h) e professores no limite (${capacidadeTurnoSlots}/${capacidadeTurnoSlots} aulas), não foi matematicamente possível geminar 100% dos blocos automáticos sem desassistir turmas. Abra o Assistente Urânia+ para inspecionar ou flexibilizar.`
-                      : "Esta grade possui divergências em aulas não fixadas em relação às regras atuais de governança. Utilize o Assistente Urânia+ ou regere a grade."}
+                      ? `Devido à combinação de disciplinas com carga ímpar (5h/3h/1h) e professores no limite (${capacidadeTurnoSlots}/${capacidadeTurnoSlots} aulas), não foi matematicamente possível geminar 100% dos blocos automáticos sem desassistir turmas. Abra o Assistente de Fechamento para inspecionar ou flexibilizar.`
+                      : "Esta grade possui divergências em aulas não fixadas em relação às regras atuais de governança. Utilize o Assistente de Fechamento ou regere a grade."}
                   </span>
                 </div>
                 <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
@@ -3888,7 +3888,7 @@ export default function GerarHorarioPage({
                       boxShadow: "0 3px 10px rgba(124, 58, 237, 0.25)",
                     }}
                   >
-                    🧠 Assistente de Fechamento (Urânia+)
+                    🧠 Assistente Inteligente de Fechamento
                   </button>
                   <button
                     type="button"
@@ -4870,7 +4870,7 @@ export default function GerarHorarioPage({
                         letterSpacing: "0.05em",
                       }}
                     >
-                      Diagnóstico de Fechamento • Urânia+
+                      Diagnóstico Inteligente • Educa Horários
                     </span>
                     <span style={{ fontSize: 11, color: "#c7d2fe", fontWeight: 600 }}>
                       Turno {turno}

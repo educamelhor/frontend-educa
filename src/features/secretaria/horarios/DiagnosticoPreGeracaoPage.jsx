@@ -544,7 +544,7 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
         <div className="bg-rose-50 rounded-2xl border-2 border-rose-300 p-4 text-xs text-rose-950 space-y-2 shadow-sm">
           <div className="font-extrabold text-sm text-rose-800 flex items-center gap-2">
             <span>🔎</span>
-            <span>Auditoria Matemática Urânia+ — Bloqueios Rígidos que Impedem Fechar 100%</span>
+            <span>Diagnóstico Inteligente Educa — Bloqueios Rígidos que Impedem Fechar 100%</span>
           </div>
           <p className="text-rose-800 leading-relaxed">
             Você ainda pode gerar um rascunho parcial, mas matematicamente o horário <strong>não fechará 100%</strong> enquanto os pontos abaixo persistirem:

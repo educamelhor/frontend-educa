@@ -30,6 +30,12 @@ function formatarCPF(cpf = "") {
 
 function anoLetivoPadrao() {
   const hoje = new Date();
+  if (
+    typeof window !== "undefined" &&
+    localStorage.getItem("modo_contratacao") === "HORARIOS_STANDALONE"
+  ) {
+    return hoje.getMonth() >= 9 ? hoje.getFullYear() + 1 : hoje.getFullYear();
+  }
   return hoje.getMonth() === 0 ? hoje.getFullYear() - 1 : hoje.getFullYear();
 }
 
@@ -37,7 +43,8 @@ export default function Professores() {
   // ─────────────────────────────────────────────────────────────
   // Estados principais
   const anoPadrao = anoLetivoPadrao();
-  const opcoesAnoLetivo = [anoPadrao, anoPadrao + 1];
+  const anoCal = new Date().getFullYear();
+  const opcoesAnoLetivo = anoPadrao > anoCal ? [anoCal, anoPadrao] : [anoPadrao, anoPadrao + 1];
   const [anoLetivo, setAnoLetivo] = useState(anoPadrao);
   const { professores, loading, reload } = useProfessores(anoLetivo);
   const [searchTerm, setSearchTerm] = useState("");

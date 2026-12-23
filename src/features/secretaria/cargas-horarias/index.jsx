@@ -23,10 +23,16 @@ import {
   SparklesIcon,
 } from "@heroicons/react/24/solid";
 
-// Retorna o ano letivo vigente (janeiro pertence ao ano anterior)
+// Retorna o ano letivo vigente (janeiro pertence ao ano anterior; em HORARIOS_STANDALONE a partir de out abre próximo ano)
 function getAnoLetivoAtual() {
   const hoje = new Date();
   const ano = hoje.getFullYear();
+  if (
+    typeof window !== "undefined" &&
+    localStorage.getItem("modo_contratacao") === "HORARIOS_STANDALONE"
+  ) {
+    return hoje.getMonth() >= 9 ? ano + 1 : ano;
+  }
   return hoje.getMonth() === 0 ? ano - 1 : ano;
 }
 

@@ -43,11 +43,17 @@ const DIAS_NOMES_CURTOS = { 1: "Seg", 2: "Ter", 3: "Qua", 4: "Qui", 5: "Sex", 6:
 
 function anoLetivoPadrao() {
   const hoje = new Date();
-  const isStandaloneOrPriv =
+  const isStandalone =
     typeof window !== "undefined" &&
-    (localStorage.getItem("modo_contratacao") === "HORARIOS_STANDALONE" ||
-      localStorage.getItem("escola_origem") === "particular");
-  if (!isStandaloneOrPriv && hoje.getMonth() === 0) {
+    localStorage.getItem("modo_contratacao") === "HORARIOS_STANDALONE";
+  // Exclusivo para escolas em teste/licença HORARIOS_STANDALONE: a partir de outubro abre direto no próximo ano letivo (ex.: dez/2026 -> 2027)
+  if (isStandalone) {
+    return hoje.getMonth() >= 9 ? hoje.getFullYear() + 1 : hoje.getFullYear();
+  }
+  const isPriv =
+    typeof window !== "undefined" &&
+    localStorage.getItem("escola_origem") === "particular";
+  if (!isPriv && hoje.getMonth() === 0) {
     return hoje.getFullYear() - 1;
   }
   return hoje.getFullYear();
@@ -60,7 +66,11 @@ export default function HorariosShell() {
     localStorage.getItem("modo_contratacao") === "HORARIOS_STANDALONE";
 
   const anoPadrao = anoLetivoPadrao();
-  const opcoesAnoLetivo = [anoPadrao, anoPadrao + 1];
+  const anoCalendarioAtual = new Date().getFullYear();
+  const opcoesAnoLetivo =
+    isStandalone && anoPadrao > anoCalendarioAtual
+      ? [anoCalendarioAtual, anoPadrao]
+      : [anoPadrao, anoPadrao + 1];
 
   const [anoLetivo, setAnoLetivo]           = useState(anoPadrao);
   const [config, setConfig]                 = useState(null);   // null = carregando, false = não configurado

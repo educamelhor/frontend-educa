@@ -44,11 +44,11 @@ const SERIES_INICIAIS = [
 
 export default function SetupRapidoBnccPage() {
   const navigate = useNavigate();
-  const anoDefault = new Date().getMonth() >= 10 ? new Date().getFullYear() + 1 : new Date().getFullYear();
+  const anoDefault = new Date().getMonth() >= 9 ? new Date().getFullYear() + 1 : new Date().getFullYear();
 
   const [anoLetivo, setAnoLetivo] = useState(anoDefault);
   const [turnos, setTurnos] = useState(["matutino"]);
-  const [periodos, setPeriodos] = useState({ matutino: 5, vespertino: 5, noturno: 4, integral: 8 });
+  const [periodos, setPeriodos] = useState({ matutino: 6, vespertino: 6, noturno: 5, integral: 8 });
   const [series, setSeries] = useState(SERIES_INICIAIS);
   const [disciplinas, setDisciplinas] = useState(DISCIPLINAS_PADRAO_BNCC);
   const [textoProfessores, setTextoProfessores] = useState("");
@@ -92,27 +92,27 @@ export default function SetupRapidoBnccPage() {
     const discsAtivas = disciplinas.filter((d) => d.ativa);
     let profs = parseLinhasProfessores();
 
-    // Se marcou gerar vagas automáticas (Prof_1, Prof_2...) e não digitou lista manual, cria 1 vaga genérica por disciplina ativa!
-    if (profs.length === 0 && gerarVagasAuto) {
-      const temFund = series.some((s) => s.segmento !== "MEDIO" && Number(s.qtd_turmas) > 0);
-      const temMedio = series.some((s) => s.segmento === "MEDIO" && Number(s.qtd_turmas) > 0);
-      const turnoPrincipal = turnos[0] ? turnos[0][0].toUpperCase() + turnos[0].slice(1) : "Matutino";
-
-      let idx = 1;
-      for (const d of discsAtivas) {
-        const usaDisc =
-          (temFund && (d.carga_fund1 > 0 || d.carga_fund2 > 0)) ||
-          (temMedio && d.carga_medio > 0);
-        if (!usaDisc) continue;
-        profs.push({
-          nome: `Prof_${d.abreviatura.replace(".", "")}_${idx}`,
-          apelido: `P.${d.abreviatura}`,
-          codigo_canonico: d.codigo_canonico,
-          disciplina_nome: d.nome,
-          turno: turnoPrincipal,
-          aulas: 20,
-        });
-        idx++;
+    // Se marcou gerar vagas automáticas e não digitou lista manual, deixa o backend dimensionar automaticamente PROF_<DISC>_1..N com folga ideal para fechar 100%!
+    const periodosAjustados = { ...periodos };
+    for (const t of turnos) {
+      const tLow = String(t).toLowerCase();
+      let maxCargaTurmaNoTurno = 0;
+      for (const s of series) {
+        if (Number(s.qtd_turmas) <= 0 || String(s.turno || "").toLowerCase() !== tLow) continue;
+        const somaCargaSerie = discsAtivas.reduce((acc, d) => {
+          const c =
+            s.segmento === "FUND_I"
+              ? Number(d.carga_fund1 || 0)
+              : s.segmento === "MEDIO"
+              ? Number(d.carga_medio || 0)
+              : Number(d.carga_fund2 || 0);
+          return acc + (c > 0 ? c : 0);
+        }, 0);
+        if (somaCargaSerie > maxCargaTurmaNoTurno) maxCargaTurmaNoTurno = somaCargaSerie;
+      }
+      const minPeriodosDiaNecessarios = Math.ceil(maxCargaTurmaNoTurno / 5);
+      if (minPeriodosDiaNecessarios > (Number(periodosAjustados[tLow]) || 5)) {
+        periodosAjustados[tLow] = minPeriodosDiaNecessarios;
       }
     }
 
@@ -121,10 +121,11 @@ export default function SetupRapidoBnccPage() {
       const { data } = await api.post("/api/horarios-assinatura/setup-rapido-bncc", {
         ano_letivo: anoLetivo,
         turnos,
-        periodos_por_turno: periodos,
+        periodos_por_turno: periodosAjustados,
         series_turmas: series,
         disciplinas: discsAtivas,
         professores: profs,
+        auto_modular: gerarVagasAuto || profs.length > 0,
       });
       setResultado(data?.resumo || {});
     } catch (err) {

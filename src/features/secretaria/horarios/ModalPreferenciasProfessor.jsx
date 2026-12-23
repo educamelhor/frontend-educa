@@ -10,6 +10,7 @@
 // ============================================================================
 
 import React, { useEffect, useMemo, useState } from "react";
+import CleanIntInput from "../../../components/ui/CleanIntInput";
 import PriorityOrderGroup, { orderToWeightsGeneric } from "./PriorityOrderGroup.jsx";
 
 // Helpers ---------------------------------------------------------------
@@ -597,9 +598,14 @@ export default function ModalPreferenciasProfessor({ open, onClose, professor, t
                   <div className="grid md:grid-cols-2 gap-4">
                     <div className="flex items-center gap-3">
                       <label className="text-sm text-gray-700">Máx. entradas na mesma turma/dia:</label>
-                      <input type="number" min={1} max={10} value={form.max_slots_mesma_turma_dia}
-                        onChange={(e) => setField("max_slots_mesma_turma_dia", Number(e.target.value || 0))}
-                        className="w-20 border rounded px-2 py-1" />
+                      <CleanIntInput
+                        min={1}
+                        max={10}
+                        fallback={2}
+                        value={form.max_slots_mesma_turma_dia}
+                        onChangeValue={(num) => setField("max_slots_mesma_turma_dia", num)}
+                        className="w-20 border rounded px-2 py-1 text-center font-bold"
+                      />
                     </div>
                     <div className="flex items-center gap-3">
                       <label className="text-sm text-gray-700 font-medium">
@@ -753,9 +759,14 @@ export default function ModalPreferenciasProfessor({ open, onClose, professor, t
                   <div className="flex items-center gap-3">
                     <input type="range" min={0} max={10} value={grupoESequencia}
                       onChange={(e) => setGrupoESequencia(Number(e.target.value))} className="flex-1" />
-                    <input type="number" min={0} max={10} value={grupoESequencia}
-                      onChange={(e) => setGrupoESequencia(Math.max(0, Math.min(10, Number(e.target.value)||0)))}
-                      className="w-16 border rounded px-2 py-1 text-sm" />
+                    <CleanIntInput
+                      min={0}
+                      max={10}
+                      fallback={0}
+                      value={grupoESequencia}
+                      onChangeValue={(num) => setGrupoESequencia(num)}
+                      className="w-16 border rounded px-2 py-1 text-sm text-center font-bold"
+                    />
                   </div>
                 </div>
 

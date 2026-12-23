@@ -8,6 +8,7 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../../services/api";
+import CleanIntInput from "../../components/ui/CleanIntInput";
 
 const DISCIPLINAS_PADRAO_BNCC = [
   { codigo_canonico: "LGG_LP", nome: "Língua Portuguesa", abreviatura: "PORT", carga_fund1: 5, carga_fund2: 5, carga_medio: 4, ativa: true },
@@ -231,15 +232,15 @@ export default function SetupRapidoBnccPage() {
                       {ativo && (
                         <div className="mt-2 flex items-center justify-between text-xs text-slate-600">
                           <span>Aulas/dia:</span>
-                          <input
-                            type="number"
+                          <CleanIntInput
                             min={3}
                             max={12}
+                            fallback={6}
                             value={periodos[t.id]}
-                            onChange={(e) =>
-                              setPeriodos({ ...periodos, [t.id]: Number(e.target.value) || 5 })
+                            onChangeValue={(num) =>
+                              setPeriodos({ ...periodos, [t.id]: num })
                             }
-                            className="w-16 px-2 py-1 rounded-lg border border-indigo-300 bg-white font-extrabold text-center text-indigo-800"
+                            className="w-16 px-2 py-1 rounded-lg border border-indigo-300 bg-white font-extrabold text-center text-indigo-800 outline-none focus:border-indigo-600"
                           />
                         </div>
                       )}
@@ -286,17 +287,17 @@ export default function SetupRapidoBnccPage() {
                     </div>
                     <div className="flex items-center gap-1.5">
                       <span className="text-[11px] text-slate-500">Qtd:</span>
-                      <input
-                        type="number"
+                      <CleanIntInput
                         min={0}
-                        max={15}
+                        max={20}
+                        fallback={0}
                         value={s.qtd_turmas}
-                        onChange={(e) => {
+                        onChangeValue={(num) => {
                           const next = [...series];
-                          next[idx] = { ...s, qtd_turmas: Math.max(0, Number(e.target.value) || 0) };
+                          next[idx] = { ...s, qtd_turmas: num };
                           setSeries(next);
                         }}
-                        className="w-14 px-2 py-1 rounded-xl border border-slate-300 bg-white text-center font-extrabold text-sm text-slate-900"
+                        className="w-14 px-2 py-1 rounded-xl border border-slate-300 bg-white text-center font-extrabold text-sm text-slate-900 outline-none focus:border-indigo-600"
                       />
                     </div>
                   </div>
@@ -341,18 +342,18 @@ export default function SetupRapidoBnccPage() {
                         <td className="p-2 text-center font-mono text-slate-500">{d.abreviatura}</td>
                         {["carga_fund2", "carga_medio"].map((campo) => (
                           <td key={campo} className="p-2 text-center">
-                            <input
-                              type="number"
+                            <CleanIntInput
                               min={0}
                               max={15}
+                              fallback={0}
                               disabled={!d.ativa}
                               value={d[campo]}
-                              onChange={(e) => {
+                              onChangeValue={(num) => {
                                 const next = [...disciplinas];
-                                next[idx] = { ...d, [campo]: Math.max(0, Number(e.target.value) || 0) };
+                                next[idx] = { ...d, [campo]: num };
                                 setDisciplinas(next);
                               }}
-                              className="w-14 px-1.5 py-1 border rounded-lg text-center font-bold"
+                              className="w-14 px-1.5 py-1 border rounded-lg text-center font-bold outline-none focus:border-indigo-600 disabled:opacity-45"
                             />
                           </td>
                         ))}

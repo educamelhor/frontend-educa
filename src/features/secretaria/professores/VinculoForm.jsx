@@ -17,6 +17,7 @@ import {
   PlusCircleIcon,
 } from "@heroicons/react/24/solid";
 import api from "../../../services/api";
+import CleanIntInput from "../../../components/ui/CleanIntInput";
 
 const norm = (v) => String(v ?? "").trim().toUpperCase();
 
@@ -282,11 +283,12 @@ export default function VinculoForm({ open, onClose, onSalvar, professor, anoLet
             <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700 ml-1">
               <AcademicCapIcon className="w-4 h-4 text-emerald-600" /> Carga horária semanal (aulas)
             </label>
-            <input
-              type="number"
-              min={0} max={40}
+            <CleanIntInput
+              min={0}
+              max={40}
+              fallback={0}
               value={form.aulas}
-              onChange={e => setForm(p => ({ ...p, aulas: Number(e.target.value) }))}
+              onChangeValue={(num) => setForm((p) => ({ ...p, aulas: num }))}
               className="w-full px-3 border outline-none h-11 rounded-xl shadow-sm border-gray-200 focus:ring-2 focus:ring-emerald-500 font-bold text-center text-emerald-700"
             />
             {erros.aulas && <p className="text-red-500 text-xs mt-1 ml-1 italic">{erros.aulas}</p>}

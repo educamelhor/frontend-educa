@@ -10,6 +10,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import api from "../../services/api";
+import CleanIntInput from "../../components/ui/CleanIntInput";
 
 function formatBRL(v) {
   return Number(v || 0).toLocaleString("pt-BR", {
@@ -797,12 +798,14 @@ export default function PlataformaFaturamentoHorariosTab() {
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-500 block">Máx. Turmas</span>
-                    <input
-                      type="number"
+                    <CleanIntInput
+                      min={1}
+                      max={500}
+                      fallback={12}
                       value={p.max_turmas}
-                      onChange={(e) => {
+                      onChangeValue={(num) => {
                         const next = [...planosEdit];
-                        next[idx] = { ...p, max_turmas: Number(e.target.value) };
+                        next[idx] = { ...p, max_turmas: num };
                         setPlanosEdit(next);
                       }}
                       className="w-full px-2 py-1.5 border rounded-lg font-bold bg-white"
@@ -810,13 +813,14 @@ export default function PlataformaFaturamentoHorariosTab() {
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-500 block">Âncora Riscada (R$)</span>
-                    <input
-                      type="number"
-                      step="0.01"
+                    <CleanIntInput
+                      min={0}
+                      max={99999}
+                      fallback={0}
                       value={p.valor_ancora}
-                      onChange={(e) => {
+                      onChangeValue={(num) => {
                         const next = [...planosEdit];
-                        next[idx] = { ...p, valor_ancora: Number(e.target.value) };
+                        next[idx] = { ...p, valor_ancora: num };
                         setPlanosEdit(next);
                       }}
                       className="w-full px-2 py-1.5 border rounded-lg font-bold text-slate-600 bg-white"
@@ -824,13 +828,14 @@ export default function PlataformaFaturamentoHorariosTab() {
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-500 block">Valor Anual (R$)</span>
-                    <input
-                      type="number"
-                      step="0.01"
+                    <CleanIntInput
+                      min={0}
+                      max={99999}
+                      fallback={0}
                       value={p.valor_anual}
-                      onChange={(e) => {
+                      onChangeValue={(num) => {
                         const next = [...planosEdit];
-                        next[idx] = { ...p, valor_anual: Number(e.target.value) };
+                        next[idx] = { ...p, valor_anual: num };
                         setPlanosEdit(next);
                       }}
                       className="w-full px-2 py-1.5 border rounded-lg font-extrabold text-emerald-700 bg-white"

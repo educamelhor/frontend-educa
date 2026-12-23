@@ -20,6 +20,7 @@ import {
   ChevronRightIcon,
 } from "@heroicons/react/24/solid";
 import api from "../../../services/api";
+import CleanIntInput from "../../../components/ui/CleanIntInput";
 
 // ─────────────────────────────────────────────────────────────
 // Util
@@ -511,8 +512,15 @@ export default function ProfessorForm({ open, onClose, onSubmit, onActivate, pro
                   <label className="flex items-center gap-1.5 text-xs font-semibold text-gray-700 ml-1">
                     <AcademicCapIcon className="w-3.5 h-3.5 text-blue-600" /> Aulas Semanais
                   </label>
-                  <input type="number" name="aulas" min={0} max={40} value={form.aulas} onChange={handleChange}
-                    className="w-full px-3 border outline-none h-10 rounded-xl shadow-sm border-gray-200 focus:ring-2 focus:ring-blue-500 transition-all font-bold text-center text-blue-700 bg-white" />
+                  <CleanIntInput
+                    name="aulas"
+                    min={0}
+                    max={40}
+                    fallback={0}
+                    value={form.aulas}
+                    onChangeValue={(num) => setForm((p) => ({ ...p, aulas: num }))}
+                    className="w-full px-3 border outline-none h-10 rounded-xl shadow-sm border-gray-200 focus:ring-2 focus:ring-blue-500 transition-all font-bold text-center text-blue-700 bg-white"
+                  />
                   {erros.aulas && <p className="text-red-500 text-xs mt-1 ml-1 font-medium italic">{erros.aulas}</p>}
                 </div>
               </div>

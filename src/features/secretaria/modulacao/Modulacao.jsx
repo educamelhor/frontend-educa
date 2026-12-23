@@ -23,6 +23,7 @@ import {
   CheckIcon,
 } from "@heroicons/react/24/outline";
 import ModalDiagnosticoInsumos from "./ModalDiagnosticoInsumos"; // ← modal pronto
+import CleanIntInput from "../../../components/ui/CleanIntInput";
 
 // ============================================================================
 // Utils
@@ -2236,12 +2237,12 @@ export default function Modulacao() {
                     </option>
                   ))}
                 </select>
-                <input
-                  type="number"
+                <CleanIntInput
                   min={1}
                   max={40}
+                  fallback={16}
                   value={vagaAulas}
-                  onChange={(e) => setVagaAulas(Number(e.target.value) || 0)}
+                  onChangeValue={(num) => setVagaAulas(num)}
                   className="px-2 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs font-bold text-center text-indigo-800 w-16 outline-none"
                   title="Carga semanal de aulas no turno"
                 />

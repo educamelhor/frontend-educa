@@ -13,6 +13,7 @@ import {
   ArrowPathIcon,
 } from "@heroicons/react/24/solid";
 import api from "../../../services/api";
+import CleanIntInput from "../../../components/ui/CleanIntInput";
 
 const LETRAS_ALFABETO = Array.from({ length: 26 }, (_, i) =>
   String.fromCharCode(65 + i)
@@ -852,24 +853,12 @@ export default function TurmaForm({
                           >
                             <MinusIcon className="w-4 h-4" />
                           </button>
-                          <input
-                            type="number"
+                          <CleanIntInput
                             min={1}
                             max={maxPermitidoPelaLetra}
+                            fallback={1}
                             value={quantidadeLote}
-                            onChange={(e) => {
-                              const raw = e.target.value;
-                              if (raw === "") {
-                                setQuantidadeLote("");
-                                return;
-                              }
-                              const num = parseInt(raw, 10);
-                              if (!Number.isNaN(num)) {
-                                setQuantidadeLote(
-                                  Math.max(1, Math.min(maxPermitidoPelaLetra, num))
-                                );
-                              }
-                            }}
+                            onChangeValue={(num) => setQuantidadeLote(num)}
                             className="w-full h-10 px-3 rounded-xl border border-indigo-300 bg-white text-center text-sm font-extrabold text-indigo-950 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100 outline-none"
                           />
                           <button

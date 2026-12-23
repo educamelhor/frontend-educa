@@ -1,12 +1,14 @@
 // src/features/plataforma/PlataformaFaturamentoHorariosTab.jsx
 // ============================================================================
-// EDUCA.MELHOR — Aba Executiva CEO: Assinaturas Anuais Educa Horários (Escolas)
-// - KPIs de ARR, MRR Equivalente, Receita Liquidada, Escolas Pagantes vs Trial
-// - Edição em Tempo Real das Faixas de Turmas (P, M, G, Rede)
-// - Concessão de Cortesia CEO, Baixa Manual Auditada e Upgrade 1-Clique p/ ERP Completo
+// EDUCA.MELHOR — Radar Comercial B2B & Assinaturas Anuais Educa Horários (CEO)
+// - KPIs de ARR, Receita Caixa, Pagantes, Trial 7d, Leads Quentes e Trials Expirados
+// - Radar de Conversão: Contato Direto do Diretor (WhatsApp + E-mail), Termômetro
+//   de Uso (Cadastrou → Setup Feito → Grade Gerada), Prazo dos 7 dias e Ações 1-Clique
+// - Abordagem Consultiva no WhatsApp contextualizada por estágio do funil
+// - Cupom de Fechamento PIX (% customizado por escola), +3d Trial Blindado e Cortesia
 // ============================================================================
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import api from "../../services/api";
 
 function formatBRL(v) {
@@ -16,14 +18,80 @@ function formatBRL(v) {
   });
 }
 
+function normalizarTelefoneE164BR(raw) {
+  const digitos = String(raw || "").replace(/\D/g, "");
+  if (!digitos) return "";
+  if (digitos.startsWith("55") && digitos.length >= 12 && digitos.length <= 13) {
+    return digitos;
+  }
+  if (digitos.length === 10 || digitos.length === 11) {
+    return `55${digitos}`;
+  }
+  return digitos.length >= 10 ? `55${digitos}` : "";
+}
+
+function formatarTelefoneBR(raw) {
+  let d = String(raw || "").replace(/\D/g, "");
+  if (d.startsWith("55") && d.length >= 12) d = d.slice(2);
+  if (d.length === 11) {
+    return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+  }
+  if (d.length === 10) {
+    return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  }
+  return raw || "Não informado";
+}
+
+function montarLinkWhatsAppLead(esc) {
+  const e164 = normalizarTelefoneE164BR(esc.diretor_telefone);
+  if (!e164) return null;
+
+  const primeiroNome = String(esc.diretor_nome || "")
+    .trim()
+    .split(/\s+/)[0] || "Gestor(a)";
+  const nomeEscola = esc.apelido || esc.nome || "sua escola";
+  const qtdTurmas = Number(esc.qtd_turmas || 0);
+  const qtdAulas = Number(esc.qtd_aulas_alocadas || 0);
+  const descPct = Number(esc.desconto_percentual_custom || 0);
+  const trialExpirado = Boolean(Number(esc.trial_expirado));
+  const temFaturaPendente = Number(esc.faturas_pendentes || 0) > 0;
+
+  let mensagem = "";
+
+  if (temFaturaPendente) {
+    mensagem = `Olá, ${primeiroNome}! Tudo bem? Aqui é da equipe do Educa Horários em Brasília. Vi que a ${nomeEscola} já emitiu a cobrança da Licença Anual. Ficou alguma dúvida na Proposta Comercial ou no pagamento para já liberarmos todas as impressões oficiais A4 e Excel da escola?`;
+  } else if (trialExpirado) {
+    mensagem = `Olá, ${primeiroNome}! Tudo bem? Aqui é da direção do Educa Horários (Brasília/DF). Vi que o período de avaliação da ${nomeEscola} encerrou. Quer que eu reabra seu acesso por mais 3 dias ou te envie uma condição especial de lançamento para fecharmos o horário de 2027?`;
+  } else if (qtdAulas > 0) {
+    const trechoDesconto =
+      descPct > 0
+        ? ` Já deixei inclusive uma condição especial de -${descPct}% liberada no painel de vocês.`
+        : "";
+    mensagem = `Olá, ${primeiroNome}! Tudo bem? Aqui é da direção do Educa Horários em Brasília. Vi que a ${nomeEscola} já gerou a grade de ${qtdTurmas || "suas"} turmas no sistema! Ficou alguma dúvida em janelas de professores ou eletivas, ou posso te ajudar a ativar a Licença Anual para desbloquear todas as turmas e os PDFs oficiais A4?${trechoDesconto}`;
+  } else if (qtdTurmas > 0) {
+    mensagem = `Olá, ${primeiroNome}! Tudo bem? Aqui é da equipe do Educa Horários (Brasília/DF). Vi que você já estruturou ${qtdTurmas} turmas da ${nomeEscola} no nosso sistema! Quer uma ajuda rápida de 5 minutos para rodar o gerador em 100% sem janelas?`;
+  } else {
+    mensagem = `Olá, ${primeiroNome}! Tudo bem? Aqui é da equipe do Educa Horários em Brasília. Vi que você criou o ambiente gratuito da ${nomeEscola}. Quer ajuda rápida de 5 minutos para montar as turmas no Setup Rápido (mesmo sem CPF dos professores) e já ver o horário 100% pronto na tela?`;
+  }
+
+  return `https://wa.me/${e164}?text=${encodeURIComponent(mensagem)}`;
+}
+
 export default function PlataformaFaturamentoHorariosTab() {
   const [dados, setDados] = useState(null);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState(null);
+  const [busca, setBusca] = useState("");
+  const [filtroRadar, setFiltroRadar] = useState("TODOS"); // TODOS | QUENTES | TRIAL_ATIVO | TRIAL_EXPIRADO | FATURA_PENDENTE | PAGANTES
   const [modalPlanos, setModalPlanos] = useState(false);
   const [planosEdit, setPlanosEdit] = useState([]);
   const [badgeEdit, setBadgeEdit] = useState("");
   const [salvando, setSalvando] = useState(false);
+
+  const notificar = useCallback((texto, tipo = "ok") => {
+    setMsg({ tipo, texto });
+    setTimeout(() => setMsg(null), 6500);
+  }, []);
 
   const carregar = useCallback(async () => {
     setLoading(true);
@@ -31,11 +99,14 @@ export default function PlataformaFaturamentoHorariosTab() {
       const { data } = await api.get("/api/plataforma/faturamento/horarios-resumo");
       setDados(data);
     } catch (err) {
-      setMsg({ tipo: "erro", texto: err?.response?.data?.message || "Erro ao carregar assinaturas de horários." });
+      notificar(
+        err?.response?.data?.message || "Erro ao carregar radar comercial e assinaturas de horários.",
+        "erro"
+      );
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [notificar]);
 
   useEffect(() => {
     carregar();
@@ -56,20 +127,67 @@ export default function PlataformaFaturamentoHorariosTab() {
         lote_fundador_badge: badgeEdit,
         planos: planosEdit,
       });
-      setMsg({ tipo: "ok", texto: data?.message || "Planos atualizados!" });
+      notificar(data?.message || "Planos atualizados!");
       setModalPlanos(false);
       carregar();
     } catch (err) {
-      setMsg({ tipo: "erro", texto: err?.response?.data?.message || "Erro ao salvar planos." });
+      notificar(err?.response?.data?.message || "Erro ao salvar planos.", "erro");
     } finally {
       setSalvando(false);
+    }
+  };
+
+  const aplicarDescontoFechamento = async (esc) => {
+    const atual = Number(esc.desconto_percentual_custom || 0);
+    const entrada = window.prompt(
+      `Desconto comercial de fechamento para "${esc.nome}" (0 a 50%).\n\n` +
+        `Porte sugerido: ${esc.plano_sugerido_nome} (${formatBRL(esc.valor_sugerido_anual)}/ano).\n` +
+        `Digite 0 para remover desconto ou ex.: 10 para conceder 10% OFF no PIX/Checkout da escola:`,
+      String(atual || 10)
+    );
+    if (entrada === null) return;
+    const pct = Number(String(entrada).replace(",", ".").trim());
+    if (Number.isNaN(pct) || pct < 0 || pct > 50) {
+      notificar("Informe um número válido entre 0 e 50.", "erro");
+      return;
+    }
+    try {
+      const { data } = await api.post(
+        `/api/plataforma/faturamento/horarios-escolas/${esc.escola_id}/desconto`,
+        { desconto_percentual: pct }
+      );
+      notificar(data?.message || "Desconto atualizado!");
+      carregar();
+    } catch (err) {
+      notificar(err?.response?.data?.message || "Erro ao aplicar desconto.", "erro");
+    }
+  };
+
+  const estenderTrialBlindado = async (esc) => {
+    if (
+      !window.confirm(
+        `Prorrogar por +3 dias a Degustação Blindada de "${esc.nome}"?\n\n` +
+          `(O diretor poderá continuar gerando e testando a grade, mantendo 100% do bloqueio de PDFs oficiais e Excel até pagar).`
+      )
+    ) {
+      return;
+    }
+    try {
+      const { data } = await api.post(
+        `/api/plataforma/faturamento/horarios-escolas/${esc.escola_id}/estender-trial`,
+        { dias: 3 }
+      );
+      notificar(data?.message || "Prazo de teste prorrogado por +3 dias!");
+      carregar();
+    } catch (err) {
+      notificar(err?.response?.data?.message || "Erro ao prorrogar prazo de teste.", "erro");
     }
   };
 
   const toggleCortesia = async (esc) => {
     const ativar = !Number(esc.cortesia_ceo);
     const motivo = window.prompt(
-      ativar ? `Motivo da cortesia para ${esc.nome}:` : `Confirmar remoção da cortesia de ${esc.nome}?`,
+      ativar ? `Motivo da cortesia integral para ${esc.nome}:` : `Confirmar remoção da cortesia de ${esc.nome}?`,
       "Parceria Institucional CEO"
     );
     if (motivo === null) return;
@@ -78,10 +196,10 @@ export default function PlataformaFaturamentoHorariosTab() {
         `/api/plataforma/faturamento/horarios-escolas/${esc.escola_id}/cortesia`,
         { ativo: ativar, motivo }
       );
-      setMsg({ tipo: "ok", texto: data?.message });
+      notificar(data?.message || "Cortesia atualizada.");
       carregar();
     } catch (err) {
-      setMsg({ tipo: "erro", texto: err?.response?.data?.message || "Erro ao alterar cortesia." });
+      notificar(err?.response?.data?.message || "Erro ao alterar cortesia.", "erro");
     }
   };
 
@@ -97,10 +215,10 @@ export default function PlataformaFaturamentoHorariosTab() {
       const { data } = await api.post(
         `/api/plataforma/faturamento/horarios-escolas/${esc.escola_id}/upgrade-erp`
       );
-      setMsg({ tipo: "ok", texto: data?.message });
+      notificar(data?.message || "Upgrade concluído!");
       carregar();
     } catch (err) {
-      setMsg({ tipo: "erro", texto: err?.response?.data?.message || "Erro no upgrade." });
+      notificar(err?.response?.data?.message || "Erro no upgrade.", "erro");
     }
   };
 
@@ -112,15 +230,89 @@ export default function PlataformaFaturamentoHorariosTab() {
         `/api/plataforma/faturamento/horarios-faturas/${fat.id}/confirmar-baixa`,
         { motivo }
       );
-      setMsg({ tipo: "ok", texto: data?.message });
+      notificar(data?.message || "Fatura baixada!");
       carregar();
     } catch (err) {
-      setMsg({ tipo: "erro", texto: err?.response?.data?.message || "Erro na baixa manual." });
+      notificar(err?.response?.data?.message || "Erro na baixa manual.", "erro");
     }
   };
 
+  const copiarTexto = (texto, rotulo = "Copiado") => {
+    if (!texto) return;
+    navigator.clipboard?.writeText(String(texto)).then(() => {
+      notificar(`${rotulo}: ${texto}`);
+    });
+  };
+
+  const todasEscolas = useMemo(() => dados?.escolas || [], [dados]);
+
+  const contadoresFiltro = useMemo(() => {
+    const c = {
+      TODOS: todasEscolas.length,
+      QUENTES: 0,
+      TRIAL_ATIVO: 0,
+      TRIAL_EXPIRADO: 0,
+      FATURA_PENDENTE: 0,
+      PAGANTES: 0,
+    };
+    for (const e of todasEscolas) {
+      const isCortesia = Boolean(Number(e.cortesia_ceo));
+      const isAtiva = e.status_assinatura === "ATIVA" || isCortesia;
+      const isExpirado = Boolean(Number(e.trial_expirado));
+      const temFaturaPend = Number(e.faturas_pendentes || 0) > 0;
+      const gerouGrade = Number(e.qtd_aulas_alocadas || 0) > 0;
+
+      if (isAtiva) {
+        c.PAGANTES++;
+      } else {
+        if (gerouGrade || temFaturaPend) c.QUENTES++;
+        if (isExpirado) c.TRIAL_EXPIRADO++;
+        else c.TRIAL_ATIVO++;
+      }
+      if (temFaturaPend) c.FATURA_PENDENTE++;
+    }
+    return c;
+  }, [todasEscolas]);
+
+  const escolasFiltradas = useMemo(() => {
+    const termo = String(busca || "").trim().toLowerCase();
+    return todasEscolas.filter((e) => {
+      const isCortesia = Boolean(Number(e.cortesia_ceo));
+      const isAtiva = e.status_assinatura === "ATIVA" || isCortesia;
+      const isExpirado = Boolean(Number(e.trial_expirado));
+      const temFaturaPend = Number(e.faturas_pendentes || 0) > 0;
+      const gerouGrade = Number(e.qtd_aulas_alocadas || 0) > 0;
+
+      if (filtroRadar === "QUENTES" && (isAtiva || (!gerouGrade && !temFaturaPend))) return false;
+      if (filtroRadar === "TRIAL_ATIVO" && (isAtiva || isExpirado)) return false;
+      if (filtroRadar === "TRIAL_EXPIRADO" && (isAtiva || !isExpirado)) return false;
+      if (filtroRadar === "FATURA_PENDENTE" && !temFaturaPend) return false;
+      if (filtroRadar === "PAGANTES" && !isAtiva) return false;
+
+      if (!termo) return true;
+      const alvo = [
+        e.nome,
+        e.apelido,
+        e.cnpj,
+        e.cidade,
+        e.estado,
+        e.diretor_nome,
+        e.diretor_email,
+        e.diretor_telefone,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return alvo.includes(termo);
+    });
+  }, [todasEscolas, filtroRadar, busca]);
+
   if (loading) {
-    return <div className="p-8 text-center text-slate-500 font-semibold">Carregando assinaturas do Educa Horários…</div>;
+    return (
+      <div className="p-8 text-center text-slate-500 font-semibold">
+        Carregando Radar Comercial &amp; Assinaturas do Educa Horários…
+      </div>
+    );
   }
 
   const kpis = dados?.kpis || {};
@@ -128,134 +320,382 @@ export default function PlataformaFaturamentoHorariosTab() {
 
   return (
     <div className="space-y-6">
+      {/* Cabeçalho Executivo */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-extrabold text-slate-900">
-            Educa Horários — Assinaturas Anuais Diretas por Escola
+            Radar Comercial de Leads &amp; Assinaturas — Educa Horários
           </h2>
           <p className="text-xs text-slate-600">
-            Concorrência direta com o Urânia: auto-cadastro de Diretores, Trial na tela e anuidade por Faixa de Turmas via Asaas.
+            Monitore em tempo real quem criou conta em <strong>/horarios</strong>, quem já rodou o gerador na tela e aborde o Diretor no WhatsApp em 1 clique.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={abrirModalPlanos}
-          className="px-4 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-extrabold shadow-sm cursor-pointer"
-        >
-          ⚙️ Editar Faixas Anuais de Turmas
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={carregar}
+            className="px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-extrabold shadow-sm cursor-pointer"
+          >
+            🔄 Atualizar Radar
+          </button>
+          <button
+            type="button"
+            onClick={abrirModalPlanos}
+            className="px-4 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-extrabold shadow-sm cursor-pointer"
+          >
+            ⚙️ Editar Faixas Anuais de Preço
+          </button>
+        </div>
       </div>
 
       {msg && (
         <div
           className={`p-3.5 rounded-xl border text-xs font-bold ${
-            msg.tipo === "erro" ? "bg-red-50 border-red-200 text-red-700" : "bg-emerald-50 border-emerald-200 text-emerald-800"
+            msg.tipo === "erro"
+              ? "bg-red-50 border-red-200 text-red-700"
+              : "bg-emerald-50 border-emerald-200 text-emerald-800"
           }`}
         >
           {msg.texto}
         </div>
       )}
 
-      {/* KPIs */}
-      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* 6 KPIs Executivos e de Funil */}
+      <div className="grid sm:grid-cols-2 lg:grid-cols-6 gap-3">
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-          <div className="text-xs font-bold text-slate-500 uppercase">ARR Ativo (Horários)</div>
-          <div className="text-2xl font-extrabold text-emerald-700 mt-1">{formatBRL(kpis.arr_ativo)}</div>
+          <div className="text-[11px] font-bold text-slate-500 uppercase">ARR Ativo</div>
+          <div className="text-xl font-extrabold text-emerald-700 mt-1">{formatBRL(kpis.arr_ativo)}</div>
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-          <div className="text-xs font-bold text-slate-500 uppercase">Receita Liquidada Caixa</div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">{formatBRL(kpis.receita_liquidada)}</div>
+          <div className="text-[11px] font-bold text-slate-500 uppercase">Caixa Liquidado</div>
+          <div className="text-xl font-extrabold text-slate-900 mt-1">{formatBRL(kpis.receita_liquidada)}</div>
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-          <div className="text-xs font-bold text-slate-500 uppercase">Escolas Pagantes Ativas</div>
-          <div className="text-2xl font-extrabold text-indigo-700 mt-1">{kpis.escolas_pagantes || 0}</div>
+          <div className="text-[11px] font-bold text-slate-500 uppercase">Escolas Pagantes</div>
+          <div className="text-xl font-extrabold text-indigo-700 mt-1">{kpis.escolas_pagantes || 0}</div>
+        </div>
+        <div className="bg-amber-50/70 p-4 rounded-2xl border border-amber-200 shadow-sm">
+          <div className="text-[11px] font-extrabold text-amber-800 uppercase">🔥 Leads Quentes</div>
+          <div className="text-xl font-extrabold text-amber-700 mt-1">{kpis.leads_quentes || 0}</div>
+          <div className="text-[10px] text-amber-700/80">Já geraram grade / fatura</div>
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-          <div className="text-xs font-bold text-slate-500 uppercase">Escolas em Teste (Trial)</div>
-          <div className="text-2xl font-extrabold text-amber-600 mt-1">{kpis.escolas_trial || 0}</div>
+          <div className="text-[11px] font-bold text-slate-500 uppercase">Em Trial Ativo (7d)</div>
+          <div className="text-xl font-extrabold text-blue-700 mt-1">{kpis.escolas_trial || 0}</div>
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+          <div className="text-[11px] font-bold text-slate-500 uppercase">Trials Expirados</div>
+          <div className="text-xl font-extrabold text-rose-600 mt-1">{kpis.trials_expirados || 0}</div>
         </div>
       </div>
 
       {/* Faixas Vigentes */}
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {planos.map((p) => (
-          <div key={p.codigo} className="bg-white p-4 rounded-2xl border border-slate-200">
-            <div className="text-[11px] font-extrabold text-indigo-600 uppercase">
-              Até {p.max_turmas} turmas
+          <div key={p.codigo} className="bg-white p-4 rounded-2xl border border-slate-200 flex items-center justify-between">
+            <div>
+              <div className="text-[10px] font-extrabold text-indigo-600 uppercase">
+                {p.min_turmas} a {p.max_turmas} turmas
+              </div>
+              <div className="font-bold text-xs text-slate-900 mt-0.5">{p.nome_plano}</div>
             </div>
-            <div className="font-bold text-sm text-slate-900">{p.nome_plano}</div>
-            <div className="mt-2 text-lg font-extrabold text-emerald-700">
-              {formatBRL(p.valor_anual)}/ano
+            <div className="text-right">
+              {Number(p.valor_ancora) > Number(p.valor_anual) && (
+                <div className="text-[10px] text-slate-400 line-through">
+                  {formatBRL(p.valor_ancora)}
+                </div>
+              )}
+              <div className="text-base font-extrabold text-emerald-700">
+                {formatBRL(p.valor_anual)}
+                <span className="text-[10px] font-normal text-slate-500">/ano</span>
+              </div>
             </div>
           </div>
         ))}
       </div>
 
-      {/* Escolas Cadastradas no Educa Horários */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-        <h3 className="font-extrabold text-sm text-slate-900">
-          Escolas no Módulo Horários ({(dados?.escolas || []).length})
-        </h3>
-        {(dados?.escolas || []).length === 0 ? (
-          <p className="text-xs text-slate-400 italic">Nenhuma escola auto-cadastrada em modo Horários Standalone ainda.</p>
+      {/* RADAR COMERCIAL DE ESCOLAS & LEADS */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <h3 className="font-extrabold text-base text-slate-900">
+              Radar de Conversão Escolar ({escolasFiltradas.length} de {todasEscolas.length})
+            </h3>
+            <p className="text-xs text-slate-500">
+              Dica comercial: aborde leads que acabaram de gerar grade em até 15 minutos — a taxa de fechamento triplica enquanto o diretor está com o horário aberto.
+            </p>
+          </div>
+          <input
+            type="text"
+            value={busca}
+            onChange={(e) => setBusca(e.target.value)}
+            placeholder="🔍 Buscar escola, diretor, WhatsApp, e-mail ou cidade..."
+            className="w-full lg:w-80 px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-medium focus:border-indigo-600 outline-none"
+          />
+        </div>
+
+        {/* Pílulas de Filtro Rápido */}
+        <div className="flex flex-wrap items-center gap-2">
+          {[
+            { id: "TODOS", label: `Todos (${contadoresFiltro.TODOS})` },
+            { id: "QUENTES", label: `🔥 Quentes • Geraram Grade (${contadoresFiltro.QUENTES})` },
+            { id: "TRIAL_ATIVO", label: `⏳ Em Trial 7d (${contadoresFiltro.TRIAL_ATIVO})` },
+            { id: "TRIAL_EXPIRADO", label: `⌛ Trial Expirado (${contadoresFiltro.TRIAL_EXPIRADO})` },
+            { id: "FATURA_PENDENTE", label: `💳 Fatura Pendente (${contadoresFiltro.FATURA_PENDENTE})` },
+            { id: "PAGANTES", label: `✅ Pagantes / Cortesia (${contadoresFiltro.PAGANTES})` },
+          ].map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setFiltroRadar(f.id)}
+              className={`px-3 py-1.5 rounded-full text-xs font-extrabold border transition cursor-pointer ${
+                filtroRadar === f.id
+                  ? "bg-indigo-700 text-white border-indigo-700 shadow-sm"
+                  : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
+        {escolasFiltradas.length === 0 ? (
+          <p className="text-xs text-slate-400 italic py-6 text-center">
+            Nenhuma escola encontrada para o filtro selecionado.
+          </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-xs border-collapse">
+            <table className="w-full text-xs border-collapse min-w-[980px]">
               <thead>
-                <tr className="bg-slate-100 text-slate-700">
-                  <th className="p-2.5 text-left">Escola</th>
-                  <th className="p-2.5 text-center">Rede / UF</th>
-                  <th className="p-2.5 text-center">Turmas</th>
-                  <th className="p-2.5 text-center">Status Assinatura</th>
-                  <th className="p-2.5 text-right">Ações CEO</th>
+                <tr className="bg-slate-100 text-slate-700 border-b border-slate-200">
+                  <th className="p-3 text-left">Escola &amp; Rede</th>
+                  <th className="p-3 text-left">Gestor (Contato Direto)</th>
+                  <th className="p-3 text-center">Termômetro de Uso</th>
+                  <th className="p-3 text-center">Porte &amp; Janela Trial</th>
+                  <th className="p-3 text-right">Ações Comerciais (1 Clique)</th>
                 </tr>
               </thead>
-              <tbody>
-                {dados.escolas.map((esc) => (
-                  <tr key={esc.escola_id} className="border-b border-slate-100">
-                    <td className="p-2.5 font-bold text-slate-900">
-                      {esc.nome}
-                      <span className="block text-[10px] font-normal text-slate-500">
-                        Modo: {esc.modo_contratacao}
-                      </span>
-                    </td>
-                    <td className="p-2.5 text-center uppercase text-slate-600">
-                      {esc.origem} • {esc.cidade}/{esc.estado}
-                    </td>
-                    <td className="p-2.5 text-center font-extrabold">{esc.qtd_turmas || 0}</td>
-                    <td className="p-2.5 text-center">
-                      <span
-                        className={`px-2 py-0.5 rounded-full font-extrabold text-[10px] ${
-                          Number(esc.cortesia_ceo)
-                            ? "bg-purple-100 text-purple-800"
-                            : esc.status_assinatura === "ATIVA"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-amber-100 text-amber-800"
-                        }`}
-                      >
-                        {Number(esc.cortesia_ceo) ? "CORTESIA CEO" : esc.status_assinatura}
-                      </span>
-                    </td>
-                    <td className="p-2.5 text-right space-x-1.5">
-                      <button
-                        type="button"
-                        onClick={() => toggleCortesia(esc)}
-                        className="px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-800 font-bold cursor-pointer"
-                      >
-                        {Number(esc.cortesia_ceo) ? "Remover Cortesia" : "Dar Cortesia"}
-                      </button>
-                      {esc.modo_contratacao === "HORARIOS_STANDALONE" && (
-                        <button
-                          type="button"
-                          onClick={() => promoverParaErp(esc)}
-                          className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-bold cursor-pointer"
-                        >
-                          Upgrade ERP ↗
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+              <tbody className="divide-y divide-slate-100">
+                {escolasFiltradas.map((esc) => {
+                  const linkWhats = montarLinkWhatsAppLead(esc);
+                  const isCortesia = Boolean(Number(esc.cortesia_ceo));
+                  const isPagante = esc.status_assinatura === "ATIVA" && !isCortesia;
+                  const isExpirado = Boolean(Number(esc.trial_expirado));
+                  const descPct = Number(esc.desconto_percentual_custom || 0);
+                  const qtdAulas = Number(esc.qtd_aulas_alocadas || 0);
+                  const qtdTurmas = Number(esc.qtd_turmas || 0);
+                  const qtdProfs = Number(esc.qtd_professores || 0);
+                  const diasRest = esc.dias_restantes_trial;
+
+                  return (
+                    <tr key={esc.escola_id} className="hover:bg-slate-50/80 transition">
+                      {/* 1. Escola & Rede */}
+                      <td className="p-3 align-top">
+                        <div className="font-extrabold text-slate-900">{esc.nome}</div>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase ${
+                              String(esc.origem).toLowerCase() === "publica"
+                                ? "bg-sky-100 text-sky-800"
+                                : "bg-indigo-100 text-indigo-800"
+                            }`}
+                          >
+                            {esc.origem || "particular"}
+                          </span>
+                          <span className="text-[11px] text-slate-600 font-semibold">
+                            {esc.cidade || "—"}/{esc.estado || "DF"}
+                          </span>
+                        </div>
+                        {esc.criado_em && (
+                          <div className="text-[10px] text-slate-400 mt-1">
+                            Cadastro: {esc.criado_em}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* 2. Gestor (Nome + WhatsApp + E-mail) */}
+                      <td className="p-3 align-top space-y-1">
+                        <div className="font-bold text-slate-900">
+                          {esc.diretor_nome || "Gestor não identificado"}
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-emerald-700">
+                          <span>📱 {formatarTelefoneBR(esc.diretor_telefone)}</span>
+                          {esc.diretor_telefone && (
+                            <button
+                              type="button"
+                              onClick={() => copiarTexto(esc.diretor_telefone, "Telefone copiado")}
+                              className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold cursor-pointer"
+                            >
+                              Copiar
+                            </button>
+                          )}
+                        </div>
+                        {esc.diretor_email && (
+                          <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                            <span className="truncate max-w-[190px]">{esc.diretor_email}</span>
+                            <button
+                              type="button"
+                              onClick={() => copiarTexto(esc.diretor_email, "E-mail copiado")}
+                              className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold cursor-pointer"
+                            >
+                              Copiar
+                            </button>
+                          </div>
+                        )}
+                      </td>
+
+                      {/* 3. Termômetro de Uso no Produto */}
+                      <td className="p-3 align-top text-center space-y-1">
+                        {qtdAulas > 0 ? (
+                          <span className="inline-block px-2.5 py-1 rounded-full bg-amber-100 border border-amber-300 text-amber-900 font-extrabold text-[10px]">
+                            🔥 GRADE GERADA ({qtdAulas} aulas)
+                          </span>
+                        ) : qtdTurmas > 0 ? (
+                          <span className="inline-block px-2.5 py-1 rounded-full bg-blue-100 text-blue-800 font-extrabold text-[10px]">
+                            ⚙️ SETUP FEITO
+                          </span>
+                        ) : (
+                          <span className="inline-block px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 font-bold text-[10px]">
+                            🆕 SÓ CADASTROU
+                          </span>
+                        )}
+                        <div className="text-[11px] text-slate-600 font-semibold">
+                          <strong>{qtdTurmas}</strong> turmas • <strong>{qtdProfs}</strong> profs
+                        </div>
+                        {Number(esc.faturas_pendentes || 0) > 0 && (
+                          <div className="text-[10px] font-extrabold text-indigo-700">
+                            💳 Emitiu Fatura / Checkout
+                          </div>
+                        )}
+                      </td>
+
+                      {/* 4. Porte, Preço Sugerido & Janela Trial */}
+                      <td className="p-3 align-top text-center space-y-1">
+                        <div>
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full font-extrabold text-[10px] ${
+                              isCortesia
+                                ? "bg-purple-100 text-purple-800"
+                                : isPagante
+                                ? "bg-emerald-100 text-emerald-800"
+                                : isExpirado
+                                ? "bg-rose-100 text-rose-800"
+                                : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
+                            {isCortesia
+                              ? "CORTESIA CEO"
+                              : isPagante
+                              ? "LICENÇA ATIVA"
+                              : isExpirado
+                              ? "TRIAL EXPIRADO"
+                              : esc.status_assinatura}
+                          </span>
+                        </div>
+
+                        <div className="text-[11px] font-bold text-slate-800">
+                          {esc.plano_sugerido_codigo} •{" "}
+                          {descPct > 0 ? (
+                            <>
+                              <span className="line-through text-slate-400 mr-1">
+                                {formatBRL(esc.valor_sugerido_anual)}
+                              </span>
+                              <span className="text-emerald-700 font-extrabold">
+                                {formatBRL(esc.valor_liquido_sugerido)}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="text-emerald-700 font-extrabold">
+                              {formatBRL(esc.valor_sugerido_anual)}
+                            </span>
+                          )}
+                        </div>
+
+                        {descPct > 0 && (
+                          <div>
+                            <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">
+                              🏷️ Cupom CEO: -{descPct}%
+                            </span>
+                          </div>
+                        )}
+
+                        {!isCortesia && !isPagante && diasRest !== null && diasRest !== undefined && (
+                          <div
+                            className={`text-[10px] font-extrabold ${
+                              isExpirado || Number(diasRest) <= 1 ? "text-rose-600" : "text-slate-500"
+                            }`}
+                          >
+                            {isExpirado
+                              ? "⌛ Expirou (bloqueado)"
+                              : Number(diasRest) === 0
+                              ? "🚨 Vence hoje!"
+                              : `⏳ Faltam ${diasRest} dia(s)`}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* 5. Ações Comerciais 1-Clique */}
+                      <td className="p-3 align-top text-right">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          {linkWhats ? (
+                            <a
+                              href={linkWhats}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[11px] shadow-sm transition"
+                            >
+                              💬 Abordar WhatsApp
+                            </a>
+                          ) : (
+                            <span
+                              title="Escola sem telefone cadastrado"
+                              className="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-400 font-bold text-[11px]"
+                            >
+                              Sem WhatsApp
+                            </span>
+                          )}
+
+                          {!isPagante && !isCortesia && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => aplicarDescontoFechamento(esc)}
+                                className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-extrabold text-[11px] cursor-pointer"
+                              >
+                                🏷️ {descPct > 0 ? `-${descPct}%` : "Desconto %"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => estenderTrialBlindado(esc)}
+                                className="px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 font-bold text-[11px] cursor-pointer"
+                              >
+                                +3d Trial
+                              </button>
+                            </>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => toggleCortesia(esc)}
+                            className="px-2.5 py-1.5 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-800 font-bold text-[11px] cursor-pointer"
+                          >
+                            {isCortesia ? "Tirar Cortesia" : "Cortesia"}
+                          </button>
+
+                          {esc.modo_contratacao === "HORARIOS_STANDALONE" && (
+                            <button
+                              type="button"
+                              onClick={() => promoverParaErp(esc)}
+                              className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-bold text-[11px] cursor-pointer"
+                            >
+                              Upgrade ERP ↗
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -270,13 +710,37 @@ export default function PlataformaFaturamentoHorariosTab() {
         ) : (
           <div className="space-y-2">
             {dados.faturas.map((f) => (
-              <div key={f.id} className="p-3 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div
+                key={f.id}
+                className="p-3 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
                 <div>
                   <strong>#{f.id} — {f.escola_nome}</strong> ({f.nome_plano}) •{" "}
                   <span className="text-emerald-700 font-extrabold">{formatBRL(f.valor_total)}</span>
+                  {f.sacado_nome && (
+                    <span className="text-slate-500 ml-2">• Sacado: {f.sacado_nome}</span>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="font-extrabold">{f.status}</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      f.status === "PAGO"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-amber-100 text-amber-800"
+                    }`}
+                  >
+                    {f.status}
+                  </span>
+                  {f.invoice_url && (
+                    <a
+                      href={f.invoice_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-indigo-700 font-bold underline"
+                    >
+                      Link Fatura
+                    </a>
+                  )}
                   {f.status !== "PAGO" && (
                     <button
                       type="button"
@@ -293,12 +757,12 @@ export default function PlataformaFaturamentoHorariosTab() {
         )}
       </div>
 
-      {/* Modal Edição das Faixas Anuais */}
+      {/* Modal Edição das Faixas Anuais (com Âncora Riscada + Valor Anual) */}
       {modalPlanos && (
         <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={salvarPlanos}
-            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl p-6 space-y-4"
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl p-6 space-y-4"
           >
             <h3 className="text-lg font-extrabold text-slate-900">
               Editar Faixas Anuais do Educa Horários
@@ -312,19 +776,25 @@ export default function PlataformaFaturamentoHorariosTab() {
                 className="w-full px-3 py-2 border rounded-xl text-xs font-bold"
               />
             </div>
-            <div className="space-y-2 max-h-80 overflow-y-auto">
+            <div className="space-y-2 max-h-96 overflow-y-auto">
               {planosEdit.map((p, idx) => (
-                <div key={p.codigo} className="grid grid-cols-4 gap-2 items-center bg-slate-50 p-3 rounded-xl border text-xs">
-                  <input
-                    type="text"
-                    value={p.nome_plano}
-                    onChange={(e) => {
-                      const next = [...planosEdit];
-                      next[idx] = { ...p, nome_plano: e.target.value };
-                      setPlanosEdit(next);
-                    }}
-                    className="col-span-2 px-2 py-1.5 border rounded-lg font-bold bg-white"
-                  />
+                <div
+                  key={p.codigo}
+                  className="grid sm:grid-cols-5 gap-2 items-center bg-slate-50 p-3 rounded-xl border text-xs"
+                >
+                  <div className="sm:col-span-2">
+                    <span className="text-[10px] text-slate-500 block">Nome do Plano</span>
+                    <input
+                      type="text"
+                      value={p.nome_plano}
+                      onChange={(e) => {
+                        const next = [...planosEdit];
+                        next[idx] = { ...p, nome_plano: e.target.value };
+                        setPlanosEdit(next);
+                      }}
+                      className="w-full px-2 py-1.5 border rounded-lg font-bold bg-white"
+                    />
+                  </div>
                   <div>
                     <span className="text-[10px] text-slate-500 block">Máx. Turmas</span>
                     <input
@@ -335,7 +805,21 @@ export default function PlataformaFaturamentoHorariosTab() {
                         next[idx] = { ...p, max_turmas: Number(e.target.value) };
                         setPlanosEdit(next);
                       }}
-                      className="w-full px-2 py-1 border rounded-lg font-bold bg-white"
+                      className="w-full px-2 py-1.5 border rounded-lg font-bold bg-white"
+                    />
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-slate-500 block">Âncora Riscada (R$)</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={p.valor_ancora}
+                      onChange={(e) => {
+                        const next = [...planosEdit];
+                        next[idx] = { ...p, valor_ancora: Number(e.target.value) };
+                        setPlanosEdit(next);
+                      }}
+                      className="w-full px-2 py-1.5 border rounded-lg font-bold text-slate-600 bg-white"
                     />
                   </div>
                   <div>
@@ -349,7 +833,7 @@ export default function PlataformaFaturamentoHorariosTab() {
                         next[idx] = { ...p, valor_anual: Number(e.target.value) };
                         setPlanosEdit(next);
                       }}
-                      className="w-full px-2 py-1 border rounded-lg font-extrabold text-emerald-700 bg-white"
+                      className="w-full px-2 py-1.5 border rounded-lg font-extrabold text-emerald-700 bg-white"
                     />
                   </div>
                 </div>

@@ -172,11 +172,26 @@ export default function HorariosAssinaturaPage() {
     );
     doc.text(linhasObjeto, 15, 100);
 
+    const descPctProposta = Math.min(
+      Math.max(Number(dados?.assinatura?.desconto_percentual_custom || 0), 0),
+      90
+    );
+    const valorLiquidoProposta = Math.max(
+      5,
+      Number((Number(plano.valor_anual || 0) * (1 - descPctProposta / 100)).toFixed(2))
+    );
+
     doc.setFillColor(241, 245, 249);
     doc.roundedRect(15, 126, 180, 26, 3, 3, "F");
     doc.setFont("helvetica", "bold");
     doc.setFontSize(12);
-    doc.text(`INVESTIMENTO TOTAL ANUAL (12 MESES): ${formatBRL(plano.valor_anual)}`, 20, 138);
+    doc.text(
+      descPctProposta > 0
+        ? `INVESTIMENTO TOTAL ANUAL (12 MESES): ${formatBRL(valorLiquidoProposta)} (Desconto Especial -${descPctProposta}%)`
+        : `INVESTIMENTO TOTAL ANUAL (12 MESES): ${formatBRL(plano.valor_anual)}`,
+      20,
+      138
+    );
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9.5);
     doc.text("Formas de Pagamento: PIX Instantâneo, Cartão de Crédito/Corporativo ou Boleto Bancário Registrado FEBRABAN.", 20, 146);
@@ -199,6 +214,10 @@ export default function HorariosAssinaturaPage() {
   const planos = dados?.precificacao?.planos || [];
   const qtdTurmas = Number(dados?.qtd_turmas_ativas || 0);
   const liberado = Boolean(dados?.liberado_publicar_exportar);
+  const descontoCustomPct = Math.min(
+    Math.max(Number(dados?.assinatura?.desconto_percentual_custom || 0), 0),
+    90
+  );
 
   return (
     <div className="p-6 bg-slate-50 min-h-screen">
@@ -255,15 +274,28 @@ export default function HorariosAssinaturaPage() {
             <h2 className="text-lg font-extrabold text-slate-900">
               Escolha o Porte da Licença Anual (12 Meses)
             </h2>
-            <span className="text-xs font-extrabold text-indigo-700 bg-indigo-50 px-3 py-1 rounded-full">
-              {dados?.precificacao?.lote_fundador_badge || "SAFRA 2027"}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {descontoCustomPct > 0 && (
+                <span className="text-xs font-extrabold text-emerald-800 bg-emerald-100 border border-emerald-300 px-3 py-1 rounded-full">
+                  🏷️ CONDIÇÃO ESPECIAL LIBERADA: -{descontoCustomPct}% OFF
+                </span>
+              )}
+              <span className="text-xs font-extrabold text-indigo-700 bg-indigo-50 px-3 py-1 rounded-full">
+                {dados?.precificacao?.lote_fundador_badge || "SAFRA 2027"}
+              </span>
+            </div>
           </div>
 
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {planos.map((p) => {
               const bloqueadoPorPorte = qtdTurmas > p.max_turmas;
               const selecionado = planoEscolhido === p.codigo;
+              const valorExibido =
+                descontoCustomPct > 0
+                  ? Math.max(5, Number((Number(p.valor_anual || 0) * (1 - descontoCustomPct / 100)).toFixed(2)))
+                  : Number(p.valor_anual || 0);
+              const riscadoExibido =
+                descontoCustomPct > 0 ? Number(p.valor_anual || 0) : Number(p.valor_ancora || 0);
               return (
                 <button
                   key={p.codigo}
@@ -285,13 +317,13 @@ export default function HorariosAssinaturaPage() {
                     <div className="font-bold text-sm text-slate-900 mt-0.5">{p.nome_plano}</div>
                   </div>
                   <div className="mt-4">
-                    {p.valor_ancora > p.valor_anual && (
+                    {riscadoExibido > valorExibido && (
                       <div className="text-xs text-slate-400 line-through">
-                        {formatBRL(p.valor_ancora)}
+                        {formatBRL(riscadoExibido)}
                       </div>
                     )}
                     <div className="text-xl font-extrabold text-emerald-700">
-                      {formatBRL(p.valor_anual)}
+                      {formatBRL(valorExibido)}
                       <span className="text-xs font-normal text-slate-500">/ano</span>
                     </div>
                   </div>

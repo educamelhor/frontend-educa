@@ -37,6 +37,8 @@ export default function CadastroEscolaHorariosPage() {
   const [etapa, setEtapa] = useState("formulario"); // "formulario" | "otp"
   const [precificacao, setPrecificacao] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [reenviando, setReenviando] = useState(false);
+  const [avisoOtp, setAvisoOtp] = useState("");
   const [erro, setErro] = useState("");
   const [codigoOtp, setCodigoOtp] = useState("");
 
@@ -88,11 +90,30 @@ export default function CadastroEscolaHorariosPage() {
         ...form,
         device_fp,
       });
+      setAvisoOtp("");
       setEtapa("otp");
     } catch (err) {
       setErro(err?.response?.data?.message || "Erro ao iniciar cadastro da escola.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleReenviarOtp = async () => {
+    setErro("");
+    setAvisoOtp("");
+    setReenviando(true);
+    try {
+      const device_fp = await gerarDeviceFingerprintBrowser();
+      await api.post("/api/horarios-public/solicitar-cadastro", {
+        ...form,
+        device_fp,
+      });
+      setAvisoOtp("✅ Novo código de 6 dígitos enviado! Confira sua caixa de entrada e a pasta Spam.");
+    } catch (err) {
+      setErro(err?.response?.data?.message || "Não foi possível reenviar o código agora.");
+    } finally {
+      setReenviando(false);
     }
   };
 
@@ -451,6 +472,12 @@ export default function CadastroEscolaHorariosPage() {
                 </div>
               )}
 
+              {avisoOtp && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+                  {avisoOtp}
+                </div>
+              )}
+
               <input
                 type="text"
                 maxLength={6}
@@ -460,6 +487,17 @@ export default function CadastroEscolaHorariosPage() {
                 onChange={(e) => setCodigoOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
                 className="w-full text-center text-3xl tracking-[0.5em] font-extrabold py-4 rounded-2xl border-2 border-indigo-300 focus:border-indigo-600 outline-none"
               />
+
+              <div className="text-center">
+                <button
+                  type="button"
+                  disabled={reenviando || loading}
+                  onClick={handleReenviarOtp}
+                  className="text-xs font-extrabold text-indigo-700 hover:text-indigo-900 underline cursor-pointer disabled:opacity-50"
+                >
+                  {reenviando ? "Reenviando código..." : "🔁 Não recebeu? Reenviar código para este e-mail"}
+                </button>
+              </div>
 
               <div className="flex gap-3">
                 <button

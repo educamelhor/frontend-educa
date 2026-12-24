@@ -33,11 +33,13 @@ import {
   Lock,
   Microscope,
   Palette,
+  Printer,
   Search,
   ShieldCheck,
   Users,
 } from "lucide-react";
 import api from "../../../services/api";
+import useEscolaLogos from "../../../hooks/useEscolaLogos";
 import {
   AREAS_BNCC,
   DISCIPLINAS_VITRINE,
@@ -47,6 +49,7 @@ import {
   normalizarTexto,
 } from "./conteudosCatalogo";
 import ModalDossieCurricular from "./ModalDossieCurricular";
+import ModalImprimirConteudos from "./ModalImprimirConteudos";
 import "./ConteudosProgramaticos.css";
 
 const ICON_MAP = {
@@ -199,6 +202,8 @@ export default function ConteudosProgramaticos({ modoProfessor = false }) {
 }
 
 function ConteudosVitrinePage({ modoProfessor = false }) {
+  const { logoEsquerda, logoDireita } = useEscolaLogos();
+
   // Navegação guiada: Passo 1 (Disciplinas) -> Passo 2 (Séries) -> Passo 3 (Conteúdos)
   const [disciplinaAtiva, setDisciplinaAtiva] = useState(null);
   const [serieAtiva, setSerieAtiva] = useState(null);
@@ -232,8 +237,9 @@ function ConteudosVitrinePage({ modoProfessor = false }) {
   const [transvFiltro, setTransvFiltro] = useState("TODOS"); // "TODOS" | "AFRO" | "INDIGENA"
   const [buscaConteudo, setBuscaConteudo] = useState("");
 
-  // Modal Dossiê de Blindagem Curricular
+  // Modal Dossiê de Blindagem Curricular & Modal de Impressão
   const [dossieOpen, setDossieOpen] = useState(false);
+  const [imprimirOpen, setImprimirOpen] = useState(false);
 
   // 1) Carrega as 13 disciplinas oficiais do MySQL na abertura
   useEffect(() => {
@@ -543,7 +549,7 @@ function ConteudosVitrinePage({ modoProfessor = false }) {
           </nav>
         </header>
 
-        {/* ── Selo de Congelamento Curricular v3.0 + Dossiê Institucional ── */}
+        {/* ── Selo de Congelamento Curricular v3.0 + Impressão + Dossiê ── */}
         <div className="cpv-top-meta">
           <span className="cpv-freeze-badge">
             <Lock size={13} />
@@ -553,14 +559,24 @@ function ConteudosVitrinePage({ modoProfessor = false }) {
             {totaisCatalogo.disciplinas} disciplinas · {totaisCatalogo.capitulos} capítulos ·{" "}
             {totaisCatalogo.registros_bncc.toLocaleString("pt-BR")} habilidades BNCC
           </span>
-          <button
-            type="button"
-            className="cpv-dossie-btn"
-            onClick={() => setDossieOpen(true)}
-          >
-            <ShieldCheck size={15} />
-            <span>Dossiê de Blindagem Curricular</span>
-          </button>
+          <div className="cpv-top-meta-actions">
+            <button
+              type="button"
+              className="cpv-print-top-btn"
+              onClick={() => setImprimirOpen(true)}
+            >
+              <Printer size={15} />
+              <span>Imprimir / PDF</span>
+            </button>
+            <button
+              type="button"
+              className="cpv-dossie-btn"
+              onClick={() => setDossieOpen(true)}
+            >
+              <ShieldCheck size={15} />
+              <span>Dossiê de Blindagem Curricular</span>
+            </button>
+          </div>
         </div>
 
         {/* ════════════════════════════════════════════════════════════════
@@ -835,6 +851,14 @@ function ConteudosVitrinePage({ modoProfessor = false }) {
               </div>
 
               <div className="cpv-hero-actions">
+                <button
+                  type="button"
+                  className="cpv-glass-btn cpv-glass-btn-print"
+                  onClick={() => setImprimirOpen(true)}
+                >
+                  <Printer size={15} />
+                  <span>Imprimir</span>
+                </button>
                 <button
                   type="button"
                   className="cpv-glass-btn"
@@ -1226,6 +1250,20 @@ function ConteudosVitrinePage({ modoProfessor = false }) {
       </div>
 
       <ModalDossieCurricular open={dossieOpen} onClose={() => setDossieOpen(false)} />
+
+      <ModalImprimirConteudos
+        open={imprimirOpen}
+        onClose={() => setImprimirOpen(false)}
+        disciplinas={disciplinasOficiais}
+        disciplinaContexto={disciplinaAtiva}
+        serieContexto={serieAtiva}
+        bimestreContexto={bimestreFiltro}
+        buscarEstruturaOficial={(params) =>
+          getCurriculoOficial("estrutura", params, modoProfessor)
+        }
+        logoEsquerda={logoEsquerda}
+        logoDireita={logoDireita}
+      />
     </div>
   );
 }

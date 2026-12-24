@@ -1,8 +1,8 @@
 // src/features/professores/conteudos/Conteudos.jsx
-// Reutiliza a Vitrine Guiada de Conteúdos Curriculares para o perfil Professor.
+// Vitrine do Catálogo Curricular Oficial Congelado v3.0 para Professores (somente leitura).
 import React from "react";
 import ConteudosProgramaticos from "../../pedagogico/conteudos/ConteudosProgramaticos";
 
 export default function Conteudos() {
-  return <ConteudosProgramaticos />;
+  return <ConteudosProgramaticos modoProfessor={true} />;
 }

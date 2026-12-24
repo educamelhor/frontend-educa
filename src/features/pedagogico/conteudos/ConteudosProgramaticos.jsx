@@ -1,10 +1,11 @@
 // src/features/pedagogico/conteudos/ConteudosProgramaticos.jsx
 // ============================================================================
-// EDUCA.MELHOR — Vitrine Guiada de Conteúdos Curriculares
-// Experiência progressiva em 3 passos, sem fadiga visual:
-//   1) Disciplinas (cards estilo vitrine/badge com cores e bordas distintas)
-//   2) Ano / Série (organizados por etapa: Fundamental II e Ensino Médio)
-//   3) Conteúdos Curriculares (filtráveis por período e palavra-chave)
+// EDUCA.MELHOR — Vitrine Curricular Oficial Congelada v3.0
+// Experiência guiada em 3 etapas, modo 100% consulta limpa, zero fadiga visual:
+//   Passo 1: 13 Disciplinas Oficiais BNCC (cards estilo vitrine/badge Netflix)
+//   Passo 2: Ano / Série (Fundamental Anos Finais 6º–9º | Ensino Médio 1ª–3ª)
+//   Passo 3: Capítulos, Tópicos/Subtópicos, Códigos BNCC, Descritores SAEB/ENEM,
+//            Transversalidade Afro/Indígena (Leis 10.639/03 e 11.645/08) e Matriz BNCC
 // ============================================================================
 
 import React, { useEffect, useMemo, useState } from "react";
@@ -12,6 +13,8 @@ import {
   ArrowLeft,
   ArrowRight,
   Atom,
+  Award,
+  BookMarked,
   Bookmark,
   BookOpen,
   Brain,
@@ -27,21 +30,23 @@ import {
   Landmark,
   Languages,
   Layers,
+  Lock,
   Microscope,
   Palette,
   Search,
+  ShieldCheck,
   Users,
 } from "lucide-react";
 import api from "../../../services/api";
 import {
   AREAS_BNCC,
-  CONTEUDOS_CURRICULARES,
   DISCIPLINAS_VITRINE,
   ETAPAS_CATALOGO,
   getSeriesPorDisciplina,
-  normalizarRegistroApi,
+  mesclarDisciplinasApiComVisual,
   normalizarTexto,
 } from "./conteudosCatalogo";
+import ModalDossieCurricular from "./ModalDossieCurricular";
 import "./ConteudosProgramaticos.css";
 
 const ICON_MAP = {
@@ -65,6 +70,32 @@ function DisciplinaIcon({ name, size = 22, strokeWidth = 2 }) {
   return <IconComp size={size} strokeWidth={strokeWidth} />;
 }
 
+/**
+ * Executa GET no namespace oficial (`/conteudos/oficial/...`) com fallback
+ * transparente para o espelho docente (`/conteudos/professor/oficial/...`)
+ * quando o usuário autenticado é professor sem permissão admin RBAC.
+ */
+async function getCurriculoOficial(subpath, params = {}, preferProfessor = false) {
+  const primaria = preferProfessor
+    ? `/conteudos/professor/oficial/${subpath}`
+    : `/conteudos/oficial/${subpath}`;
+  const secundaria = preferProfessor
+    ? `/conteudos/oficial/${subpath}`
+    : `/conteudos/professor/oficial/${subpath}`;
+
+  try {
+    const { data } = await api.get(primaria, { params });
+    return data;
+  } catch (err) {
+    const status = err?.response?.status;
+    if (status === 403 || status === 404) {
+      const { data } = await api.get(secundaria, { params });
+      return data;
+    }
+    throw err;
+  }
+}
+
 // ── Error Boundary para blindagem de renderização ───────────────────────────
 class VitrineErrorBoundary extends React.Component {
   constructor(props) {
@@ -85,7 +116,10 @@ class VitrineErrorBoundary extends React.Component {
       return (
         <div className="cpv-root">
           <div className="cpv-container">
-            <div className="cpv-empty-card" style={{ "--accent-soft": "#eff6ff", "--accent-text": "#1d4ed8" }}>
+            <div
+              className="cpv-empty-card"
+              style={{ "--accent-soft": "#eff6ff", "--accent-text": "#1d4ed8" }}
+            >
               <div className="cpv-empty-icon">
                 <BookOpen size={30} />
               </div>
@@ -111,175 +145,264 @@ class VitrineErrorBoundary extends React.Component {
   }
 }
 
-export default function ConteudosProgramaticos() {
+export default function ConteudosProgramaticos({ modoProfessor = false }) {
   return (
     <VitrineErrorBoundary>
-      <ConteudosVitrinePage />
+      <ConteudosVitrinePage modoProfessor={modoProfessor} />
     </VitrineErrorBoundary>
   );
 }
 
-function ConteudosVitrinePage() {
-  // Navegação guiada: null -> Passo 1 | disciplina -> Passo 2 | disciplina + serie -> Passo 3
+function ConteudosVitrinePage({ modoProfessor = false }) {
+  // Navegação guiada: Passo 1 (Disciplinas) -> Passo 2 (Séries) -> Passo 3 (Conteúdos)
   const [disciplinaAtiva, setDisciplinaAtiva] = useState(null);
   const [serieAtiva, setSerieAtiva] = useState(null);
 
-  // Filtros leves do Passo 1 (Disciplinas)
+  // Catálogo oficial vindo do MySQL
+  const [disciplinasOficiais, setDisciplinasOficiais] = useState(DISCIPLINAS_VITRINE);
+  const [totaisCatalogo, setTotaisCatalogo] = useState({
+    disciplinas: 13,
+    volumes: 272,
+    capitulos: 549,
+    topicos: 1113,
+    subtopicos: 1521,
+    registros_bncc: 1115,
+  });
+
+  // Passo 1 — filtros leves
   const [areaFiltro, setAreaFiltro] = useState("TODAS");
   const [etapaFiltro, setEtapaFiltro] = useState("TODAS");
   const [buscaDisciplina, setBuscaDisciplina] = useState("");
 
-  // Filtros leves do Passo 3 (Conteúdos)
-  const [periodoFiltro, setPeriodoFiltro] = useState("TODOS");
+  // Passo 3 — conteúdo da série selecionada
+  const [abaConteudo, setAbaConteudo] = useState("capitulos"); // "capitulos" | "bncc"
+  const [capitulos, setCapitulos] = useState([]);
+  const [loadingCapitulos, setLoadingCapitulos] = useState(false);
+  const [erroCapitulos, setErroCapitulos] = useState("");
+
+  const [bnccRegistros, setBnccRegistros] = useState([]);
+  const [loadingBncc, setLoadingBncc] = useState(false);
+
+  const [bimestreFiltro, setBimestreFiltro] = useState("TODOS");
+  const [transvFiltro, setTransvFiltro] = useState("TODOS"); // "TODOS" | "AFRO" | "INDIGENA"
   const [buscaConteudo, setBuscaConteudo] = useState("");
 
-  // Hidratação silenciosa opcional de conteúdos existentes no backend
-  const [apiIndex, setApiIndex] = useState({});
-  const [carregandoApi, setCarregandoApi] = useState(false);
+  // Modal Dossiê de Blindagem Curricular
+  const [dossieOpen, setDossieOpen] = useState(false);
 
+  // 1) Carrega as 13 disciplinas oficiais do MySQL na abertura
   useEffect(() => {
     let ativo = true;
-    const hidratarConteudosExistentes = async () => {
+    const carregarDisciplinas = async () => {
       try {
-        setCarregandoApi(true);
-        const { data } = await api.get("/conteudos/admin/lista");
-        if (!ativo || !data?.ok || !Array.isArray(data.registros)) return;
-
-        const mapa = {};
-        for (const reg of data.registros) {
-          const item = normalizarRegistroApi(reg);
-          if (!item) continue;
-          const chave = `${item.disciplinaCodigo}::${item.serieId}`;
-          if (!mapa[chave]) mapa[chave] = [];
-          mapa[chave].push(item);
+        const data = await getCurriculoOficial("disciplinas", {}, modoProfessor);
+        if (!ativo || !data?.ok) return;
+        if (Array.isArray(data.disciplinas) && data.disciplinas.length > 0) {
+          setDisciplinasOficiais(mesclarDisciplinasApiComVisual(data.disciplinas));
         }
-        setApiIndex(mapa);
+        if (data.totais) {
+          setTotaisCatalogo(data.totais);
+        }
       } catch {
-        // Vitrine funciona de forma autônoma mesmo sem dados na API ou sem permissão admin
-      } finally {
-        if (ativo) setCarregandoApi(false);
+        // Mantém fallback visual local das 13 disciplinas canônicas
       }
     };
-
-    hidratarConteudosExistentes();
+    carregarDisciplinas();
     return () => {
       ativo = false;
     };
-  }, []);
+  }, [modoProfessor]);
 
-  // Índice unificado (Catálogo curado + registros da escola)
-  const getConteudosPara = (disciplinaCodigo, serieId) => {
-    const chave = `${disciplinaCodigo}::${serieId}`;
-    const estaticos = Array.isArray(CONTEUDOS_CURRICULARES[chave])
-      ? CONTEUDOS_CURRICULARES[chave]
-      : [];
-    const daApi = Array.isArray(apiIndex[chave]) ? apiIndex[chave] : [];
-    return [...estaticos, ...daApi];
-  };
+  // 2) Ao escolher (Disciplina × Série), busca os capítulos oficiais no MySQL
+  useEffect(() => {
+    if (!disciplinaAtiva || !serieAtiva) {
+      setCapitulos([]);
+      setBnccRegistros([]);
+      setErroCapitulos("");
+      return;
+    }
+
+    let ativo = true;
+    const carregarEstrutura = async () => {
+      try {
+        setLoadingCapitulos(true);
+        setErroCapitulos("");
+        const data = await getCurriculoOficial(
+          "estrutura",
+          {
+            slug: disciplinaAtiva.slug,
+            serie: serieAtiva.codigo,
+          },
+          modoProfessor
+        );
+        if (!ativo) return;
+        setCapitulos(Array.isArray(data?.capitulos) ? data.capitulos : []);
+      } catch {
+        if (!ativo) return;
+        setCapitulos([]);
+        setErroCapitulos("Não foi possível consultar o catálogo oficial no momento.");
+      } finally {
+        if (ativo) setLoadingCapitulos(false);
+      }
+    };
+
+    carregarEstrutura();
+    return () => {
+      ativo = false;
+    };
+  }, [disciplinaAtiva, serieAtiva, modoProfessor]);
+
+  // 3) Carrega a Matriz BNCC (12 colunas) quando o usuário abre a aba BNCC
+  useEffect(() => {
+    if (abaConteudo !== "bncc" || !disciplinaAtiva || !serieAtiva) return;
+
+    let ativo = true;
+    const carregarBncc = async () => {
+      try {
+        setLoadingBncc(true);
+        const data = await getCurriculoOficial(
+          "bncc",
+          {
+            slug: disciplinaAtiva.slug,
+            serie: serieAtiva.codigo,
+          },
+          modoProfessor
+        );
+        if (!ativo) return;
+        setBnccRegistros(Array.isArray(data?.registros) ? data.registros : []);
+      } catch {
+        if (!ativo) return;
+        setBnccRegistros([]);
+      } finally {
+        if (ativo) setLoadingBncc(false);
+      }
+    };
+
+    carregarBncc();
+    return () => {
+      ativo = false;
+    };
+  }, [abaConteudo, disciplinaAtiva, serieAtiva, modoProfessor]);
 
   // Disciplinas filtradas no Passo 1
   const disciplinasVisiveis = useMemo(() => {
     const q = normalizarTexto(buscaDisciplina);
-    return DISCIPLINAS_VITRINE.filter((disc) => {
+    return disciplinasOficiais.filter((disc) => {
       if (areaFiltro !== "TODAS" && disc.area !== areaFiltro) return false;
-      if (etapaFiltro !== "TODAS" && !disc.etapas.includes(etapaFiltro)) return false;
+      if (etapaFiltro !== "TODAS") {
+        const seriesSet = disc.series || [];
+        const temEF = seriesSet.some((s) => s.endsWith("ano"));
+        const temEM = seriesSet.some((s) => s.endsWith("em"));
+        if (etapaFiltro === "EF" && !temEF) return false;
+        if (etapaFiltro === "EM" && !temEM) return false;
+      }
       if (q) {
-        const alvo = normalizarTexto(`${disc.nome} ${disc.areaLabel} ${disc.tagline} ${disc.abreviatura}`);
+        const alvo = normalizarTexto(
+          `${disc.nome} ${disc.areaLabel} ${disc.tagline} ${disc.abreviatura}`
+        );
         if (!alvo.includes(q)) return false;
       }
       return true;
     });
-  }, [areaFiltro, etapaFiltro, buscaDisciplina]);
+  }, [disciplinasOficiais, areaFiltro, etapaFiltro, buscaDisciplina]);
 
-  // Séries disponíveis para a disciplina selecionada (Passo 2 & troca rápida do Passo 3)
+  // Séries da disciplina selecionada
   const seriesDisponiveis = useMemo(
     () => getSeriesPorDisciplina(disciplinaAtiva),
     [disciplinaAtiva]
   );
 
   const seriesFundII = useMemo(
-    () => seriesDisponiveis.filter((s) => s.etapa === "FUND_II"),
+    () => seriesDisponiveis.filter((s) => s.etapa === "EF"),
     [seriesDisponiveis]
   );
 
   const seriesMedio = useMemo(
-    () => seriesDisponiveis.filter((s) => s.etapa === "MEDIO"),
+    () => seriesDisponiveis.filter((s) => s.etapa === "EM"),
     [seriesDisponiveis]
   );
 
-  // Conteúdos do par (Disciplina × Série) no Passo 3
-  const conteudosDaSerie = useMemo(() => {
-    if (!disciplinaAtiva || !serieAtiva) return [];
-    return getConteudosPara(disciplinaAtiva.codigo, serieAtiva.id);
-  }, [disciplinaAtiva, serieAtiva, apiIndex]);
+  // Bimestres disponíveis nos capítulos da série
+  const bimestresDisponiveis = useMemo(() => {
+    const set = new Set(capitulos.map((c) => Number(c.bimestre)).filter(Boolean));
+    return Array.from(set).sort((a, b) => a - b);
+  }, [capitulos]);
 
-  // Períodos únicos presentes nos conteúdos carregados (agnóstico: bimestre, semestre, módulo...)
-  const periodosDisponiveis = useMemo(() => {
-    const vistos = new Map();
-    for (const item of conteudosDaSerie) {
-      const label = item.periodo || "Geral";
-      if (!vistos.has(label)) {
-        vistos.set(label, Number(item.periodoOrdem) || 99);
-      }
-    }
-    return Array.from(vistos.entries())
-      .sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]))
-      .map(([label]) => label);
-  }, [conteudosDaSerie]);
-
-  // Conteúdos filtrados e agrupados por período
-  const gruposPorPeriodo = useMemo(() => {
+  // Capítulos filtrados e agrupados por bimestre/volume
+  const gruposBimestre = useMemo(() => {
     const q = normalizarTexto(buscaConteudo);
-    const filtrados = conteudosDaSerie.filter((item) => {
-      if (periodoFiltro !== "TODOS" && (item.periodo || "Geral") !== periodoFiltro) {
+
+    const filtrados = capitulos.filter((cap) => {
+      if (bimestreFiltro !== "TODOS" && Number(cap.bimestre) !== Number(bimestreFiltro)) {
         return false;
       }
+      if (transvFiltro === "AFRO" && !cap.transversalidade_afro) return false;
+      if (transvFiltro === "INDIGENA" && !cap.transversalidade_indigena) return false;
+
       if (q) {
-        const textoTopicos = (item.topicos || [])
-          .map((t) => `${t.titulo} ${(t.subitens || []).join(" ")}`)
-          .join(" ");
-        const alvo = normalizarTexto(
-          `${item.unidadeTematica} ${item.titulo} ${(item.habilidades || []).join(" ")} ${textoTopicos} ${item.descricao || ""}`
+        const blob = normalizarTexto(
+          [
+            cap.titulo,
+            cap.volume_titulo,
+            ...(cap.codigos_bncc || []),
+            ...(cap.descritores_saeb_enem || []),
+            ...(cap.topicos || []).flatMap((t) => [
+              t.codigo,
+              t.texto,
+              ...(t.subtopicos || []).map((s) => `${s.codigo} ${s.texto}`),
+            ]),
+          ].join(" ")
         );
-        if (!alvo.includes(q)) return false;
+        if (!blob.includes(q)) return false;
       }
       return true;
     });
 
     const grupos = new Map();
-    for (const item of filtrados) {
-      const p = item.periodo || "Geral";
-      if (!grupos.has(p)) {
-        grupos.set(p, {
-          periodo: p,
-          ordem: Number(item.periodoOrdem) || 99,
-          itens: [],
+    for (const cap of filtrados) {
+      const b = Number(cap.bimestre) || 1;
+      if (!grupos.has(b)) {
+        grupos.set(b, {
+          bimestre: b,
+          volumeTitulo: cap.volume_titulo || `${b}º Bimestre`,
+          capitulos: [],
         });
       }
-      grupos.get(p).itens.push(item);
+      grupos.get(b).capitulos.push(cap);
     }
 
-    return Array.from(grupos.values()).sort(
-      (a, b) => a.ordem - b.ordem || a.periodo.localeCompare(b.periodo)
-    );
-  }, [conteudosDaSerie, periodoFiltro, buscaConteudo]);
+    return Array.from(grupos.values()).sort((a, b) => a.bimestre - b.bimestre);
+  }, [capitulos, bimestreFiltro, transvFiltro, buscaConteudo]);
 
-  // Ações de navegação com rolagem suave
-  const rolarTopo = () => {
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  };
+  // Registros BNCC filtrados pela busca
+  const bnccVisiveis = useMemo(() => {
+    const q = normalizarTexto(buscaConteudo);
+    if (!q) return bnccRegistros;
+    return bnccRegistros.filter((b) =>
+      normalizarTexto(
+        `${b.codigo} ${b.unidade_ou_competencia} ${b.objeto_conhecimento} ${b.descricao} ${b.descritores_saeb_enem || ""}`
+      ).includes(q)
+    );
+  }, [bnccRegistros, buscaConteudo]);
+
+  // Navegação suave
+  const rolarTopo = () => window.scrollTo({ top: 0, behavior: "smooth" });
 
   const selecionarDisciplina = (disc) => {
     setDisciplinaAtiva(disc);
     setSerieAtiva(null);
-    setPeriodoFiltro("TODOS");
+    setAbaConteudo("capitulos");
+    setBimestreFiltro("TODOS");
+    setTransvFiltro("TODOS");
     setBuscaConteudo("");
     rolarTopo();
   };
 
   const selecionarSerie = (serie) => {
     setSerieAtiva(serie);
-    setPeriodoFiltro("TODOS");
+    setAbaConteudo("capitulos");
+    setBimestreFiltro("TODOS");
+    setTransvFiltro("TODOS");
     setBuscaConteudo("");
     rolarTopo();
   };
@@ -287,21 +410,24 @@ function ConteudosVitrinePage() {
   const voltarParaDisciplinas = () => {
     setDisciplinaAtiva(null);
     setSerieAtiva(null);
-    setPeriodoFiltro("TODOS");
+    setAbaConteudo("capitulos");
+    setBimestreFiltro("TODOS");
+    setTransvFiltro("TODOS");
     setBuscaConteudo("");
     rolarTopo();
   };
 
   const voltarParaSeries = () => {
     setSerieAtiva(null);
-    setPeriodoFiltro("TODOS");
+    setAbaConteudo("capitulos");
+    setBimestreFiltro("TODOS");
+    setTransvFiltro("TODOS");
     setBuscaConteudo("");
     rolarTopo();
   };
 
   const passoAtual = !disciplinaAtiva ? 1 : !serieAtiva ? 2 : 3;
 
-  // Variáveis CSS dinâmicas do tema da disciplina selecionada
   const discThemeVars = disciplinaAtiva
     ? {
         "--hero-gradient": disciplinaAtiva.gradient,
@@ -326,9 +452,11 @@ function ConteudosVitrinePage() {
             <div>
               <h1 className="cpv-title">Conteúdos Curriculares</h1>
               <p className="cpv-subtitle">
-                {passoAtual === 1 && "Selecione uma disciplina para explorar os anos e séries disponíveis."}
+                {passoAtual === 1 &&
+                  "Catálogo oficial nacional (6º Ano EF à 3ª Série EM). Escolha uma disciplina."}
                 {passoAtual === 2 && `Escolha o ano ou série de ${disciplinaAtiva.nome}.`}
-                {passoAtual === 3 && `Vitrine curricular de ${disciplinaAtiva.nome} — ${serieAtiva.label}.`}
+                {passoAtual === 3 &&
+                  `Grade oficial de ${disciplinaAtiva.nome} — ${serieAtiva.label}.`}
               </p>
             </div>
           </div>
@@ -370,13 +498,37 @@ function ConteudosVitrinePage() {
           </nav>
         </header>
 
+        {/* ── Selo de Congelamento Curricular v3.0 + Dossiê Institucional ── */}
+        <div className="cpv-top-meta">
+          <span className="cpv-freeze-badge">
+            <Lock size={13} />
+            Grade Oficial BNCC Congelada v3.0
+          </span>
+          <span className="cpv-freeze-stats">
+            {totaisCatalogo.disciplinas} disciplinas · {totaisCatalogo.capitulos} capítulos ·{" "}
+            {totaisCatalogo.registros_bncc.toLocaleString("pt-BR")} habilidades BNCC
+          </span>
+          <button
+            type="button"
+            className="cpv-dossie-btn"
+            onClick={() => setDossieOpen(true)}
+          >
+            <ShieldCheck size={15} />
+            <span>Dossiê de Blindagem Curricular</span>
+          </button>
+        </div>
+
         {/* ════════════════════════════════════════════════════════════════
             PASSO 1 — VITRINE DE DISCIPLINAS (ESTILO NETFLIX / BADGE)
            ════════════════════════════════════════════════════════════════ */}
         {passoAtual === 1 && (
           <section key="stage-disciplinas" className="cpv-stage">
             <div className="cpv-toolbar">
-              <div className="cpv-area-pills" role="tablist" aria-label="Filtrar por área do conhecimento">
+              <div
+                className="cpv-area-pills"
+                role="tablist"
+                aria-label="Filtrar por área do conhecimento"
+              >
                 {AREAS_BNCC.map((area) => (
                   <button
                     key={area.id}
@@ -428,7 +580,7 @@ function ConteudosVitrinePage() {
                 </div>
                 <h2 className="cpv-empty-title">Nenhuma disciplina encontrada</h2>
                 <p className="cpv-empty-desc">
-                  Ajuste os filtros de área, etapa ou busca para visualizar novamente as disciplinas.
+                  Ajuste os filtros de área, etapa ou busca para visualizar as 13 disciplinas oficiais.
                 </p>
                 <div className="cpv-empty-actions">
                   <button
@@ -447,11 +599,12 @@ function ConteudosVitrinePage() {
             ) : (
               <div className="cpv-disc-grid">
                 {disciplinasVisiveis.map((disc) => {
-                  const temFundII = disc.etapas.includes("FUND_II");
-                  const temMedio = disc.etapas.includes("MEDIO");
+                  const seriesSet = disc.series || [];
+                  const temFundII = seriesSet.some((s) => s.endsWith("ano"));
+                  const temMedio = seriesSet.some((s) => s.endsWith("em"));
                   return (
                     <button
-                      key={disc.codigo}
+                      key={disc.slug}
                       type="button"
                       className="cpv-disc-card"
                       onClick={() => selecionarDisciplina(disc)}
@@ -477,6 +630,9 @@ function ConteudosVitrinePage() {
                         <div>
                           <h2 className="cpv-disc-name">{disc.nome}</h2>
                           <p className="cpv-disc-tagline">{disc.tagline}</p>
+                          <div className="cpv-disc-metrics">
+                            {disc.capitulos_total} capítulos · {disc.bncc_total} BNCC
+                          </div>
                         </div>
                       </div>
 
@@ -501,7 +657,7 @@ function ConteudosVitrinePage() {
             PASSO 2 — SELEÇÃO GUIADA DE ANO / SÉRIE
            ════════════════════════════════════════════════════════════════ */}
         {passoAtual === 2 && disciplinaAtiva && (
-          <section key={`stage-series-${disciplinaAtiva.codigo}`} className="cpv-stage">
+          <section key={`stage-series-${disciplinaAtiva.slug}`} className="cpv-stage">
             <div className="cpv-hero">
               <span className="cpv-hero-watermark" aria-hidden="true">
                 <DisciplinaIcon name={disciplinaAtiva.icon} size={150} strokeWidth={1.2} />
@@ -515,8 +671,7 @@ function ConteudosVitrinePage() {
                   <div className="cpv-hero-badges">
                     <span className="cpv-hero-pill">{disciplinaAtiva.areaLabel}</span>
                     <span className="cpv-hero-pill">
-                      {seriesDisponiveis.length}{" "}
-                      {seriesDisponiveis.length === 1 ? "série" : "séries"}
+                      {disciplinaAtiva.capitulos_total} capítulos · {disciplinaAtiva.bncc_total} BNCC
                     </span>
                   </div>
                   <h2 className="cpv-hero-title">{disciplinaAtiva.nome}</h2>
@@ -543,35 +698,28 @@ function ConteudosVitrinePage() {
                   <div className="cpv-etapa-line" />
                 </div>
                 <div className="cpv-series-grid">
-                  {seriesFundII.map((serie) => {
-                    const qtd = getConteudosPara(disciplinaAtiva.codigo, serie.id).length;
-                    return (
-                      <button
-                        key={serie.id}
-                        type="button"
-                        className="cpv-serie-card"
-                        onClick={() => selecionarSerie(serie)}
-                      >
-                        <div>
-                          <div className="cpv-serie-top">
-                            <div className="cpv-serie-medal">{serie.numero}</div>
-                            <span className={`cpv-serie-tag ${qtd > 0 ? "has-content" : ""}`}>
-                              {qtd > 0
-                                ? `${qtd} ${qtd === 1 ? "conteúdo" : "conteúdos"}`
-                                : serie.etapaCurta}
-                            </span>
-                          </div>
-                          <h3 className="cpv-serie-title">{serie.label}</h3>
-                          <p className="cpv-serie-desc">{serie.descricao}</p>
+                  {seriesFundII.map((serie) => (
+                    <button
+                      key={serie.codigo}
+                      type="button"
+                      className="cpv-serie-card"
+                      onClick={() => selecionarSerie(serie)}
+                    >
+                      <div>
+                        <div className="cpv-serie-top">
+                          <div className="cpv-serie-medal">{serie.numero}</div>
+                          <span className="cpv-serie-tag has-content">4 bimestres · BNCC</span>
                         </div>
+                        <h3 className="cpv-serie-title">{serie.label}</h3>
+                        <p className="cpv-serie-desc">{serie.descricao}</p>
+                      </div>
 
-                        <div className="cpv-serie-footer">
-                          <span>Ver conteúdos</span>
-                          <ArrowRight size={16} className="cpv-serie-arrow" />
-                        </div>
-                      </button>
-                    );
-                  })}
+                      <div className="cpv-serie-footer">
+                        <span>Abrir capítulos</span>
+                        <ArrowRight size={16} className="cpv-serie-arrow" />
+                      </div>
+                    </button>
+                  ))}
                 </div>
               </div>
             )}
@@ -583,35 +731,28 @@ function ConteudosVitrinePage() {
                   <div className="cpv-etapa-line" />
                 </div>
                 <div className="cpv-series-grid">
-                  {seriesMedio.map((serie) => {
-                    const qtd = getConteudosPara(disciplinaAtiva.codigo, serie.id).length;
-                    return (
-                      <button
-                        key={serie.id}
-                        type="button"
-                        className="cpv-serie-card"
-                        onClick={() => selecionarSerie(serie)}
-                      >
-                        <div>
-                          <div className="cpv-serie-top">
-                            <div className="cpv-serie-medal">{serie.numero}</div>
-                            <span className={`cpv-serie-tag ${qtd > 0 ? "has-content" : ""}`}>
-                              {qtd > 0
-                                ? `${qtd} ${qtd === 1 ? "conteúdo" : "conteúdos"}`
-                                : serie.etapaCurta}
-                            </span>
-                          </div>
-                          <h3 className="cpv-serie-title">{serie.label}</h3>
-                          <p className="cpv-serie-desc">{serie.descricao}</p>
+                  {seriesMedio.map((serie) => (
+                    <button
+                      key={serie.codigo}
+                      type="button"
+                      className="cpv-serie-card"
+                      onClick={() => selecionarSerie(serie)}
+                    >
+                      <div>
+                        <div className="cpv-serie-top">
+                          <div className="cpv-serie-medal">{serie.numero}</div>
+                          <span className="cpv-serie-tag has-content">4 bimestres · ENEM</span>
                         </div>
+                        <h3 className="cpv-serie-title">{serie.label}</h3>
+                        <p className="cpv-serie-desc">{serie.descricao}</p>
+                      </div>
 
-                        <div className="cpv-serie-footer">
-                          <span>Ver conteúdos</span>
-                          <ArrowRight size={16} className="cpv-serie-arrow" />
-                        </div>
-                      </button>
-                    );
-                  })}
+                      <div className="cpv-serie-footer">
+                        <span>Abrir capítulos</span>
+                        <ArrowRight size={16} className="cpv-serie-arrow" />
+                      </div>
+                    </button>
+                  ))}
                 </div>
               </div>
             )}
@@ -619,11 +760,11 @@ function ConteudosVitrinePage() {
         )}
 
         {/* ════════════════════════════════════════════════════════════════
-            PASSO 3 — VITRINE DE CONTEÚDOS (DISCIPLINA × ANO / SÉRIE)
+            PASSO 3 — VITRINE DE CONTEÚDOS OFICIAIS v3.0 (DISCIPLINA × SÉRIE)
            ════════════════════════════════════════════════════════════════ */}
         {passoAtual === 3 && disciplinaAtiva && serieAtiva && (
           <section
-            key={`stage-conteudos-${disciplinaAtiva.codigo}-${serieAtiva.id}`}
+            key={`stage-conteudos-${disciplinaAtiva.slug}-${serieAtiva.codigo}`}
             className="cpv-stage"
           >
             <div className="cpv-hero">
@@ -639,6 +780,7 @@ function ConteudosVitrinePage() {
                   <div className="cpv-hero-badges">
                     <span className="cpv-hero-pill">{disciplinaAtiva.areaLabel}</span>
                     <span className="cpv-hero-pill">{serieAtiva.etapaLabel}</span>
+                    <span className="cpv-hero-pill">Grade Congelada v3.0</span>
                   </div>
                   <h2 className="cpv-hero-title">
                     {disciplinaAtiva.nome} • {serieAtiva.label}
@@ -667,175 +809,255 @@ function ConteudosVitrinePage() {
               </div>
             </div>
 
-            {/* Navegação rápida entre séries da mesma disciplina */}
+            {/* Alternador rápido de série em 1 clique */}
             <div className="cpv-quick-series" aria-label="Alternar série rapidamente">
               <span className="cpv-quick-label">Alternar série:</span>
               {seriesDisponiveis.map((serie) => (
                 <button
-                  key={serie.id}
+                  key={serie.codigo}
                   type="button"
                   onClick={() => selecionarSerie(serie)}
-                  className={`cpv-quick-chip ${serieAtiva.id === serie.id ? "is-active" : ""}`}
+                  className={`cpv-quick-chip ${serieAtiva.codigo === serie.codigo ? "is-active" : ""}`}
                 >
                   {serie.label}
                 </button>
               ))}
             </div>
 
-            {carregandoApi && conteudosDaSerie.length === 0 ? (
-              <div className="cpv-skeleton-grid" aria-busy="true">
-                <div className="cpv-skeleton-card" />
-                <div className="cpv-skeleton-card" />
-                <div className="cpv-skeleton-card" />
-              </div>
-            ) : conteudosDaSerie.length === 0 ? (
-              <div className="cpv-empty-card">
-                <div className="cpv-empty-icon">
-                  <FolderOpen size={30} strokeWidth={1.8} />
-                </div>
-                <h3 className="cpv-empty-title">
-                  Conteúdos de {disciplinaAtiva.nome} ({serieAtiva.label}) em preparação
-                </h3>
-                <p className="cpv-empty-desc">
-                  Esta vitrine já está estruturada e pronta para exibir a matriz curricular
-                  desta série assim que os conteúdos forem disponibilizados.
-                </p>
-                <div className="cpv-empty-actions">
+            {/* Alternador Capítulos & Tópicos vs Matriz BNCC */}
+            <div className="cpv-view-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={abaConteudo === "capitulos"}
+                onClick={() => setAbaConteudo("capitulos")}
+                className={`cpv-view-tab ${abaConteudo === "capitulos" ? "is-active" : ""}`}
+              >
+                <BookMarked size={15} />
+                <span>Capítulos e Tópicos ({capitulos.length})</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={abaConteudo === "bncc"}
+                onClick={() => setAbaConteudo("bncc")}
+                className={`cpv-view-tab ${abaConteudo === "bncc" ? "is-active" : ""}`}
+              >
+                <Award size={15} />
+                <span>Matriz BNCC / SAEB / ENEM</span>
+              </button>
+            </div>
+
+            {/* Barra de filtros leves */}
+            <div className="cpv-content-bar">
+              {abaConteudo === "capitulos" ? (
+                <div className="cpv-period-pills">
                   <button
                     type="button"
-                    className="cpv-btn-solid"
-                    onClick={voltarParaSeries}
+                    onClick={() => setBimestreFiltro("TODOS")}
+                    className={`cpv-period-pill ${bimestreFiltro === "TODOS" ? "is-active" : ""}`}
                   >
-                    <GraduationCap size={16} />
-                    <span>Escolher outra série</span>
+                    Todos os bimestres
                   </button>
-                  <button
-                    type="button"
-                    className="cpv-btn-ghost"
-                    onClick={voltarParaDisciplinas}
-                  >
-                    <ArrowLeft size={15} />
-                    <span>Voltar às disciplinas</span>
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <>
-                <div className="cpv-content-bar">
-                  <div className="cpv-period-pills">
+                  {bimestresDisponiveis.map((b) => (
                     <button
+                      key={b}
                       type="button"
-                      onClick={() => setPeriodoFiltro("TODOS")}
-                      className={`cpv-period-pill ${periodoFiltro === "TODOS" ? "is-active" : ""}`}
+                      onClick={() => setBimestreFiltro(String(b))}
+                      className={`cpv-period-pill ${
+                        String(bimestreFiltro) === String(b) ? "is-active" : ""
+                      }`}
                     >
-                      Todos os períodos ({conteudosDaSerie.length})
+                      {b}º Bimestre
                     </button>
-                    {periodosDisponiveis.map((periodo) => (
-                      <button
-                        key={periodo}
-                        type="button"
-                        onClick={() => setPeriodoFiltro(periodo)}
-                        className={`cpv-period-pill ${periodoFiltro === periodo ? "is-active" : ""}`}
-                      >
-                        {periodo}
-                      </button>
-                    ))}
-                  </div>
+                  ))}
 
-                  <div className="cpv-search-wrap">
-                    <Search size={15} className="cpv-search-icon" />
-                    <input
-                      type="text"
-                      value={buscaConteudo}
-                      onChange={(e) => setBuscaConteudo(e.target.value)}
-                      placeholder="Filtrar tópicos ou BNCC..."
-                      className="cpv-search-input"
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTransvFiltro((prev) => (prev === "AFRO" ? "TODOS" : "AFRO"))
+                    }
+                    className={`cpv-period-pill ${transvFiltro === "AFRO" ? "is-active" : ""}`}
+                  >
+                    🌍 Afro-Brasileira
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTransvFiltro((prev) => (prev === "INDIGENA" ? "TODOS" : "INDIGENA"))
+                    }
+                    className={`cpv-period-pill ${transvFiltro === "INDIGENA" ? "is-active" : ""}`}
+                  >
+                    🪶 Indígena
+                  </button>
                 </div>
+              ) : (
+                <div className="cpv-period-pills">
+                  <span className="cpv-period-count">
+                    {bnccVisiveis.length}{" "}
+                    {bnccVisiveis.length === 1
+                      ? "habilidade BNCC mapeada"
+                      : "habilidades BNCC mapeadas"}{" "}
+                    para {disciplinaAtiva.nome} ({serieAtiva.label})
+                  </span>
+                </div>
+              )}
 
-                {gruposPorPeriodo.length === 0 ? (
+              <div className="cpv-search-wrap">
+                <Search size={15} className="cpv-search-icon" />
+                <input
+                  type="text"
+                  value={buscaConteudo}
+                  onChange={(e) => setBuscaConteudo(e.target.value)}
+                  placeholder="Filtrar tópico, código BNCC ou SAEB..."
+                  className="cpv-search-input"
+                />
+              </div>
+            </div>
+
+            {/* ── ABA 1: CAPÍTULOS & TÓPICOS ─────────────────────────────── */}
+            {abaConteudo === "capitulos" && (
+              <>
+                {loadingCapitulos ? (
+                  <div className="cpv-skeleton-grid" aria-busy="true">
+                    <div className="cpv-skeleton-card" />
+                    <div className="cpv-skeleton-card" />
+                    <div className="cpv-skeleton-card" />
+                  </div>
+                ) : erroCapitulos ? (
+                  <div className="cpv-empty-card">
+                    <div className="cpv-empty-icon">
+                      <FolderOpen size={30} />
+                    </div>
+                    <h3 className="cpv-empty-title">{erroCapitulos}</h3>
+                    <p className="cpv-empty-desc">
+                      Verifique sua conexão ou tente selecionar a série novamente.
+                    </p>
+                  </div>
+                ) : gruposBimestre.length === 0 ? (
                   <div className="cpv-empty-card">
                     <div className="cpv-empty-icon">
                       <Search size={28} />
                     </div>
-                    <h3 className="cpv-empty-title">Nenhum tópico encontrado</h3>
+                    <h3 className="cpv-empty-title">Nenhum capítulo encontrado</h3>
                     <p className="cpv-empty-desc">
-                      Tente limpar o termo de busca ou selecionar todos os períodos.
+                      Limpe o filtro de bimestre, transversalidade ou busca para ver todos os
+                      capítulos desta série.
                     </p>
                     <div className="cpv-empty-actions">
                       <button
                         type="button"
                         className="cpv-btn-ghost"
                         onClick={() => {
-                          setPeriodoFiltro("TODOS");
+                          setBimestreFiltro("TODOS");
+                          setTransvFiltro("TODOS");
                           setBuscaConteudo("");
                         }}
                       >
-                        Limpar filtro
+                        Limpar filtros
                       </button>
                     </div>
                   </div>
                 ) : (
-                  gruposPorPeriodo.map((grupo) => (
-                    <div key={grupo.periodo} className="cpv-period-group">
+                  gruposBimestre.map((grupo) => (
+                    <div key={grupo.bimestre} className="cpv-period-group">
                       <div className="cpv-period-heading">
                         <span className="cpv-period-badge">
                           <Clock size={13} />
-                          {grupo.periodo}
+                          {grupo.bimestre}º Bimestre
                         </span>
-                        <span className="cpv-period-count">
-                          {grupo.itens.length}{" "}
-                          {grupo.itens.length === 1 ? "bloco curricular" : "blocos curriculares"}
-                        </span>
+                        <span className="cpv-volume-title">{grupo.volumeTitulo}</span>
                       </div>
 
                       <div className="cpv-content-grid">
-                        {grupo.itens.map((item) => (
-                          <article key={item.id} className="cpv-content-card">
-                            {item.unidadeTematica && (
+                        {grupo.capitulos.map((cap) => (
+                          <article key={cap.id_canonico} className="cpv-content-card">
+                            <div className="cpv-cap-head-row">
                               <span className="cpv-content-ut">
                                 <Bookmark size={12} />
-                                {item.unidadeTematica}
+                                Capítulo {String(cap.capitulo_numero).padStart(2, "0")}
                               </span>
-                            )}
 
-                            <h3 className="cpv-content-title">{item.titulo}</h3>
+                              <div className="cpv-transv-row">
+                                {cap.transversalidade_afro && (
+                                  <span
+                                    className="cpv-transv-pill is-afro"
+                                    title="Lei Federal nº 10.639/2003 — História e Cultura Afro-Brasileira e Africana"
+                                  >
+                                    🌍 Afro-Brasileira
+                                  </span>
+                                )}
+                                {cap.transversalidade_indigena && (
+                                  <span
+                                    className="cpv-transv-pill is-indigena"
+                                    title="Lei Federal nº 11.645/2008 — História e Cultura Indígena"
+                                  >
+                                    🪶 Indígena
+                                  </span>
+                                )}
+                              </div>
+                            </div>
 
-                            {Array.isArray(item.habilidades) && item.habilidades.length > 0 && (
+                            <h3 className="cpv-content-title">{cap.titulo}</h3>
+
+                            {Array.isArray(cap.codigos_bncc) && cap.codigos_bncc.length > 0 && (
                               <div className="cpv-bncc-codes">
-                                {item.habilidades.map((hab) => (
-                                  <span key={hab} className="cpv-bncc-chip">
-                                    {hab}
+                                {cap.codigos_bncc.map((cod) => (
+                                  <span key={cod} className="cpv-bncc-chip">
+                                    {cod}
                                   </span>
                                 ))}
                               </div>
                             )}
 
-                            {Array.isArray(item.topicos) && item.topicos.length > 0 && (
+                            {Array.isArray(cap.descritores_saeb_enem) &&
+                              cap.descritores_saeb_enem.length > 0 && (
+                                <div className="cpv-saeb-row">
+                                  {cap.descritores_saeb_enem.map((desc, dIdx) => (
+                                    <span key={dIdx} className="cpv-saeb-chip">
+                                      {desc}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+
+                            {Array.isArray(cap.topicos) && cap.topicos.length > 0 && (
                               <ul className="cpv-topics-list">
-                                {item.topicos.map((topico, idx) => (
-                                  <li key={`${item.id}-t-${idx}`} className="cpv-topic-item">
+                                {cap.topicos.map((topico, tIdx) => (
+                                  <li
+                                    key={`${cap.id_canonico}-t-${tIdx}`}
+                                    className="cpv-topic-item"
+                                  >
                                     <div className="cpv-topic-main">
-                                      <span className="cpv-topic-dot" />
-                                      <span>{topico.titulo}</span>
+                                      <span className="cpv-topic-code">{topico.codigo}</span>
+                                      <span>{topico.texto}</span>
                                     </div>
-                                    {Array.isArray(topico.subitens) && topico.subitens.length > 0 && (
-                                      <ul className="cpv-subtopics">
-                                        {topico.subitens.map((sub, sIdx) => (
-                                          <li key={`${item.id}-t-${idx}-s-${sIdx}`}>{sub}</li>
-                                        ))}
-                                      </ul>
-                                    )}
+                                    {Array.isArray(topico.subtopicos) &&
+                                      topico.subtopicos.length > 0 && (
+                                        <ul className="cpv-subtopics-clean">
+                                          {topico.subtopicos.map((sub, sIdx) => (
+                                            <li key={`${cap.id_canonico}-s-${tIdx}-${sIdx}`}>
+                                              <span className="cpv-sub-code">{sub.codigo}</span>
+                                              <span>
+                                                {sub.texto}
+                                                {sub.transversalidade_afro && (
+                                                  <span className="cpv-inline-tag is-afro">
+                                                    🌍 10.639/03
+                                                  </span>
+                                                )}
+                                                {sub.transversalidade_indigena && (
+                                                  <span className="cpv-inline-tag is-indigena">
+                                                    🪶 11.645/08
+                                                  </span>
+                                                )}
+                                              </span>
+                                            </li>
+                                          ))}
+                                        </ul>
+                                      )}
                                   </li>
                                 ))}
                               </ul>
-                            )}
-
-                            {item.descricao && (
-                              <p className="cpv-serie-desc" style={{ margin: 0 }}>
-                                {item.descricao}
-                              </p>
                             )}
                           </article>
                         ))}
@@ -845,9 +1067,67 @@ function ConteudosVitrinePage() {
                 )}
               </>
             )}
+
+            {/* ── ABA 2: MATRIZ BNCC (12 COLUNAS OFICIAIS) ───────────────── */}
+            {abaConteudo === "bncc" && (
+              <>
+                {loadingBncc ? (
+                  <div className="cpv-skeleton-grid" aria-busy="true">
+                    <div className="cpv-skeleton-card" />
+                    <div className="cpv-skeleton-card" />
+                    <div className="cpv-skeleton-card" />
+                  </div>
+                ) : bnccVisiveis.length === 0 ? (
+                  <div className="cpv-empty-card">
+                    <div className="cpv-empty-icon">
+                      <GraduationCap size={28} />
+                    </div>
+                    <h3 className="cpv-empty-title">Nenhum registro BNCC encontrado</h3>
+                    <p className="cpv-empty-desc">
+                      Limpe o campo de busca para visualizar todas as habilidades BNCC desta série.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="cpv-bncc-grid">
+                    {bnccVisiveis.map((reg) => (
+                      <article key={`${reg.disciplina_slug}-${reg.codigo}`} className="cpv-bncc-card">
+                        <div className="cpv-bncc-card-head">
+                          <span className="cpv-bncc-code-lg">{reg.codigo}</span>
+                          <span className="cpv-bncc-status">{reg.status_normativo}</span>
+                        </div>
+
+                        <span className="cpv-content-ut">{reg.unidade_ou_competencia}</span>
+                        <h3 className="cpv-bncc-obj">{reg.objeto_conhecimento}</h3>
+                        <p className="cpv-bncc-desc">{reg.descricao}</p>
+
+                        <div className="cpv-bncc-meta">
+                          {reg.capitulo && (
+                            <div>
+                              <strong>Vínculo na Coleção:</strong> {reg.capitulo}
+                            </div>
+                          )}
+                          {reg.descritores_saeb_enem && (
+                            <div>
+                              <strong>SAEB / ENEM:</strong> {reg.descritores_saeb_enem}
+                            </div>
+                          )}
+                          {reg.prerequisitos_interdisciplinares && (
+                            <div>
+                              <strong>Pré-requisitos:</strong> {reg.prerequisitos_interdisciplinares}
+                            </div>
+                          )}
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
           </section>
         )}
       </div>
+
+      <ModalDossieCurricular open={dossieOpen} onClose={() => setDossieOpen(false)} />
     </div>
   );
 }

@@ -1169,11 +1169,126 @@
   box-shadow: 0 6px 16px -6px var(--accent-shadow);
 }
 
-/* Cabeçalho do Volume (Bimestre) */
-.cpv-volume-title {
-  font-size: 0.88rem;
+/* Cabeçalho do Volume (Bimestre) — Bloco editorial com distinção clara por bimestre */
+.cpv-bim-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.cpv-bim-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bim-color);
+  flex-shrink: 0;
+}
+
+.cpv-bim-filter-pill.is-active {
+  background: var(--bim-soft);
+  border-color: var(--bim-color);
+  color: var(--bim-text);
+  box-shadow: 0 3px 10px -4px var(--bim-shadow);
+}
+
+.cpv-bim-section {
+  background: var(--bim-surface);
+  border: 1.5px solid var(--bim-border);
+  border-radius: 24px;
+  padding: 20px 22px 24px;
+  margin-bottom: 30px;
+  box-shadow: 0 10px 28px -18px var(--bim-shadow);
+}
+
+.cpv-bim-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  margin-bottom: 20px;
+  border-radius: 16px;
+  background: #ffffff;
+  border: 1px solid var(--bim-border);
+  border-left: 5px solid var(--bim-color);
+  box-shadow: 0 4px 14px -8px var(--bim-shadow);
+}
+
+.cpv-bim-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.cpv-bim-badge-solid {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 15px;
+  border-radius: 12px;
+  background: var(--bim-gradient);
+  color: #ffffff;
+  font-size: 0.82rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  box-shadow: 0 6px 16px -6px var(--bim-shadow);
+  flex-shrink: 0;
+}
+
+.cpv-bim-heading-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cpv-bim-eyebrow {
+  font-size: 0.7rem;
   font-weight: 700;
-  color: #334155;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--bim-text);
+}
+
+.cpv-bim-title {
+  margin: 0;
+  font-size: 1.06rem;
+  font-weight: 800;
+  color: #0f172a;
+  letter-spacing: -0.015em;
+  line-height: 1.28;
+}
+
+.cpv-bim-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--bim-soft);
+  border: 1px solid var(--bim-border);
+  color: var(--bim-text);
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.cpv-bim-card {
+  border-left-color: var(--bim-color);
+  border-color: rgba(226, 232, 240, 0.95);
+  border-left-width: 4px;
+}
+
+.cpv-bim-cap-ut {
+  background: var(--bim-soft);
+  color: var(--bim-text);
+}
+
+.cpv-bim-topic-code {
+  background: var(--bim-soft);
+  color: var(--bim-text);
 }
 
 /* Transversalidade Afro / Indígena + SAEB/ENEM */

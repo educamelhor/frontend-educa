@@ -65,6 +65,51 @@ const ICON_MAP = {
   Users,
 };
 
+const BIMESTRE_THEMES = {
+  1: {
+    color: "#1d4ed8",
+    gradient: "linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%)",
+    soft: "#eff6ff",
+    surface: "rgba(239, 246, 255, 0.55)",
+    border: "#bfdbfe",
+    text: "#1e40af",
+    shadow: "rgba(37, 99, 235, 0.14)",
+  },
+  2: {
+    color: "#d97706",
+    gradient: "linear-gradient(135deg, #92400e 0%, #d97706 100%)",
+    soft: "#fffbeb",
+    surface: "rgba(255, 251, 235, 0.65)",
+    border: "#fde68a",
+    text: "#b45309",
+    shadow: "rgba(217, 119, 6, 0.14)",
+  },
+  3: {
+    color: "#7c3aed",
+    gradient: "linear-gradient(135deg, #5b21b6 0%, #7c3aed 100%)",
+    soft: "#f5f3ff",
+    surface: "rgba(245, 243, 255, 0.58)",
+    border: "#ddd6fe",
+    text: "#6d28d9",
+    shadow: "rgba(124, 58, 237, 0.14)",
+  },
+  4: {
+    color: "#059669",
+    gradient: "linear-gradient(135deg, #065f46 0%, #059669 100%)",
+    soft: "#ecfdf5",
+    surface: "rgba(236, 253, 245, 0.58)",
+    border: "#a7f3d0",
+    text: "#047857",
+    shadow: "rgba(5, 150, 105, 0.14)",
+  },
+};
+
+function limparPrefixoBimestre(tituloVolume) {
+  return String(tituloVolume || "")
+    .replace(/^\s*[1-4][º°]?\s*bimestre\s*[:\-–—]?\s*/i, "")
+    .trim();
+}
+
 function DisciplinaIcon({ name, size = 22, strokeWidth = 2 }) {
   const IconComp = ICON_MAP[name] || BookOpen;
   return <IconComp size={size} strokeWidth={strokeWidth} />;
@@ -859,18 +904,27 @@ function ConteudosVitrinePage({ modoProfessor = false }) {
                   >
                     Todos os bimestres
                   </button>
-                  {bimestresDisponiveis.map((b) => (
-                    <button
-                      key={b}
-                      type="button"
-                      onClick={() => setBimestreFiltro(String(b))}
-                      className={`cpv-period-pill ${
-                        String(bimestreFiltro) === String(b) ? "is-active" : ""
-                      }`}
-                    >
-                      {b}º Bimestre
-                    </button>
-                  ))}
+                  {bimestresDisponiveis.map((b) => {
+                    const bt = BIMESTRE_THEMES[b] || BIMESTRE_THEMES[1];
+                    const ativo = String(bimestreFiltro) === String(b);
+                    return (
+                      <button
+                        key={b}
+                        type="button"
+                        onClick={() => setBimestreFiltro(String(b))}
+                        className={`cpv-period-pill cpv-bim-filter-pill ${ativo ? "is-active" : ""}`}
+                        style={{
+                          "--bim-color": bt.color,
+                          "--bim-soft": bt.soft,
+                          "--bim-border": bt.border,
+                          "--bim-text": bt.text,
+                        }}
+                      >
+                        <span className="cpv-bim-dot" />
+                        <span>{b}º Bimestre</span>
+                      </button>
+                    );
+                  })}
 
                   <button
                     type="button"
@@ -959,111 +1013,155 @@ function ConteudosVitrinePage({ modoProfessor = false }) {
                     </div>
                   </div>
                 ) : (
-                  gruposBimestre.map((grupo) => (
-                    <div key={grupo.bimestre} className="cpv-period-group">
-                      <div className="cpv-period-heading">
-                        <span className="cpv-period-badge">
-                          <Clock size={13} />
-                          {grupo.bimestre}º Bimestre
-                        </span>
-                        <span className="cpv-volume-title">{grupo.volumeTitulo}</span>
-                      </div>
+                  gruposBimestre.map((grupo) => {
+                    const bt = BIMESTRE_THEMES[grupo.bimestre] || BIMESTRE_THEMES[1];
+                    const tituloLimpo = limparPrefixoBimestre(grupo.volumeTitulo);
+                    const totalBnccGrupo = new Set(
+                      grupo.capitulos.flatMap((c) => c.codigos_bncc || [])
+                    ).size;
 
-                      <div className="cpv-content-grid">
-                        {grupo.capitulos.map((cap) => (
-                          <article key={cap.id_canonico} className="cpv-content-card">
-                            <div className="cpv-cap-head-row">
-                              <span className="cpv-content-ut">
-                                <Bookmark size={12} />
-                                Capítulo {String(cap.capitulo_numero).padStart(2, "0")}
+                    return (
+                      <section
+                        key={grupo.bimestre}
+                        className="cpv-bim-section"
+                        style={{
+                          "--bim-color": bt.color,
+                          "--bim-gradient": bt.gradient,
+                          "--bim-soft": bt.soft,
+                          "--bim-surface": bt.surface,
+                          "--bim-border": bt.border,
+                          "--bim-text": bt.text,
+                          "--bim-shadow": bt.shadow,
+                        }}
+                      >
+                        <div className="cpv-bim-banner">
+                          <div className="cpv-bim-banner-left">
+                            <span className="cpv-bim-badge-solid">
+                              <Clock size={14} />
+                              <span>{grupo.bimestre}º Bimestre</span>
+                            </span>
+                            <div className="cpv-bim-heading-text">
+                              <span className="cpv-bim-eyebrow">
+                                Volume {grupo.bimestre} • Unidade Bimestral
                               </span>
-
-                              <div className="cpv-transv-row">
-                                {cap.transversalidade_afro && (
-                                  <span
-                                    className="cpv-transv-pill is-afro"
-                                    title="Lei Federal nº 10.639/2003 — História e Cultura Afro-Brasileira e Africana"
-                                  >
-                                    🌍 Afro-Brasileira
-                                  </span>
-                                )}
-                                {cap.transversalidade_indigena && (
-                                  <span
-                                    className="cpv-transv-pill is-indigena"
-                                    title="Lei Federal nº 11.645/2008 — História e Cultura Indígena"
-                                  >
-                                    🪶 Indígena
-                                  </span>
-                                )}
-                              </div>
+                              <h3 className="cpv-bim-title">
+                                {tituloLimpo || `${grupo.bimestre}º Bimestre`}
+                              </h3>
                             </div>
+                          </div>
 
-                            <h3 className="cpv-content-title">{cap.titulo}</h3>
-
-                            {Array.isArray(cap.codigos_bncc) && cap.codigos_bncc.length > 0 && (
-                              <div className="cpv-bncc-codes">
-                                {cap.codigos_bncc.map((cod) => (
-                                  <span key={cod} className="cpv-bncc-chip">
-                                    {cod}
-                                  </span>
-                                ))}
-                              </div>
+                          <div className="cpv-bim-stats">
+                            <span>
+                              {grupo.capitulos.length}{" "}
+                              {grupo.capitulos.length === 1 ? "capítulo" : "capítulos"}
+                            </span>
+                            {totalBnccGrupo > 0 && (
+                              <span>
+                                · {totalBnccGrupo}{" "}
+                                {totalBnccGrupo === 1 ? "código BNCC" : "códigos BNCC"}
+                              </span>
                             )}
+                          </div>
+                        </div>
 
-                            {Array.isArray(cap.descritores_saeb_enem) &&
-                              cap.descritores_saeb_enem.length > 0 && (
-                                <div className="cpv-saeb-row">
-                                  {cap.descritores_saeb_enem.map((desc, dIdx) => (
-                                    <span key={dIdx} className="cpv-saeb-chip">
-                                      {desc}
+                        <div className="cpv-content-grid">
+                          {grupo.capitulos.map((cap) => (
+                            <article key={cap.id_canonico} className="cpv-content-card cpv-bim-card">
+                              <div className="cpv-cap-head-row">
+                                <span className="cpv-content-ut cpv-bim-cap-ut">
+                                  <Bookmark size={12} />
+                                  Capítulo {String(cap.capitulo_numero).padStart(2, "0")}
+                                </span>
+
+                                <div className="cpv-transv-row">
+                                  {cap.transversalidade_afro && (
+                                    <span
+                                      className="cpv-transv-pill is-afro"
+                                      title="Lei Federal nº 10.639/2003 — História e Cultura Afro-Brasileira e Africana"
+                                    >
+                                      🌍 Afro-Brasileira
+                                    </span>
+                                  )}
+                                  {cap.transversalidade_indigena && (
+                                    <span
+                                      className="cpv-transv-pill is-indigena"
+                                      title="Lei Federal nº 11.645/2008 — História e Cultura Indígena"
+                                    >
+                                      🪶 Indígena
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <h4 className="cpv-content-title">{cap.titulo}</h4>
+
+                              {Array.isArray(cap.codigos_bncc) && cap.codigos_bncc.length > 0 && (
+                                <div className="cpv-bncc-codes">
+                                  {cap.codigos_bncc.map((cod) => (
+                                    <span key={cod} className="cpv-bncc-chip">
+                                      {cod}
                                     </span>
                                   ))}
                                 </div>
                               )}
 
-                            {Array.isArray(cap.topicos) && cap.topicos.length > 0 && (
-                              <ul className="cpv-topics-list">
-                                {cap.topicos.map((topico, tIdx) => (
-                                  <li
-                                    key={`${cap.id_canonico}-t-${tIdx}`}
-                                    className="cpv-topic-item"
-                                  >
-                                    <div className="cpv-topic-main">
-                                      <span className="cpv-topic-code">{topico.codigo}</span>
-                                      <span>{topico.texto}</span>
-                                    </div>
-                                    {Array.isArray(topico.subtopicos) &&
-                                      topico.subtopicos.length > 0 && (
-                                        <ul className="cpv-subtopics-clean">
-                                          {topico.subtopicos.map((sub, sIdx) => (
-                                            <li key={`${cap.id_canonico}-s-${tIdx}-${sIdx}`}>
-                                              <span className="cpv-sub-code">{sub.codigo}</span>
-                                              <span>
-                                                {sub.texto}
-                                                {sub.transversalidade_afro && (
-                                                  <span className="cpv-inline-tag is-afro">
-                                                    🌍 10.639/03
-                                                  </span>
-                                                )}
-                                                {sub.transversalidade_indigena && (
-                                                  <span className="cpv-inline-tag is-indigena">
-                                                    🪶 11.645/08
-                                                  </span>
-                                                )}
-                                              </span>
-                                            </li>
-                                          ))}
-                                        </ul>
-                                      )}
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                          </article>
-                        ))}
-                      </div>
-                    </div>
-                  ))
+                              {Array.isArray(cap.descritores_saeb_enem) &&
+                                cap.descritores_saeb_enem.length > 0 && (
+                                  <div className="cpv-saeb-row">
+                                    {cap.descritores_saeb_enem.map((desc, dIdx) => (
+                                      <span key={dIdx} className="cpv-saeb-chip">
+                                        {desc}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+
+                              {Array.isArray(cap.topicos) && cap.topicos.length > 0 && (
+                                <ul className="cpv-topics-list">
+                                  {cap.topicos.map((topico, tIdx) => (
+                                    <li
+                                      key={`${cap.id_canonico}-t-${tIdx}`}
+                                      className="cpv-topic-item"
+                                    >
+                                      <div className="cpv-topic-main">
+                                        <span className="cpv-topic-code cpv-bim-topic-code">
+                                          {topico.codigo}
+                                        </span>
+                                        <span>{topico.texto}</span>
+                                      </div>
+                                      {Array.isArray(topico.subtopicos) &&
+                                        topico.subtopicos.length > 0 && (
+                                          <ul className="cpv-subtopics-clean">
+                                            {topico.subtopicos.map((sub, sIdx) => (
+                                              <li key={`${cap.id_canonico}-s-${tIdx}-${sIdx}`}>
+                                                <span className="cpv-sub-code">{sub.codigo}</span>
+                                                <span>
+                                                  {sub.texto}
+                                                  {sub.transversalidade_afro && (
+                                                    <span className="cpv-inline-tag is-afro">
+                                                      🌍 10.639/03
+                                                    </span>
+                                                  )}
+                                                  {sub.transversalidade_indigena && (
+                                                    <span className="cpv-inline-tag is-indigena">
+                                                      🪶 11.645/08
+                                                    </span>
+                                                  )}
+                                                </span>
+                                              </li>
+                                            ))}
+                                          </ul>
+                                        )}
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                            </article>
+                          ))}
+                        </div>
+                      </section>
+                    );
+                  })
                 )}
               </>
             )}

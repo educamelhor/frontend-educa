@@ -117,21 +117,39 @@ export default function Sidebar({ isOpen, onClose }) {
   const [modoContratacao, setModoContratacao] = React.useState(
     () => localStorage.getItem('modo_contratacao') || 'ERP_COMPLETO'
   );
+  const [escolaOrigem, setEscolaOrigem] = React.useState(
+    () => String(localStorage.getItem('escola_origem') || '').toLowerCase().trim()
+  );
+  const [tipoRede, setTipoRede] = React.useState(
+    () => String(localStorage.getItem('tipo_rede') || '').toUpperCase().trim()
+  );
   const isHorariosStandalone = isScopeEscola && modoContratacao === 'HORARIOS_STANDALONE';
 
   // Estado reativo: atualiza quando localStorage muda (ex: após login/logout)
   const [_modulos, setModulos] = React.useState(parseModulos);
 
   useEffect(() => {
+    const syncLocalContext = () => {
+      setModulos(parseModulos());
+      setModoContratacao(localStorage.getItem('modo_contratacao') || 'ERP_COMPLETO');
+      setEscolaOrigem(String(localStorage.getItem('escola_origem') || '').toLowerCase().trim());
+      setTipoRede(String(localStorage.getItem('tipo_rede') || '').toUpperCase().trim());
+    };
     const onStorage = (e) => {
-      if (e.key === 'modulos_ativos' || e.key === null) {
-        setModulos(parseModulos());
+      if (
+        e.key === 'modulos_ativos' ||
+        e.key === 'modo_contratacao' ||
+        e.key === 'escola_origem' ||
+        e.key === 'tipo_rede' ||
+        e.key === null
+      ) {
+        syncLocalContext();
       }
     };
     window.addEventListener('storage', onStorage);
     // Relê ao montar E ao navegar (login redireciona para /home na mesma tab,
     // o evento 'storage' NÃO dispara na mesma tab — useLocation resolve isso)
-    setModulos(parseModulos());
+    syncLocalContext();
     return () => window.removeEventListener('storage', onStorage);
   }, [location.pathname]);
 
@@ -158,6 +176,7 @@ export default function Sidebar({ isOpen, onClose }) {
           localStorage.setItem('escola_origem', data.escola_origem);
           window.dispatchEvent(new Event('escola_origem_updated'));
         }
+        setEscolaOrigem(String(data.escola_origem || '').toLowerCase().trim());
       }
       if (data.modo_contratacao) {
         localStorage.setItem('modo_contratacao', data.modo_contratacao);
@@ -165,6 +184,7 @@ export default function Sidebar({ isOpen, onClose }) {
       }
       if (data.tipo_rede !== undefined) {
         localStorage.setItem('tipo_rede', data.tipo_rede || '');
+        setTipoRede(String(data.tipo_rede || '').toUpperCase().trim());
       }
 
       if (Array.isArray(data.modulos_ativos)) {
@@ -293,8 +313,11 @@ export default function Sidebar({ isOpen, onClose }) {
 
   // ⚠️  PERFIS_SEM_AGENTE_EDUCA importado de SidebarGuards.js
   //    Usa diretor_disciplinar, NÃO 'militar' (GOVERNANÇA v2)
+  //    Conector EDUCADF exclusivo de escolas públicas SEEDF (nunca exibe em rede privada ou outras redes)
   const isMilitar = PERFIS_SEM_AGENTE_EDUCA.has(perfil);
-  const canAgenteEduca = isScopeEscola && !isMilitar;
+  const isRedeCompativelEducaDF =
+    escolaOrigem !== 'particular' && (!tipoRede || tipoRede === 'PUBLICA_SEEDF');
+  const canAgenteEduca = isScopeEscola && !isMilitar && isRedeCompativelEducaDF;
 
 
   // ─────────────────────────────────────────────────────────────
@@ -1284,7 +1307,7 @@ export default function Sidebar({ isOpen, onClose }) {
             )}
 
             {/* ─── FREQUÊNCIA (professor): sempre aberto, só Frequência + Atestados ─── */}
-            {isProfessor && (
+            {isProfessor && hasModulo('frequencia') && hasModulo('frequencia.atestados') && (
               <>
                 <div
                   className="flex items-center w-full py-2 px-3 rounded mt-2"
@@ -1294,6 +1317,7 @@ export default function Sidebar({ isOpen, onClose }) {
                   <span className="flex-1 text-left font-semibold">Frequência</span>
                 </div>
                 <ul className="ml-4 mb-2">
+                  {hasModulo('frequencia.atestados') && (
                   <li>
                     <Link
                       to="/frequencia/atestados"
@@ -1302,6 +1326,7 @@ export default function Sidebar({ isOpen, onClose }) {
                       <DocumentTextIcon className="h-5 w-5 mr-2" /> Atestados
                     </Link>
                   </li>
+                  )}
                 </ul>
               </>
             )}
@@ -3065,10 +3090,10 @@ export default function Sidebar({ isOpen, onClose }) {
 
         {/* ────────────────────────────────────────────────────
             GRUPO: SALA DE RECURSOS (AEE)
-            Acesso: Sala de recurso, coordenação, pedagógico, direção (exceto HORARIOS_STANDALONE)
-            Guard: isScopeEscola && !isHorariosStandalone && !isDisciplinar && (isSalaRecurso || hasModulo('sala_recurso'))
+            Acesso: Sala de recurso, coordenação, pedagógico, direção (exceto HORARIOS_STANDALONE e Professor)
+            Guard: isScopeEscola && !isHorariosStandalone && !isDisciplinar && !isProfessor && (isSalaRecurso || hasModulo('sala_recurso'))
         ──────────────────────────────────────────────────── */}
-        {isScopeEscola && !isHorariosStandalone && !isDisciplinar && (isSalaRecurso || hasModulo('sala_recurso')) && (
+        {isScopeEscola && !isHorariosStandalone && !isDisciplinar && !isProfessor && (isSalaRecurso || hasModulo('sala_recurso')) && (
           <>
             <button
               className="flex items-center w-full py-2 px-3 rounded hover:bg-blue-700 mt-2 transition"
@@ -3101,6 +3126,7 @@ export default function Sidebar({ isOpen, onClose }) {
 
             {openGroup === 'sala_recurso' && (
               <ul className="ml-4 mb-2">
+                {(!Array.isArray(_modulos) || !_modulos.some(m => m.startsWith('sala_recurso.')) || hasModulo('sala_recurso.alunos')) && (
                 <li>
                   <Link
                     to="/sala-recursos"
@@ -3110,7 +3136,9 @@ export default function Sidebar({ isOpen, onClose }) {
                     <span className="flex-1">Alunos AEE</span>
                   </Link>
                 </li>
+                )}
 
+                {(!Array.isArray(_modulos) || !_modulos.some(m => m.startsWith('sala_recurso.')) || hasModulo('sala_recurso.adequacoes')) && (
                 <li>
                   <Link
                     to="/sala-recursos/adequacoes"
@@ -3120,7 +3148,9 @@ export default function Sidebar({ isOpen, onClose }) {
                     <span className="flex-1">Adequações Curriculares</span>
                   </Link>
                 </li>
+                )}
 
+                {(!Array.isArray(_modulos) || !_modulos.some(m => m.startsWith('sala_recurso.')) || hasModulo('sala_recurso.impressao')) && (
                 <li>
                   <Link
                     to="/sala-recursos/impressao"
@@ -3130,6 +3160,7 @@ export default function Sidebar({ isOpen, onClose }) {
                     <span className="flex-1">Impressão</span>
                   </Link>
                 </li>
+                )}
               </ul>
             )}
           </>

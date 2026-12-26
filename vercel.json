@@ -9,6 +9,18 @@
       "destination": "/termos/index.html"
     },
     {
+      "source": "/horarios",
+      "destination": "/horarios.html"
+    },
+    {
+      "source": "/horarios/",
+      "destination": "/horarios.html"
+    },
+    {
+      "source": "/horarios/criar-conta",
+      "destination": "/horarios.html"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

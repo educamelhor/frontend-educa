@@ -88,6 +88,7 @@ export default function PlataformaFaturamentoHorariosTab() {
   const [planosEdit, setPlanosEdit] = useState([]);
   const [badgeEdit, setBadgeEdit] = useState("");
   const [salvando, setSalvando] = useState(false);
+  const [verFeedFunil, setVerFeedFunil] = useState(false);
 
   const notificar = useCallback((texto, tipo = "ok") => {
     setMsg({ tipo, texto });
@@ -141,15 +142,17 @@ export default function PlataformaFaturamentoHorariosTab() {
   const aplicarDescontoFechamento = async (esc) => {
     const atual = Number(esc.desconto_percentual_custom || 0);
     const entrada = window.prompt(
-      `Desconto comercial de fechamento para "${esc.nome}" (0 a 50%).\n\n` +
+      `Desconto comercial de fechamento para "${esc.nome}" (0 a 99.5%).\n\n` +
         `Porte sugerido: ${esc.plano_sugerido_nome} (${formatBRL(esc.valor_sugerido_anual)}/ano).\n` +
-        `Digite 0 para remover desconto ou ex.: 10 para conceder 10% OFF no PIX/Checkout da escola:`,
+        `• Digite 0 para remover desconto;\n` +
+        `• Ex.: 10 para conceder 10% OFF no PIX/Checkout da escola;\n` +
+        `• Ex.: 99.5 para teste real de homologação PIX no piso bancário Asaas (R$ 5,00):`,
       String(atual || 10)
     );
     if (entrada === null) return;
     const pct = Number(String(entrada).replace(",", ".").trim());
-    if (Number.isNaN(pct) || pct < 0 || pct > 50) {
-      notificar("Informe um número válido entre 0 e 50.", "erro");
+    if (Number.isNaN(pct) || pct < 0 || pct > 99.5) {
+      notificar("Informe um número válido entre 0 e 99,5.", "erro");
       return;
     }
     try {
@@ -318,17 +321,58 @@ export default function PlataformaFaturamentoHorariosTab() {
 
   const kpis = dados?.kpis || {};
   const planos = dados?.precificacao?.planos || [];
+  const gwAsaas = dados?.gateway_asaas || {};
+  const funilAcessos = dados?.funil_acessos || {};
+  const ultimosEventosFunil = Array.isArray(funilAcessos.ultimos_eventos)
+    ? funilAcessos.ultimos_eventos
+    : [];
+
+  const rotuloEventoFunil = (ev) => {
+    switch (ev) {
+      case "VIEW_LANDING":
+        return { txt: "👀 Abriu /horarios", cls: "bg-slate-100 text-slate-800 border-slate-300" };
+      case "CLICK_CTA_CADASTRO":
+        return { txt: "⚡ Clicou Criar Conta", cls: "bg-indigo-100 text-indigo-800 border-indigo-300" };
+      case "CLICK_WHATSAPP":
+        return { txt: "💬 Clicou WhatsApp", cls: "bg-emerald-100 text-emerald-800 border-emerald-300" };
+      case "SOLICITOU_OTP":
+        return { txt: "📩 Solicitou Código E-mail", cls: "bg-blue-100 text-blue-800 border-blue-300" };
+      case "CONFIRMOU_TRIAL":
+        return { txt: "🚨 Iniciou Trial Grátis", cls: "bg-amber-100 text-amber-900 border-amber-300" };
+      case "EMITIU_CHECKOUT":
+        return { txt: "💳 Emitiu PIX/Fatura", cls: "bg-purple-100 text-purple-800 border-purple-300" };
+      case "PAGAMENTO_CONFIRMADO":
+        return { txt: "💰 Pagamento Liquidado", cls: "bg-emerald-600 text-white border-emerald-700" };
+      default:
+        return { txt: ev, cls: "bg-slate-100 text-slate-700 border-slate-200" };
+    }
+  };
 
   return (
     <div className="space-y-6">
       {/* Cabeçalho Executivo */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-extrabold text-slate-900">
-            Radar Comercial de Leads &amp; Assinaturas — Educa Horários
-          </h2>
-          <p className="text-xs text-slate-600">
-            Monitore em tempo real quem criou conta em <strong>/horarios</strong>, quem já rodou o gerador na tela e aborde o Diretor no WhatsApp em 1 clique.
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-xl font-extrabold text-slate-900">
+              Radar Comercial de Leads &amp; Assinaturas — Educa Horários
+            </h2>
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border ${
+                gwAsaas.configurado
+                  ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                  : "bg-rose-50 text-rose-800 border-rose-300"
+              }`}
+            >
+              {gwAsaas.configurado
+                ? `🟢 Asaas ${String(gwAsaas.ambiente || "production").toUpperCase()} Conectado${
+                    gwAsaas.webhook_token_configurado ? " • Webhook OK" : ""
+                  }`
+                : "🔴 Gateway Asaas Não Configurado"}
+            </span>
+          </div>
+          <p className="text-xs text-slate-600 mt-0.5">
+            Monitore em tempo real quem abriu o link <strong>/horarios</strong>, quem iniciou teste grátis, quem já rodou o gerador e quem pagou via PIX.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -347,6 +391,83 @@ export default function PlataformaFaturamentoHorariosTab() {
             ⚙️ Editar Faixas Anuais de Preço
           </button>
         </div>
+      </div>
+
+      {/* Telemetria em Tempo Real de Acessos ao Link /horarios */}
+      <div className="bg-slate-900 text-white p-4 rounded-2xl border border-slate-800 shadow-sm space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="inline-block h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-300">
+              📡 Telemetria ao Vivo do Link /horarios &amp; Funil de Entrada
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setVerFeedFunil((v) => !v)}
+            className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-bold text-slate-200 cursor-pointer"
+          >
+            {verFeedFunil
+              ? "Ocultar log ao vivo"
+              : `Ver últimos acessos e cliques (${ultimosEventosFunil.length})`}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
+          <div className="bg-white/5 border border-white/10 rounded-xl px-3 py-2">
+            <div className="text-[10px] text-slate-400 uppercase font-bold">Acessos /horarios Hoje</div>
+            <div className="text-lg font-extrabold text-white mt-0.5">{funilAcessos.acessos_hoje || 0}</div>
+          </div>
+          <div className="bg-white/5 border border-white/10 rounded-xl px-3 py-2">
+            <div className="text-[10px] text-slate-400 uppercase font-bold">Acessos (7 dias)</div>
+            <div className="text-lg font-extrabold text-slate-200 mt-0.5">{funilAcessos.acessos_7d || 0}</div>
+          </div>
+          <div className="bg-white/5 border border-white/10 rounded-xl px-3 py-2">
+            <div className="text-[10px] text-indigo-300 uppercase font-bold">Cliques Criar Conta (7d)</div>
+            <div className="text-lg font-extrabold text-indigo-200 mt-0.5">{funilAcessos.cliques_cta_7d || 0}</div>
+          </div>
+          <div className="bg-white/5 border border-white/10 rounded-xl px-3 py-2">
+            <div className="text-[10px] text-emerald-300 uppercase font-bold">Cliques WhatsApp (7d)</div>
+            <div className="text-lg font-extrabold text-emerald-300 mt-0.5">{funilAcessos.cliques_whatsapp_7d || 0}</div>
+          </div>
+          <div className="bg-white/5 border border-white/10 rounded-xl px-3 py-2">
+            <div className="text-[10px] text-amber-300 uppercase font-bold">OTPs Solicitados (7d)</div>
+            <div className="text-lg font-extrabold text-amber-200 mt-0.5">{funilAcessos.otp_solicitados_7d || 0}</div>
+          </div>
+        </div>
+
+        {verFeedFunil && (
+          <div className="border-t border-white/10 pt-3 space-y-1.5 max-h-56 overflow-y-auto">
+            {ultimosEventosFunil.length === 0 ? (
+              <div className="text-xs text-slate-400 italic">
+                Nenhum evento registrado ainda após a ativação da telemetria. Abra sistemaeducamelhor.com.br/horarios para testar!
+              </div>
+            ) : (
+              ultimosEventosFunil.map((ev) => {
+                const badge = rotuloEventoFunil(ev.evento);
+                return (
+                  <div
+                    key={ev.id}
+                    className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-white/[0.04] px-3 py-1.5 rounded-lg border border-white/5"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-slate-400">{ev.horario}</span>
+                      <span className={`px-2 py-0.5 rounded-md font-extrabold border text-[10px] ${badge.cls}`}>
+                        {badge.txt}
+                      </span>
+                      {ev.detalhe && <span className="text-slate-200 font-semibold">{ev.detalhe}</span>}
+                    </div>
+                    <div className="text-slate-400 text-[10px] flex items-center gap-2">
+                      {ev.origem_canal && <span>Origem: {ev.origem_canal}</span>}
+                      {ev.dispositivo && <span>• {ev.dispositivo}</span>}
+                      {ev.ip_mascarado && <span>• IP {ev.ip_mascarado}</span>}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
       </div>
 
       {msg && (

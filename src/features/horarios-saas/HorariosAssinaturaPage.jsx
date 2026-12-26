@@ -77,6 +77,7 @@ export default function HorariosAssinaturaPage() {
         if (data?.pago) {
           setModalFatura((prev) => (prev ? { ...prev, status: "PAGO" } : null));
           setMsg({ tipo: "ok", texto: "✅ Pagamento confirmado! Sua Licença Anual está ativa." });
+          window.dispatchEvent(new CustomEvent("horarios:assinatura-atualizada"));
           carregarStatus();
         }
       } catch {} finally {
@@ -119,6 +120,7 @@ export default function HorariosAssinaturaPage() {
       if (data?.pago) {
         setModalFatura({ ...modalFatura, status: "PAGO" });
         setMsg({ tipo: "ok", texto: data.message });
+        window.dispatchEvent(new CustomEvent("horarios:assinatura-atualizada"));
         carregarStatus();
       } else {
         setMsg({ tipo: "info", texto: data?.message || "Aguardando compensação bancária." });
@@ -174,7 +176,7 @@ export default function HorariosAssinaturaPage() {
 
     const descPctProposta = Math.min(
       Math.max(Number(dados?.assinatura?.desconto_percentual_custom || 0), 0),
-      90
+      99.5
     );
     const valorLiquidoProposta = Math.max(
       5,
@@ -216,7 +218,7 @@ export default function HorariosAssinaturaPage() {
   const liberado = Boolean(dados?.liberado_publicar_exportar);
   const descontoCustomPct = Math.min(
     Math.max(Number(dados?.assinatura?.desconto_percentual_custom || 0), 0),
-    90
+    99.5
   );
 
   return (

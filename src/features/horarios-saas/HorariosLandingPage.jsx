@@ -43,6 +43,31 @@ export function buildHorariosWhatsAppUrl(mensagemSemPrefixo) {
   return `https://wa.me/${WHATSAPP_COMERCIAL_E164}?text=${encodeURIComponent(textoFinal)}`;
 }
 
+function detectarOrigemCanal() {
+  try {
+    const sp = new URLSearchParams(window.location.search || "");
+    const utm = sp.get("utm_source") || sp.get("origem") || sp.get("ref");
+    if (utm) return String(utm).trim().slice(0, 60);
+    const ref = String(document.referrer || "").trim();
+    if (!ref) return "direto_ou_whatsapp";
+    const host = new URL(ref).hostname.replace(/^www\./, "");
+    if (host.includes("sistemaeducamelhor")) return "navegacao_interna";
+    return host.slice(0, 60);
+  } catch {
+    return "direto";
+  }
+}
+
+function registrarBeaconFunil(evento, detalhe = "") {
+  api
+    .post("/api/horarios-public/evento-funil", {
+      evento,
+      origem_canal: detectarOrigemCanal(),
+      detalhe: String(detalhe || "").slice(0, 160) || undefined,
+    })
+    .catch(() => {});
+}
+
 function formatBRL(valor) {
   return Number(valor || 0).toLocaleString("pt-BR", {
     style: "currency",
@@ -335,6 +360,19 @@ export default function HorariosLandingPage() {
       })
       .catch(() => {});
 
+    try {
+      const jaContabilizado = sessionStorage.getItem("eh_landing_viewed_v1");
+      if (!jaContabilizado) {
+        sessionStorage.setItem("eh_landing_viewed_v1", "1");
+        registrarBeaconFunil(
+          "VIEW_LANDING",
+          `${window.location.pathname}${window.location.search || ""}`
+        );
+      }
+    } catch {
+      registrarBeaconFunil("VIEW_LANDING", "/horarios");
+    }
+
     return () => {
       document.title = prevTitle;
       if (metaDesc && prevDesc !== null) {
@@ -363,6 +401,10 @@ export default function HorariosLandingPage() {
   }, [planoRecomendado, turmasSimuladas]);
 
   const irParaCriarConta = (codigoPlano = planoRecomendado?.codigo) => {
+    registrarBeaconFunil(
+      "CLICK_CTA_CADASTRO",
+      `${codigoPlano || "AUTO"} • ${turmasSimuladas}t (${naturezaSimulada})`
+    );
     const params = new URLSearchParams();
     if (codigoPlano) params.set("plano", codigoPlano);
     if (turmasSimuladas) params.set("turmas", String(turmasSimuladas));
@@ -517,6 +559,7 @@ export default function HorariosLandingPage() {
                 href={buildHorariosWhatsAppUrl(
                   "Olá! Sou Diretor(a)/Coordenador(a) e quero conhecer o Educa Horários para o ano letivo de 2027."
                 )}
+                onClick={() => registrarBeaconFunil("CLICK_WHATSAPP", "Hero • Especialista DF")}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center justify-center gap-2 px-5 py-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/20 text-white font-bold text-sm transition"
@@ -1338,6 +1381,12 @@ export default function HorariosLandingPage() {
                 href={buildHorariosWhatsAppUrl(
                   `Olá! Sou gestor(a) de uma escola (${naturezaSimulada === "publica" ? "Pública" : "Particular"}, ~${turmasSimuladas} turmas) e gostaria de agendar uma demonstração rápida de 10 minutos do Educa Horários.`
                 )}
+                onClick={() =>
+                  registrarBeaconFunil(
+                    "CLICK_WHATSAPP",
+                    `Agendar Demo • ${turmasSimuladas}t (${naturezaSimulada})`
+                  )
+                }
                 target="_blank"
                 rel="noopener noreferrer"
                 className="w-full py-3.5 px-5 rounded-2xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 font-extrabold text-xs text-center transition"
@@ -1445,6 +1494,9 @@ export default function HorariosLandingPage() {
         href={buildHorariosWhatsAppUrl(
           `Olá! Vim pela página do Educa Horários e gostaria de tirar uma dúvida rápida (escola com ~${turmasSimuladas} turmas).`
         )}
+        onClick={() =>
+          registrarBeaconFunil("CLICK_WHATSAPP", `Botão Flutuante • ${turmasSimuladas}t`)
+        }
         target="_blank"
         rel="noopener noreferrer"
         aria-label="Falar com Especialista Educa Horários no WhatsApp"

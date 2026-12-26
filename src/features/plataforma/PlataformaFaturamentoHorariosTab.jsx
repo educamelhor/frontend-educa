@@ -226,6 +226,28 @@ export default function PlataformaFaturamentoHorariosTab() {
     }
   };
 
+  const zerarBaseTeste = async (esc) => {
+    if (
+      !window.confirm(
+        `🧹 ZERAR 100% DA BASE DE "${esc.nome}" NO BANCO DE DADOS?\n\n` +
+          `• Apaga TODAS as turmas, professores/vagas, vínculos, disciplinas, etapas, modulações, configurações de turno e grades geradas;\n` +
+          `• Mantém o login do gestor (${esc.diretor_email || "ativo"}) intacto e restaura o Trial virgem de 7 dias para iniciar os testes 100% do zero.`
+      )
+    ) {
+      return;
+    }
+    try {
+      const { data } = await api.post(
+        `/api/plataforma/faturamento/horarios-escolas/${esc.escola_id}/zerar-base`,
+        { modo: "ZERAR_ESTRUTURA" }
+      );
+      notificar(data?.message || "Base da escola zerada com sucesso!");
+      carregar();
+    } catch (err) {
+      notificar(err?.response?.data?.message || "Erro ao zerar base da escola.", "erro");
+    }
+  };
+
   const confirmarBaixaFatura = async (fat) => {
     const motivo = window.prompt(`Informe o comprovante/motivo para baixar manualmente a Fatura #${fat.id}:`);
     if (!motivo || motivo.trim().length < 5) return;
@@ -805,13 +827,25 @@ export default function PlataformaFaturamentoHorariosTab() {
                           </button>
 
                           {esc.modo_contratacao === "HORARIOS_STANDALONE" && (
-                            <button
-                              type="button"
-                              onClick={() => promoverParaErp(esc)}
-                              className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-bold text-[11px] cursor-pointer"
-                            >
-                              Upgrade ERP ↗
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => promoverParaErp(esc)}
+                                className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-bold text-[11px] cursor-pointer"
+                              >
+                                Upgrade ERP ↗
+                              </button>
+                              {!isPagante && (
+                                <button
+                                  type="button"
+                                  onClick={() => zerarBaseTeste(esc)}
+                                  title="Zera 100% das turmas, professores, disciplinas e grades mantendo o login ativo para novo teste do zero"
+                                  className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-extrabold text-[11px] cursor-pointer"
+                                >
+                                  🧹 Zerar Base
+                                </button>
+                              )}
+                            </>
                           )}
                         </div>
                       </td>

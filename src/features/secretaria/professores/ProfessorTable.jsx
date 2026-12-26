@@ -15,9 +15,11 @@ import {
   XCircleIcon,
   AcademicCapIcon,
   ArrowPathRoundedSquareIcon,
+  ExclamationTriangleIcon,
 } from "@heroicons/react/24/solid";
 import { FiTrash2 } from "react-icons/fi";
 import { useNavigate } from "react-router-dom";
+import { obterCargaCadastroProfessor } from "./coerenciaCargaHelper";
 
 // ─────────────────────────────────────────────────────────────
 function formatarCPF(cpf = "") {
@@ -246,8 +248,12 @@ export default function ProfessorTable({
         ];
         const isInativo = p.status === "inativo";
         const isExpanded = expanded.has(p.id);
+        const infoCadastro = obterCargaCadastroProfessor(p, resumoCarga);
 
         const partesTooltipCarga = [];
+        if (infoCadastro.efetiva > 0) {
+          partesTooltipCarga.push(`Carga no cadastro: ${infoCadastro.efetiva}h`);
+        }
         if (resumoCarga.carga_vinculos > 0) {
           partesTooltipCarga.push(`Vínculos regulares: ${resumoCarga.carga_vinculos}h`);
         }
@@ -256,12 +262,14 @@ export default function ProfessorTable({
             `Turmas de Agrupamento: +${resumoCarga.carga_agrupamentos_extras}h`
           );
         }
-        const tooltipCarga = resumoCarga.semestres_distintos
+        const tooltipCarga = infoCadastro.inconsistente
+          ? `⚠️ Divergência detectada: vínculos somam ${resumoCarga.carga_total}h, mas o cadastro do professor está em ${infoCadastro.bruta}h. Clique para alinhar.`
+          : resumoCarga.semestres_distintos
           ? `Carga semanal por semestre — 1º Sem: ${resumoCarga.carga_sem1}h · 2º Sem: ${resumoCarga.carga_sem2}h${
               partesTooltipCarga.length ? ` (${partesTooltipCarga.join(" | ")})` : ""
             }`
           : partesTooltipCarga.length > 0
-          ? `Carga semanal total: ${resumoCarga.carga_total}h (${partesTooltipCarga.join(" + ")})`
+          ? `Carga vinculada: ${resumoCarga.carga_total}h (${partesTooltipCarga.join(" · ")})`
           : "Nenhuma carga vinculada neste ano letivo";
 
         return (
@@ -394,22 +402,29 @@ export default function ProfessorTable({
 
               {/* Ações */}
               <div className="flex items-center gap-1.5 flex-shrink-0">
-                {/* Badge Somatório de Carga Total (Vínculos + Agrupamentos) */}
+                {/* Badge Somatório de Carga Total (Vínculos + Agrupamentos) com alerta caso haja divergência prévia */}
                 <span
                   title={tooltipCarga}
+                  onClick={infoCadastro.inconsistente && !isInativo ? () => onEdit?.(p) : undefined}
                   className={`inline-flex items-center gap-1 font-extrabold text-xs px-2.5 py-1.5 rounded-xl border tabular-nums select-none ${
-                    resumoCarga.carga_total === 0
+                    infoCadastro.inconsistente
+                      ? "bg-amber-50 text-amber-800 border-amber-300 cursor-pointer hover:bg-amber-100 transition-colors"
+                      : resumoCarga.carga_total === 0
                       ? "bg-slate-50 text-slate-400 border-slate-200"
                       : resumoCarga.carga_agrupamentos_extras > 0
                       ? "bg-purple-50 text-purple-800 border-purple-200"
                       : "bg-indigo-50 text-indigo-800 border-indigo-200"
                   }`}
                 >
+                  {infoCadastro.inconsistente && (
+                    <ExclamationTriangleIcon className="w-3.5 h-3.5 text-amber-600 flex-shrink-0" />
+                  )}
                   <span>
                     Carga total ={" "}
                     {resumoCarga.semestres_distintos
                       ? `${resumoCarga.carga_sem1}/${resumoCarga.carga_sem2}`
                       : resumoCarga.carga_total}
+                    {infoCadastro.inconsistente ? ` (Cad: ${infoCadastro.bruta}h)` : ""}
                   </span>
                 </span>
 

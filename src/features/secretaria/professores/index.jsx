@@ -136,10 +136,12 @@ export default function Professores() {
     setIsFormOpen(true);
   };
 
-  // Busca dados completos para edição (garantindo consistência)
+  // Busca dados completos para edição no escopo do anoLetivo selecionado (garantindo coerência com vínculos)
   const abrirEdicao = async (prof) => {
     try {
-      const { data } = await api.get(`/api/professores/${prof.id}`);
+      const { data } = await api.get(`/api/professores/${prof.id}`, {
+        params: { ano_letivo: anoLetivo },
+      });
       setProfessorSelecionado(data);
       setIsFormOpen(true);
     } catch (err) {
@@ -148,28 +150,37 @@ export default function Professores() {
     }
   };
 
-  // Salvar (novo/edição) — suporta renomear Prof_1 -> Titular Real, editar CPF opcional e vínculo
+  // Salvar (novo/edição) — suporta renomear Prof_1 -> Titular Real, editar CPF opcional, carga de cadastro e coerência atômica com vínculos
   const handleSaveProfessor = async (dados) => {
     if (professorSelecionado) {
       try {
-        await api.patch(`/api/professores/${professorSelecionado.id}/dados-basicos`, {
+        const res = await api.patch(`/api/professores/${professorSelecionado.id}/dados-basicos`, {
           nome: dados.nome,
           apelido: dados.apelido,
           cpf: dados.cpf,
+          aulas: dados.aulas,
+          turno: dados.turno || null,
+          disciplina_id: dados.disciplina_id || null,
+          ano_letivo: anoLetivo,
+          ajustar_vinculo_unico: Boolean(dados.ajustar_vinculo_unico),
         });
-        if (dados.turno && dados.disciplina_id) {
-          await api.put(`/api/professores/${professorSelecionado.id}`, {
-            disciplina_id: dados.disciplina_id,
-            aulas: dados.aulas,
-            turno: dados.turno,
-          }).catch(() => {});
-        }
-        setMensagemSucesso("✅ Professor atualizado mantendo vínculos e grade horária!");
+        setMensagemSucesso(
+          `✅ ${
+            res?.data?.message ||
+            "Professor atualizado mantendo coerência entre cadastro, vínculos e grade horária!"
+          }`
+        );
         setIsFormOpen(false);
         reload();
         setTimeout(() => setMensagemSucesso(""), 3500);
         return true;
       } catch (err) {
+        if (
+          err.response?.status === 409 &&
+          err.response?.data?.code === "CADASTRO_MENOR_QUE_VINCULOS"
+        ) {
+          return { ok: false, conflict: err.response.data };
+        }
         console.error("Erro ao atualizar professor:", err);
         alert("Falha ao atualizar professor: " + (err.response?.data?.message || err.message));
         return false;
@@ -205,20 +216,35 @@ export default function Professores() {
     setIsVinculoOpen(true);
   };
 
-  const handleSalvarVinculo = async ({ turno, disciplina_id, aulas, semestre }) => {
+  const handleSalvarVinculo = async ({
+    turno,
+    disciplina_id,
+    aulas,
+    semestre,
+    atualizar_carga_cadastro = false,
+    nova_carga_cadastro = null,
+  }) => {
     try {
-      await api.post(`/api/professores/${professorParaVinculo.id}/vinculos`, {
+      const res = await api.post(`/api/professores/${professorParaVinculo.id}/vinculos`, {
         turno,
         disciplina_id,
         aulas,
         semestre,
         ano_letivo: anoLetivo,
+        atualizar_carga_cadastro,
+        nova_carga_cadastro,
       });
-      setMensagemSucesso("✅ Vínculo adicionado com sucesso!");
+      setMensagemSucesso(`✅ ${res?.data?.message || "Vínculo adicionado com sucesso!"}`);
       reload();
-      setTimeout(() => setMensagemSucesso(""), 3000);
+      setTimeout(() => setMensagemSucesso(""), 3500);
       return true;
     } catch (err) {
+      if (
+        err.response?.status === 409 &&
+        err.response?.data?.code === "CARGA_VINCULOS_EXCEDE_CADASTRO"
+      ) {
+        return { ok: false, conflict: err.response.data };
+      }
       return (
         err.response?.data?.message ||
         err.message ||
@@ -227,9 +253,17 @@ export default function Professores() {
     }
   };
 
-  const handleEditarVinculo = async ({ vinculo_id, turno, disciplina_id, aulas, semestre }) => {
+  const handleEditarVinculo = async ({
+    vinculo_id,
+    turno,
+    disciplina_id,
+    aulas,
+    semestre,
+    atualizar_carga_cadastro = false,
+    nova_carga_cadastro = null,
+  }) => {
     try {
-      await api.put(
+      const res = await api.put(
         `/api/professores/${professorParaVinculo.id}/vinculos/${vinculo_id}`,
         {
           turno,
@@ -237,13 +271,21 @@ export default function Professores() {
           aulas,
           semestre,
           ano_letivo: anoLetivo,
+          atualizar_carga_cadastro,
+          nova_carga_cadastro,
         }
       );
-      setMensagemSucesso("✅ Vínculo atualizado com sucesso!");
+      setMensagemSucesso(`✅ ${res?.data?.message || "Vínculo atualizado com sucesso!"}`);
       reload();
-      setTimeout(() => setMensagemSucesso(""), 3000);
+      setTimeout(() => setMensagemSucesso(""), 3500);
       return true;
     } catch (err) {
+      if (
+        err.response?.status === 409 &&
+        err.response?.data?.code === "CARGA_VINCULOS_EXCEDE_CADASTRO"
+      ) {
+        return { ok: false, conflict: err.response.data };
+      }
       return (
         err.response?.data?.message ||
         err.message ||
@@ -483,7 +525,9 @@ export default function Professores() {
           onSubmit={handleSaveProfessor}
           onActivate={handleAtivarProfessor}
           professor={professorSelecionado}
+          anoLetivo={anoLetivo}
           onAdicionarVinculo={(prof) => abrirVinculo(prof, { abaInicial: "criar" })}
+          onEditarVinculos={(prof) => abrirVinculo(prof, { abaInicial: "editar" })}
         />
       )}
 
@@ -494,6 +538,7 @@ export default function Professores() {
           onClose={() => setIsVinculoOpen(false)}
           onSalvar={handleSalvarVinculo}
           onEditar={handleEditarVinculo}
+          onAbrirEditarDocente={(prof) => abrirEdicao(prof)}
           professor={professorParaVinculo}
           anoLetivo={anoLetivo}
           abaInicial={vinculoModalConfig.abaInicial}

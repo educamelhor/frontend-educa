@@ -5,27 +5,34 @@
 // e Professores / Vagas Genéricas (Prof_1..Prof_N ou colados do Excel, sem CPF)
 // ============================================================================
 
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../../services/api";
 import CleanIntInput from "../../components/ui/CleanIntInput";
 
+const TURNO_LABELS = {
+  matutino: "Matutino",
+  vespertino: "Vespertino",
+  noturno: "Noturno",
+  integral: "Integral",
+};
+
 const DISCIPLINAS_PADRAO_BNCC = [
-  { codigo_canonico: "LGG_LP", nome: "Língua Portuguesa", abreviatura: "PORT", carga_fund1: 5, carga_fund2: 5, carga_medio: 4, ativa: true },
-  { codigo_canonico: "MAT_MAT", nome: "Matemática", abreviatura: "MAT", carga_fund1: 5, carga_fund2: 5, carga_medio: 4, ativa: true },
-  { codigo_canonico: "CNT_CIE", nome: "Ciências", abreviatura: "CIÊN", carga_fund1: 3, carga_fund2: 4, carga_medio: 0, ativa: true },
-  { codigo_canonico: "CHS_HIS", nome: "História", abreviatura: "HIST", carga_fund1: 2, carga_fund2: 3, carga_medio: 2, ativa: true },
-  { codigo_canonico: "CHS_GEO", nome: "Geografia", abreviatura: "GEO", carga_fund1: 2, carga_fund2: 3, carga_medio: 2, ativa: true },
-  { codigo_canonico: "LGG_ING", nome: "Língua Inglesa", abreviatura: "ING", carga_fund1: 1, carga_fund2: 2, carga_medio: 2, ativa: true },
-  { codigo_canonico: "LGG_ART", nome: "Arte", abreviatura: "ART", carga_fund1: 2, carga_fund2: 2, carga_medio: 1, ativa: true },
-  { codigo_canonico: "LGG_EDF", nome: "Educação Física", abreviatura: "ED.F", carga_fund1: 2, carga_fund2: 2, carga_medio: 2, ativa: true },
-  { codigo_canonico: "CNT_BIO", nome: "Biologia", abreviatura: "BIO", carga_fund1: 0, carga_fund2: 0, carga_medio: 2, ativa: true },
-  { codigo_canonico: "CNT_FIS", nome: "Física", abreviatura: "FÍS", carga_fund1: 0, carga_fund2: 0, carga_medio: 2, ativa: true },
-  { codigo_canonico: "CNT_QUI", nome: "Química", abreviatura: "QUÍ", carga_fund1: 0, carga_fund2: 0, carga_medio: 2, ativa: true },
-  { codigo_canonico: "CHS_FIL", nome: "Filosofia", abreviatura: "FIL", carga_fund1: 0, carga_fund2: 0, carga_medio: 1, ativa: true },
-  { codigo_canonico: "CHS_SOC", nome: "Sociologia", abreviatura: "SOC", carga_fund1: 0, carga_fund2: 0, carga_medio: 1, ativa: true },
-  { codigo_canonico: "LGG_RED", nome: "Redação", abreviatura: "RED", carga_fund1: 0, carga_fund2: 1, carga_medio: 2, ativa: false },
-  { codigo_canonico: "PV_VIDA", nome: "Projeto de Vida", abreviatura: "P.VID", carga_fund1: 0, carga_fund2: 0, carga_medio: 1, ativa: false },
+  { codigo_canonico: "LGG_LP", nome: "Língua Portuguesa", abreviatura: "PORT", carga_fund1: 5, carga_fund2: 5, carga_medio: 4, opcional: false },
+  { codigo_canonico: "MAT_MAT", nome: "Matemática", abreviatura: "MAT", carga_fund1: 5, carga_fund2: 5, carga_medio: 4, opcional: false },
+  { codigo_canonico: "CNT_CIE", nome: "Ciências", abreviatura: "CIÊN", carga_fund1: 3, carga_fund2: 4, carga_medio: 0, opcional: false },
+  { codigo_canonico: "CHS_HIS", nome: "História", abreviatura: "HIST", carga_fund1: 2, carga_fund2: 3, carga_medio: 2, opcional: false },
+  { codigo_canonico: "CHS_GEO", nome: "Geografia", abreviatura: "GEO", carga_fund1: 2, carga_fund2: 3, carga_medio: 2, opcional: false },
+  { codigo_canonico: "LGG_ING", nome: "Língua Inglesa", abreviatura: "ING", carga_fund1: 1, carga_fund2: 2, carga_medio: 2, opcional: false },
+  { codigo_canonico: "LGG_ART", nome: "Arte", abreviatura: "ART", carga_fund1: 2, carga_fund2: 2, carga_medio: 1, opcional: false },
+  { codigo_canonico: "LGG_EDF", nome: "Educação Física", abreviatura: "ED.F", carga_fund1: 2, carga_fund2: 2, carga_medio: 2, opcional: false },
+  { codigo_canonico: "CNT_BIO", nome: "Biologia", abreviatura: "BIO", carga_fund1: 0, carga_fund2: 0, carga_medio: 2, opcional: false },
+  { codigo_canonico: "CNT_FIS", nome: "Física", abreviatura: "FÍS", carga_fund1: 0, carga_fund2: 0, carga_medio: 2, opcional: false },
+  { codigo_canonico: "CNT_QUI", nome: "Química", abreviatura: "QUÍ", carga_fund1: 0, carga_fund2: 0, carga_medio: 2, opcional: false },
+  { codigo_canonico: "CHS_FIL", nome: "Filosofia", abreviatura: "FIL", carga_fund1: 0, carga_fund2: 0, carga_medio: 1, opcional: false },
+  { codigo_canonico: "CHS_SOC", nome: "Sociologia", abreviatura: "SOC", carga_fund1: 0, carga_fund2: 0, carga_medio: 1, opcional: false },
+  { codigo_canonico: "LGG_RED", nome: "Redação", abreviatura: "RED", carga_fund1: 0, carga_fund2: 1, carga_medio: 2, opcional: true },
+  { codigo_canonico: "PV_VIDA", nome: "Projeto de Vida", abreviatura: "P.VID", carga_fund1: 0, carga_fund2: 0, carga_medio: 1, opcional: true },
 ];
 
 const SERIES_INICIAIS = [
@@ -41,20 +48,72 @@ const SERIES_INICIAIS = [
 export default function SetupRapidoBnccPage() {
   const navigate = useNavigate();
   const anoDefault = new Date().getMonth() >= 9 ? new Date().getFullYear() + 1 : new Date().getFullYear();
+  const isStandalone =
+    typeof window !== "undefined" &&
+    localStorage.getItem("modo_contratacao") === "HORARIOS_STANDALONE";
 
   const [anoLetivo, setAnoLetivo] = useState(anoDefault);
   const [turnos, setTurnos] = useState(["matutino"]);
   const [periodos, setPeriodos] = useState({ matutino: 6, vespertino: 6, noturno: 5, integral: 8 });
   const [series, setSeries] = useState(SERIES_INICIAIS);
   const [disciplinas, setDisciplinas] = useState(DISCIPLINAS_PADRAO_BNCC);
+  const [overridesDisciplina, setOverridesDisciplina] = useState({});
+  const [substituirBaseAno, setSubstituirBaseAno] = useState(isStandalone);
   const [textoProfessores, setTextoProfessores] = useState("");
   const [gerarVagasAuto, setGerarVagasAuto] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [resultado, setResultado] = useState(null);
   const [erro, setErro] = useState("");
 
+  // Contagem viva por segmento (6º ao 9º vs 1ª à 3ª Série) para auto-seleção inteligente das disciplinas BNCC
+  const { qtdFund2, qtdMedio, temFund2, temMedio } = useMemo(() => {
+    let f2 = 0;
+    let med = 0;
+    for (const s of series) {
+      const q = Number(s.qtd_turmas) || 0;
+      if (s.segmento === "MEDIO") med += q;
+      else f2 += q;
+    }
+    return {
+      qtdFund2: f2,
+      qtdMedio: med,
+      temFund2: f2 > 0,
+      temMedio: med > 0,
+    };
+  }, [series]);
+
+  const isDisciplinaAtiva = (d) => {
+    if (Object.prototype.hasOwnProperty.call(overridesDisciplina, d.codigo_canonico)) {
+      return Boolean(overridesDisciplina[d.codigo_canonico]);
+    }
+    if (d.opcional) return false;
+    if (temFund2 && !temMedio) return Number(d.carga_fund2 || 0) > 0;
+    if (!temFund2 && temMedio) return Number(d.carga_medio || 0) > 0;
+    return Number(d.carga_fund2 || 0) > 0 || Number(d.carga_medio || 0) > 0;
+  };
+
   const toggleTurno = (t) => {
-    setTurnos((prev) => (prev.includes(t) ? (prev.length > 1 ? prev.filter((x) => x !== t) : prev) : [...prev, t]));
+    setTurnos((prev) => {
+      const prox = prev.includes(t)
+        ? prev.length > 1
+          ? prev.filter((x) => x !== t)
+          : prev
+        : [...prev, t];
+
+      // Sincroniza imediatamente o turno das séries no Passo 2 para nunca deixar série presa em turno desmarcado!
+      const turnoPadraoLabel = TURNO_LABELS[prox[0]] || "Matutino";
+      setSeries((seriesAntigas) =>
+        seriesAntigas.map((s) => {
+          const sLow = String(s.turno || "").toLowerCase();
+          if (prox.length === 1 || !prox.includes(sLow)) {
+            return { ...s, turno: turnoPadraoLabel };
+          }
+          return s;
+        })
+      );
+
+      return prox;
+    });
   };
 
   const parseLinhasProfessores = () => {
@@ -85,15 +144,24 @@ export default function SetupRapidoBnccPage() {
       return;
     }
 
-    const discsAtivas = disciplinas.filter((d) => d.ativa);
+    const discsAtivas = disciplinas
+      .filter((d) => isDisciplinaAtiva(d))
+      .map((d) => ({ ...d, ativa: true }));
     let profs = parseLinhasProfessores();
+
+    // Garante que nenhuma série seja enviada em um turno que não está marcado no Passo 1
+    const turnoFallbackLabel = TURNO_LABELS[turnos[0]] || "Matutino";
+    const seriesNormalizadas = series.map((s) => {
+      const sLow = String(s.turno || "").toLowerCase();
+      return turnos.includes(sLow) ? s : { ...s, turno: turnoFallbackLabel };
+    });
 
     // Se marcou gerar vagas automáticas e não digitou lista manual, deixa o backend dimensionar automaticamente PROF_<DISC>_1..N com folga ideal para fechar 100%!
     const periodosAjustados = { ...periodos };
     for (const t of turnos) {
       const tLow = String(t).toLowerCase();
       let maxCargaTurmaNoTurno = 0;
-      for (const s of series) {
+      for (const s of seriesNormalizadas) {
         if (Number(s.qtd_turmas) <= 0 || String(s.turno || "").toLowerCase() !== tLow) continue;
         const somaCargaSerie = discsAtivas.reduce((acc, d) => {
           const c =
@@ -118,10 +186,11 @@ export default function SetupRapidoBnccPage() {
         ano_letivo: anoLetivo,
         turnos,
         periodos_por_turno: periodosAjustados,
-        series_turmas: series,
+        series_turmas: seriesNormalizadas,
         disciplinas: discsAtivas,
         professores: profs,
         auto_modular: gerarVagasAuto || profs.length > 0,
+        substituir_base_ano: Boolean(isStandalone && substituirBaseAno),
       });
       setResultado(data?.resumo || {});
     } catch (err) {
@@ -270,20 +339,34 @@ export default function SetupRapidoBnccPage() {
                   >
                     <div>
                       <div className="font-extrabold text-xs text-slate-800">{s.serie}</div>
-                      <select
-                        value={s.turno}
-                        onChange={(e) => {
-                          const next = [...series];
-                          next[idx] = { ...s, turno: e.target.value };
-                          setSeries(next);
-                        }}
-                        className="mt-1 text-[11px] bg-white border border-slate-200 rounded px-1.5 py-0.5 font-semibold text-slate-600"
-                      >
-                        <option value="Matutino">Matutino</option>
-                        <option value="Vespertino">Vespertino</option>
-                        <option value="Noturno">Noturno</option>
-                        <option value="Integral">Integral</option>
-                      </select>
+                      {turnos.length === 1 ? (
+                        <div className="mt-1 inline-block text-[11px] bg-indigo-50 border border-indigo-200 rounded px-2 py-0.5 font-extrabold text-indigo-700">
+                          {TURNO_LABELS[turnos[0]] || "Matutino"}
+                        </div>
+                      ) : (
+                        <select
+                          value={
+                            turnos.includes(String(s.turno || "").toLowerCase())
+                              ? s.turno
+                              : TURNO_LABELS[turnos[0]] || "Matutino"
+                          }
+                          onChange={(e) => {
+                            const next = [...series];
+                            next[idx] = { ...s, turno: e.target.value };
+                            setSeries(next);
+                          }}
+                          className="mt-1 text-[11px] bg-white border border-slate-200 rounded px-1.5 py-0.5 font-semibold text-slate-600"
+                        >
+                          {turnos.map((tId) => {
+                            const lbl = TURNO_LABELS[tId] || tId;
+                            return (
+                              <option key={tId} value={lbl}>
+                                {lbl}
+                              </option>
+                            );
+                          })}
+                        </select>
+                      )}
                     </div>
                     <div className="flex items-center gap-1.5">
                       <span className="text-[11px] text-slate-500">Qtd:</span>
@@ -308,11 +391,33 @@ export default function SetupRapidoBnccPage() {
               </p>
             </div>
 
-            {/* Passo 3: Matriz Curricular BNCC */}
+            {/* Passo 3: Matriz Curricular BNCC Auto-Inteligente por Segmento */}
             <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
-              <h2 className="text-base font-extrabold text-slate-900">
-                3. Matriz Curricular Base BNCC (Aulas semanais por turma — editável)
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-extrabold text-slate-900">
+                  3. Matriz Curricular Base BNCC (Aulas semanais por turma — editável)
+                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-extrabold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
+                    {temFund2 && !temMedio
+                      ? `✨ Auto-selecionado: Ensino Fundamental II (${qtdFund2} turmas)`
+                      : !temFund2 && temMedio
+                      ? `✨ Auto-selecionado: Ensino Médio (${qtdMedio} turmas)`
+                      : temFund2 && temMedio
+                      ? `✨ Auto-selecionado: Fund. II (${qtdFund2}t) + Ensino Médio (${qtdMedio}t)`
+                      : "✨ Selecione as turmas acima para auto-ajustar a matriz"}
+                  </span>
+                  {Object.keys(overridesDisciplina).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setOverridesDisciplina({})}
+                      className="text-[11px] font-bold text-indigo-700 hover:underline cursor-pointer"
+                    >
+                      ↺ Restaurar seleção automática
+                    </button>
+                  )}
+                </div>
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-xs border-collapse">
                   <thead>
@@ -320,45 +425,81 @@ export default function SetupRapidoBnccPage() {
                       <th className="p-2 text-left">Usar</th>
                       <th className="p-2 text-left">Disciplina</th>
                       <th className="p-2 text-center">Sigla</th>
-                      <th className="p-2 text-center">Aulas Fund. II (6º ao 9º)</th>
-                      <th className="p-2 text-center">Aulas Ensino Médio (1ª à 3ª)</th>
+                      <th
+                        className={`p-2 text-center ${
+                          !temFund2 && temMedio ? "opacity-40" : ""
+                        }`}
+                      >
+                        Aulas Fund. II (6º ao 9º)
+                      </th>
+                      <th
+                        className={`p-2 text-center ${
+                          temFund2 && !temMedio ? "opacity-40" : ""
+                        }`}
+                      >
+                        Aulas Ensino Médio (1ª à 3ª)
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
-                    {disciplinas.map((d, idx) => (
-                      <tr key={d.codigo_canonico} className="border-b border-slate-100">
-                        <td className="p-2">
-                          <input
-                            type="checkbox"
-                            checked={d.ativa}
-                            onChange={(e) => {
-                              const next = [...disciplinas];
-                              next[idx] = { ...d, ativa: e.target.checked };
-                              setDisciplinas(next);
-                            }}
-                          />
-                        </td>
-                        <td className="p-2 font-bold text-slate-800">{d.nome}</td>
-                        <td className="p-2 text-center font-mono text-slate-500">{d.abreviatura}</td>
-                        {["carga_fund2", "carga_medio"].map((campo) => (
-                          <td key={campo} className="p-2 text-center">
-                            <CleanIntInput
-                              min={0}
-                              max={15}
-                              fallback={0}
-                              disabled={!d.ativa}
-                              value={d[campo]}
-                              onChangeValue={(num) => {
-                                const next = [...disciplinas];
-                                next[idx] = { ...d, [campo]: num };
-                                setDisciplinas(next);
+                    {disciplinas.map((d, idx) => {
+                      const ativa = isDisciplinaAtiva(d);
+                      return (
+                        <tr
+                          key={d.codigo_canonico}
+                          className={`border-b border-slate-100 transition ${
+                            ativa ? "bg-white" : "bg-slate-50/70 opacity-55"
+                          }`}
+                        >
+                          <td className="p-2">
+                            <input
+                              type="checkbox"
+                              checked={ativa}
+                              onChange={(e) => {
+                                setOverridesDisciplina((prev) => ({
+                                  ...prev,
+                                  [d.codigo_canonico]: e.target.checked,
+                                }));
                               }}
-                              className="w-14 px-1.5 py-1 border rounded-lg text-center font-bold outline-none focus:border-indigo-600 disabled:opacity-45"
                             />
                           </td>
-                        ))}
-                      </tr>
-                    ))}
+                          <td className="p-2 font-bold text-slate-800">
+                            {d.nome}
+                            {!ativa && !d.opcional && (
+                              <span className="ml-2 text-[10px] font-semibold text-slate-400">
+                                ({temFund2 && !temMedio ? "Ensino Médio" : "Fundamental II"})
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-2 text-center font-mono text-slate-500">{d.abreviatura}</td>
+                          {["carga_fund2", "carga_medio"].map((campo) => {
+                            const colInativaSegmento =
+                              (campo === "carga_fund2" && !temFund2 && temMedio) ||
+                              (campo === "carga_medio" && temFund2 && !temMedio);
+                            return (
+                              <td
+                                key={campo}
+                                className={`p-2 text-center ${colInativaSegmento ? "opacity-40" : ""}`}
+                              >
+                                <CleanIntInput
+                                  min={0}
+                                  max={15}
+                                  fallback={0}
+                                  disabled={!ativa}
+                                  value={d[campo]}
+                                  onChangeValue={(num) => {
+                                    const next = [...disciplinas];
+                                    next[idx] = { ...d, [campo]: num };
+                                    setDisciplinas(next);
+                                  }}
+                                  className="w-14 px-1.5 py-1 border rounded-lg text-center font-bold outline-none focus:border-indigo-600 disabled:opacity-45"
+                                />
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -391,6 +532,24 @@ export default function SetupRapidoBnccPage() {
                 className="w-full p-3 rounded-2xl border border-slate-300 text-xs font-mono outline-none focus:border-indigo-500"
               />
             </div>
+
+            {isStandalone && (
+              <label className="flex items-start gap-2.5 p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-950 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={substituirBaseAno}
+                  onChange={(e) => setSubstituirBaseAno(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 shrink-0"
+                />
+                <span>
+                  <strong className="font-extrabold">
+                    🧹 Substituir rascunho anterior de {anoLetivo} por esta nova estrutura limpa (Recomendado):
+                  </strong>{" "}
+                  remove turmas e vagas genéricas de simulações anteriores em {anoLetivo} antes de criar as turmas acima.{" "}
+                  <em>(Desmarque apenas se quiser acrescentar mais um turno mantendo as turmas já criadas).</em>
+                </span>
+              </label>
+            )}
 
             <div className="flex justify-end">
               <button

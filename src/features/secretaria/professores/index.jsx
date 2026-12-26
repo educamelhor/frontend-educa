@@ -71,9 +71,13 @@ export default function Professores() {
     setTimeout(() => setMensagemSucesso(""), 4000);
   };
 
-  // VinculoForm — adicionar vínculo a professor existente
+  // VinculoForm — adicionar ou editar vínculo de professor existente
   const [isVinculoOpen, setIsVinculoOpen] = useState(false);
   const [professorParaVinculo, setProfessorParaVinculo] = useState(null);
+  const [vinculoModalConfig, setVinculoModalConfig] = useState({
+    abaInicial: "criar",
+    vinculoInicialKey: null,
+  });
 
   // Exclusão em lote
   const [isLoteOpen, setIsLoteOpen] = useState(false);
@@ -189,9 +193,15 @@ export default function Professores() {
     }
   };
 
-  // Adicionar vínculo a professor já existente
-  const abrirVinculo = (prof) => {
-    setProfessorParaVinculo(prof);
+  // Abrir modal de vínculo (fallback padrão na aba "criar", ou direto na aba "editar" ao clicar em um badge)
+  const abrirVinculo = (prof, opcoes = {}) => {
+    const profHidratado =
+      professores.find((item) => Number(item.id) === Number(prof?.id)) || prof;
+    setProfessorParaVinculo(profHidratado);
+    setVinculoModalConfig({
+      abaInicial: opcoes.abaInicial === "editar" ? "editar" : "criar",
+      vinculoInicialKey: opcoes.vinculoInicialKey ?? null,
+    });
     setIsVinculoOpen(true);
   };
 
@@ -209,8 +219,36 @@ export default function Professores() {
       setTimeout(() => setMensagemSucesso(""), 3000);
       return true;
     } catch (err) {
-      alert("Falha ao adicionar vínculo: " + (err.response?.data?.message || err.message));
-      return false;
+      return (
+        err.response?.data?.message ||
+        err.message ||
+        "Falha ao adicionar vínculo."
+      );
+    }
+  };
+
+  const handleEditarVinculo = async ({ vinculo_id, turno, disciplina_id, aulas, semestre }) => {
+    try {
+      await api.put(
+        `/api/professores/${professorParaVinculo.id}/vinculos/${vinculo_id}`,
+        {
+          turno,
+          disciplina_id,
+          aulas,
+          semestre,
+          ano_letivo: anoLetivo,
+        }
+      );
+      setMensagemSucesso("✅ Vínculo atualizado com sucesso!");
+      reload();
+      setTimeout(() => setMensagemSucesso(""), 3000);
+      return true;
+    } catch (err) {
+      return (
+        err.response?.data?.message ||
+        err.message ||
+        "Falha ao atualizar vínculo."
+      );
     }
   };
 
@@ -426,7 +464,13 @@ export default function Professores() {
         loading={loading}
         onDelete={abrirExcluir}
         onEdit={abrirEdicao}
-        onAdicionarVinculo={abrirVinculo}
+        onAdicionarVinculo={(prof) => abrirVinculo(prof, { abaInicial: "criar" })}
+        onEditarVinculo={(prof, vinculo) =>
+          abrirVinculo(prof, {
+            abaInicial: "editar",
+            vinculoInicialKey: vinculo?.id != null ? String(vinculo.id) : null,
+          })
+        }
         onRemoverVinculo={handleRemoverVinculo}
         onSubstituir={abrirSubstituicao}
       />
@@ -439,18 +483,21 @@ export default function Professores() {
           onSubmit={handleSaveProfessor}
           onActivate={handleAtivarProfessor}
           professor={professorSelecionado}
-          onAdicionarVinculo={abrirVinculo}
+          onAdicionarVinculo={(prof) => abrirVinculo(prof, { abaInicial: "criar" })}
         />
       )}
 
-      {/* Modal: Adicionar Vínculo */}
+      {/* Modal: Criar / Editar Vínculo */}
       {isVinculoOpen && (
         <VinculoForm
           open={isVinculoOpen}
           onClose={() => setIsVinculoOpen(false)}
           onSalvar={handleSalvarVinculo}
+          onEditar={handleEditarVinculo}
           professor={professorParaVinculo}
           anoLetivo={anoLetivo}
+          abaInicial={vinculoModalConfig.abaInicial}
+          vinculoInicialKey={vinculoModalConfig.vinculoInicialKey}
         />
       )}
 

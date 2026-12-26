@@ -197,6 +197,7 @@ export default function ProfessorTable({
   onDelete,
   onEdit,
   onAdicionarVinculo,
+  onEditarVinculo,
   onRemoverVinculo,
   onSubstituir,
 }) {
@@ -342,8 +343,18 @@ export default function ProfessorTable({
                         }
 
                         const v = item.data;
+                        const podeClicarEditar = Boolean(onEditarVinculo && !isInativo);
                         return (
-                          <div key={v.id ?? `${v.turno}-${v.disciplina_id}`} className="flex items-center gap-1 bg-blue-50 border border-blue-100 rounded-lg px-2 py-0.5 group">
+                          <div
+                            key={v.id ?? `${v.turno}-${v.disciplina_id}`}
+                            onClick={podeClicarEditar ? () => onEditarVinculo(p, v) : undefined}
+                            title={podeClicarEditar ? "Clique para editar este vínculo" : undefined}
+                            className={`flex items-center gap-1 bg-blue-50 border border-blue-100 rounded-lg px-2 py-0.5 group ${
+                              podeClicarEditar
+                                ? "cursor-pointer hover:bg-blue-100/80 hover:border-blue-300 transition-colors"
+                                : ""
+                            }`}
+                          >
                             <TurnoTag turno={v.turno} />
                             <SemestreTag semestre={v.semestre} />
                             <span className="text-[11px] font-semibold text-blue-700 truncate max-w-[130px]">
@@ -354,8 +365,12 @@ export default function ProfessorTable({
                             )}
                             {onRemoverVinculo && v.id && (
                               <button
+                                type="button"
                                 title="Remover vínculo"
-                                onClick={() => onRemoverVinculo(p.id, v.id)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onRemoverVinculo(p.id, v.id);
+                                }}
                                 className="opacity-0 group-hover:opacity-100 transition-opacity text-red-400 hover:text-red-600 ml-0.5"
                               >
                                 <XCircleIcon className="w-3.5 h-3.5" />
@@ -398,10 +413,11 @@ export default function ProfessorTable({
                   </span>
                 </span>
 
-                {/* + Vínculo */}
+                {/* + Vínculo (Criar ou Editar) */}
                 {onAdicionarVinculo && !isInativo && (
                   <button
-                    title="Adicionar vínculo"
+                    type="button"
+                    title="Criar ou editar vínculo"
                     onClick={() => onAdicionarVinculo(p)}
                     className="flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-xs px-2.5 py-1.5 rounded-xl border border-emerald-200 transition-all hover:shadow-sm"
                   >

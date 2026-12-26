@@ -1,10 +1,13 @@
 // src/features/secretaria/professores/VinculoForm.jsx
 // ============================================================
-// Modal premium para ADICIONAR ou EDITAR vínculos do professor
-// (turno + disciplina + aulas)
+// Modal Clean Orientado para ADICIONAR ou EDITAR vínculos do professor
+// - Aba 1 (fallback padrão): Criar Vínculo
+// - Aba 2: Editar Vínculo
+//   • 1 vínculo cadastrado -> carrega dados automaticamente
+//   • 2+ vínculos cadastrados -> exibe 1 badge por vínculo solicitando qual editar
 // ============================================================
 
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import ReactDOM from "react-dom";
 import {
   XMarkIcon,
@@ -15,11 +18,38 @@ import {
   MagnifyingGlassIcon,
   ChevronRightIcon,
   PlusCircleIcon,
+  PencilSquareIcon,
 } from "@heroicons/react/24/solid";
 import api from "../../../services/api";
 import CleanIntInput from "../../../components/ui/CleanIntInput";
 
 const norm = (v) => String(v ?? "").trim().toUpperCase();
+
+const turnoBadgeStyles = {
+  MATUTINO: "bg-amber-100 text-amber-800 border-amber-200",
+  VESPERTINO: "bg-orange-100 text-orange-800 border-orange-200",
+  NOTURNO: "bg-indigo-100 text-indigo-800 border-indigo-200",
+  INTEGRAL: "bg-emerald-100 text-emerald-800 border-emerald-200",
+};
+
+function labelSemestreCurto(sem) {
+  const s = Number(sem) || 0;
+  if (s === 1) return "1º SEM";
+  if (s === 2) return "2º SEM";
+  return "ANUAL";
+}
+
+function corSemestreCurto(sem) {
+  const s = Number(sem) || 0;
+  if (s === 1) return "bg-cyan-100 text-cyan-800 border-cyan-200";
+  if (s === 2) return "bg-amber-100 text-amber-800 border-amber-200";
+  return "bg-emerald-100 text-emerald-800 border-emerald-200";
+}
+
+function getVinculoKey(v, idx = 0) {
+  if (!v) return "";
+  return v.id != null ? String(v.id) : `legado_${idx}_${norm(v.turno)}_${v.disciplina_id ?? 0}`;
+}
 
 // ─── Mini-modal de seleção de disciplina ──────────────────────
 function DisciplinaModal({ open, disciplinas, selectedId, onSelect, onClose }) {
@@ -27,15 +57,19 @@ function DisciplinaModal({ open, disciplinas, selectedId, onSelect, onClose }) {
   const inputRef = useRef(null);
 
   useEffect(() => {
-    if (open) { setSearch(""); setTimeout(() => inputRef.current?.focus(), 50); }
+    if (open) {
+      setSearch("");
+      setTimeout(() => inputRef.current?.focus(), 50);
+    }
   }, [open]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return disciplinas;
-    return disciplinas.filter(d =>
-      (d.disciplina ?? d.nome ?? "").toLowerCase().includes(q) ||
-      (d.etapa ?? "").toLowerCase().includes(q)
+    return disciplinas.filter(
+      (d) =>
+        (d.disciplina ?? d.nome ?? "").toLowerCase().includes(q) ||
+        (d.etapa ?? "").toLowerCase().includes(q)
     );
   }, [disciplinas, search]);
 
@@ -50,17 +84,23 @@ function DisciplinaModal({ open, disciplinas, selectedId, onSelect, onClose }) {
       <div
         className="bg-white rounded-2xl shadow-2xl w-full flex flex-col overflow-hidden"
         style={{ maxWidth: 480, maxHeight: "75vh" }}
-        onClick={e => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
       >
         <div className="bg-gradient-to-r from-blue-900 to-blue-700 p-4 flex justify-between items-center text-white flex-shrink-0">
           <div className="flex items-center gap-3">
-            <div className="bg-white/20 p-2 rounded-xl"><BookOpenIcon className="w-5 h-5 text-white" /></div>
+            <div className="bg-white/20 p-2 rounded-xl">
+              <BookOpenIcon className="w-5 h-5 text-white" />
+            </div>
             <div>
               <h3 className="text-base font-bold">Selecionar Disciplina</h3>
               <p className="text-blue-200 text-xs">{disciplinas.length} disponíveis</p>
             </div>
           </div>
-          <button onClick={onClose} className="bg-white/10 hover:bg-white/20 p-1.5 rounded-full transition-all">
+          <button
+            type="button"
+            onClick={onClose}
+            className="bg-white/10 hover:bg-white/20 p-1.5 rounded-full transition-all"
+          >
             <XMarkIcon className="w-4 h-4 text-white" />
           </button>
         </div>
@@ -71,7 +111,7 @@ function DisciplinaModal({ open, disciplinas, selectedId, onSelect, onClose }) {
               ref={inputRef}
               type="text"
               value={search}
-              onChange={e => setSearch(e.target.value)}
+              onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar disciplina…"
               className="w-full pl-9 pr-3 py-2 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
@@ -81,16 +121,26 @@ function DisciplinaModal({ open, disciplinas, selectedId, onSelect, onClose }) {
           {filtered.length === 0 ? (
             <p className="text-center text-gray-400 py-8 text-sm">Nenhuma disciplina encontrada</p>
           ) : (
-            filtered.map(d => {
+            filtered.map((d) => {
               const isSelected = String(d.id) === String(selectedId);
               return (
                 <button
+                  type="button"
                   key={d.id}
-                  onClick={() => { onSelect(d); onClose(); }}
-                  className={`w-full px-4 py-3 flex items-center justify-between text-left border-b border-gray-50 transition-all hover:bg-blue-50 ${isSelected ? "bg-blue-50" : ""}`}
+                  onClick={() => {
+                    onSelect(d);
+                    onClose();
+                  }}
+                  className={`w-full px-4 py-3 flex items-center justify-between text-left border-b border-gray-50 transition-all hover:bg-blue-50 ${
+                    isSelected ? "bg-blue-50" : ""
+                  }`}
                 >
                   <div>
-                    <p className={`text-sm font-semibold ${isSelected ? "text-blue-700" : "text-gray-800"}`}>
+                    <p
+                      className={`text-sm font-semibold ${
+                        isSelected ? "text-blue-700" : "text-gray-800"
+                      }`}
+                    >
                       {(d.disciplina ?? d.nome ?? "—").toUpperCase()}
                     </p>
                     {d.etapa && <p className="text-xs text-gray-400">{d.etapa}</p>}
@@ -108,18 +158,122 @@ function DisciplinaModal({ open, disciplinas, selectedId, onSelect, onClose }) {
 }
 
 // ─── Componente principal ──────────────────────────────────────
-export default function VinculoForm({ open, onClose, onSalvar, professor, anoLetivo }) {
+export default function VinculoForm({
+  open,
+  onClose,
+  onSalvar,
+  onEditar,
+  professor,
+  anoLetivo,
+  abaInicial = "criar",
+  vinculoInicialKey = null,
+}) {
+  const [aba, setAba] = useState("criar"); // "criar" (fallback) | "editar"
+  const [vinculoSelecionadoKey, setVinculoSelecionadoKey] = useState(null);
   const [form, setForm] = useState({ turno: "", disciplina_id: "", aulas: 2, semestre: 0 });
   const [erros, setErros] = useState({});
+  const [erroApi, setErroApi] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [disciplinas, setDisciplinas] = useState([]);
   const [turnos, setTurnos] = useState([]);
   const [discModalOpen, setDiscModalOpen] = useState(false);
 
+  const vinculosExistentes = useMemo(() => {
+    const lista = Array.isArray(professor?.vinculos) ? professor.vinculos : [];
+    return lista
+      .filter((v) => v && String(v.vinculo_status || "ativo").toLowerCase() !== "inativo")
+      .map((v, idx) => ({
+        ...v,
+        _uiKey: getVinculoKey(v, idx),
+      }));
+  }, [professor]);
+
+  const vinculoEmEdicao = useMemo(
+    () => vinculosExistentes.find((v) => v._uiKey === vinculoSelecionadoKey) || null,
+    [vinculosExistentes, vinculoSelecionadoKey]
+  );
+
+  const carregarDadosVinculoNoForm = useCallback((v) => {
+    if (!v) return;
+    setForm({
+      turno: norm(v.turno),
+      disciplina_id: v.disciplina_id != null ? Number(v.disciplina_id) : "",
+      aulas: Math.max(0, Number(v.aulas) || 0),
+      semestre: Number(v.semestre) || 0,
+    });
+    setErros({});
+    setErroApi("");
+  }, []);
+
+  const ativarAbaCriar = useCallback(() => {
+    setAba("criar");
+    setVinculoSelecionadoKey(null);
+    setForm({ turno: "", disciplina_id: "", aulas: 2, semestre: 0 });
+    setErros({});
+    setErroApi("");
+  }, []);
+
+  const ativarAbaEditar = useCallback(
+    (preferKey = null) => {
+      setAba("editar");
+      setErros({});
+      setErroApi("");
+
+      if (vinculosExistentes.length === 0) {
+        setVinculoSelecionadoKey(null);
+        return;
+      }
+
+      if (preferKey) {
+        const alvo = vinculosExistentes.find(
+          (v) => v._uiKey === String(preferKey) || String(v.id) === String(preferKey)
+        );
+        if (alvo) {
+          setVinculoSelecionadoKey(alvo._uiKey);
+          carregarDadosVinculoNoForm(alvo);
+          return;
+        }
+      }
+
+      // Item 4: Se o professor tem apenas 1 vínculo, carrega automaticamente os dados dele!
+      if (vinculosExistentes.length === 1) {
+        const unico = vinculosExistentes[0];
+        setVinculoSelecionadoKey(unico._uiKey);
+        carregarDadosVinculoNoForm(unico);
+        return;
+      }
+
+      // Item 5: Se tiver 2+ vínculos, solicita através dos badges qual deseja editar!
+      setVinculoSelecionadoKey(null);
+    },
+    [vinculosExistentes, carregarDadosVinculoNoForm]
+  );
+
+  const selecionarBadgeVinculoParaEditar = (v) => {
+    if (!v) return;
+    setVinculoSelecionadoKey(v._uiKey);
+    carregarDadosVinculoNoForm(v);
+  };
+
   const selectedDisc = useMemo(
-    () => disciplinas.find(d => String(d.id) === String(form.disciplina_id)),
+    () => disciplinas.find((d) => String(d.id) === String(form.disciplina_id)),
     [disciplinas, form.disciplina_id]
   );
+
+  const nomeDisciplinaExibicao = useMemo(() => {
+    if (selectedDisc) {
+      return (selectedDisc.disciplina ?? selectedDisc.nome ?? "—").toUpperCase();
+    }
+    if (
+      aba === "editar" &&
+      vinculoEmEdicao &&
+      String(vinculoEmEdicao.disciplina_id) === String(form.disciplina_id) &&
+      vinculoEmEdicao.disciplina_nome
+    ) {
+      return String(vinculoEmEdicao.disciplina_nome).toUpperCase();
+    }
+    return "";
+  }, [selectedDisc, aba, vinculoEmEdicao, form.disciplina_id]);
 
   // Detecta se o professor já possui horas alocadas em Turmas de Agrupamento para o (turno, disciplina, semestre) selecionado (Modo Híbrido)
   const agrupamentoExistenteInfo = useMemo(() => {
@@ -144,26 +298,63 @@ export default function VinculoForm({ open, onClose, onSalvar, professor, anoLet
     return horasAgr > 0 ? { horasAgr, nomes } : null;
   }, [professor, form.disciplina_id, form.turno, form.semestre]);
 
+  const wasOpenRef = useRef(false);
+  const lastInitKeyRef = useRef("");
+
+  useEffect(() => {
+    if (!open) {
+      wasOpenRef.current = false;
+      lastInitKeyRef.current = "";
+      return;
+    }
+
+    const currentInitKey = `${professor?.id ?? ""}|${abaInicial}|${vinculoInicialKey ?? ""}`;
+    if (!wasOpenRef.current || lastInitKeyRef.current !== currentInitKey) {
+      wasOpenRef.current = true;
+      lastInitKeyRef.current = currentInitKey;
+      if (abaInicial === "editar" && vinculosExistentes.length > 0) {
+        ativarAbaEditar(vinculoInicialKey);
+      } else {
+        // Fallback padrão: aba Criar
+        ativarAbaCriar();
+      }
+    }
+  }, [open, professor?.id, abaInicial, vinculoInicialKey, vinculosExistentes.length, ativarAbaCriar, ativarAbaEditar]);
+
   useEffect(() => {
     if (!open) return;
-    setForm({ turno: "", disciplina_id: "", aulas: 2, semestre: 0 });
-    setErros({});
     const token = localStorage.getItem("token");
     if (!token) return;
     (async () => {
       try {
-        const resDisc = await api.get("/api/disciplinas", { headers: { Authorization: `Bearer ${token}` } });
-        setDisciplinas(resDisc.data || []);
+        const resDisc = await api.get("/api/disciplinas", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        setDisciplinas(Array.isArray(resDisc.data) ? resDisc.data : resDisc.data?.disciplinas || []);
         const resTurnos = await api.get("/api/turnos", {
           params: anoLetivo ? { ano_letivo: anoLetivo } : undefined,
           headers: { Authorization: `Bearer ${token}` },
         });
         const lista = Array.isArray(resTurnos.data) ? resTurnos.data : [];
-        const normalizados = lista.map(t => typeof t === "string" ? norm(t) : norm(t?.nome ?? t?.turno ?? "")).filter(Boolean);
-        setTurnos(Array.from(new Set([...normalizados, "MATUTINO", "VESPERTINO", "NOTURNO", "INTEGRAL"])));
-      } catch (e) { console.error("Erro ao carregar dados:", e); }
+        const normalizados = lista
+          .map((t) => (typeof t === "string" ? norm(t) : norm(t?.nome ?? t?.turno ?? "")))
+          .filter(Boolean);
+        setTurnos(
+          Array.from(new Set([...normalizados, "MATUTINO", "VESPERTINO", "NOTURNO", "INTEGRAL"]))
+        );
+      } catch (e) {
+        console.error("Erro ao carregar dados:", e);
+      }
     })();
-  }, [open]);
+  }, [open, anoLetivo]);
+
+  const opcoesTurnoFinal = useMemo(() => {
+    const cur = norm(form.turno);
+    if (cur && !turnos.includes(cur)) {
+      return [cur, ...turnos];
+    }
+    return turnos;
+  }, [turnos, form.turno]);
 
   const validar = () => {
     const e = {};
@@ -175,20 +366,54 @@ export default function VinculoForm({ open, onClose, onSalvar, professor, anoLet
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setErroApi("");
+
+    if (aba === "editar" && !vinculoEmEdicao) {
+      setErroApi("Selecione acima qual vínculo deseja editar.");
+      return;
+    }
+
     const novosErros = validar();
-    if (Object.keys(novosErros).length) { setErros(novosErros); return; }
+    if (Object.keys(novosErros).length) {
+      setErros(novosErros);
+      return;
+    }
+
     setEnviando(true);
-    const ok = await onSalvar({
-      turno: form.turno,
-      disciplina_id: Number(form.disciplina_id),
-      aulas: Number(form.aulas),
-      semestre: Number(form.semestre),
-    });
+    let resultado = false;
+
+    if (aba === "editar" && vinculoEmEdicao) {
+      resultado = await onEditar?.({
+        vinculo_id: vinculoEmEdicao.id != null ? vinculoEmEdicao.id : "legado",
+        turno: form.turno,
+        disciplina_id: Number(form.disciplina_id),
+        aulas: Number(form.aulas),
+        semestre: Number(form.semestre),
+      });
+    } else {
+      resultado = await onSalvar?.({
+        turno: form.turno,
+        disciplina_id: Number(form.disciplina_id),
+        aulas: Number(form.aulas),
+        semestre: Number(form.semestre),
+      });
+    }
+
     setEnviando(false);
-    if (ok) onClose();
+    if (resultado === true || resultado?.ok) {
+      onClose();
+    } else if (typeof resultado === "string" && resultado) {
+      setErroApi(resultado);
+    } else if (resultado?.error) {
+      setErroApi(resultado.error);
+    }
   };
 
   if (!open) return null;
+
+  const isModoEditar = aba === "editar";
+  const exibirFormularioCampos =
+    !isModoEditar || (vinculosExistentes.length > 0 && Boolean(vinculoEmEdicao));
 
   return ReactDOM.createPortal(
     <div
@@ -196,135 +421,393 @@ export default function VinculoForm({ open, onClose, onSalvar, professor, anoLet
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-2xl shadow-2xl overflow-hidden w-full max-w-lg flex flex-col transform transition-all"
-        onClick={e => e.stopPropagation()}
+        className="bg-white rounded-2xl shadow-2xl overflow-hidden w-full max-w-lg flex flex-col transform transition-all max-h-[92vh]"
+        onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="bg-gradient-to-r from-emerald-800 to-emerald-600 p-5 flex justify-between items-center text-white relative overflow-hidden">
+        {/* Header dinâmico Clean */}
+        <div
+          className={`p-5 flex justify-between items-center text-white relative overflow-hidden flex-shrink-0 ${
+            isModoEditar
+              ? "bg-gradient-to-r from-blue-800 to-indigo-600"
+              : "bg-gradient-to-r from-emerald-800 to-emerald-600"
+          }`}
+        >
           <div className="absolute top-0 left-0 w-24 h-24 bg-white/10 rounded-full -translate-x-12 -translate-y-12 blur-2xl" />
           <div className="flex items-center gap-3 relative z-10">
-            <div className="bg-white/20 p-2 rounded-xl"><PlusCircleIcon className="w-6 h-6 text-white" /></div>
+            <div className="bg-white/20 p-2 rounded-xl">
+              {isModoEditar ? (
+                <PencilSquareIcon className="w-6 h-6 text-white" />
+              ) : (
+                <PlusCircleIcon className="w-6 h-6 text-white" />
+              )}
+            </div>
             <div>
               <h2 className="text-lg font-bold tracking-tight flex items-center gap-2">
-                <span>Novo Vínculo</span>
+                <span>{isModoEditar ? "Editar Vínculo" : "Novo Vínculo"}</span>
                 {anoLetivo && (
                   <span className="text-xs px-2 py-0.5 rounded-full bg-white/20 text-white font-extrabold">
                     {anoLetivo}
                   </span>
                 )}
               </h2>
-              <p className="text-emerald-100 text-xs opacity-90 truncate max-w-[240px]">
+              <p className="text-white/90 text-xs truncate max-w-[260px]">
                 {professor?.nome || "Professor"}
               </p>
             </div>
           </div>
-          <button type="button" onClick={onClose} className="bg-white/10 hover:bg-white/20 p-2 rounded-full transition-all z-10">
+          <button
+            type="button"
+            onClick={onClose}
+            className="bg-white/10 hover:bg-white/20 p-2 rounded-full transition-all z-10"
+          >
             <XMarkIcon className="w-5 h-5 text-white" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-5 bg-gray-50/50">
-          {/* Turno */}
-          <div className="space-y-1">
-            <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700 ml-1">
-              <ClockIcon className="w-4 h-4 text-emerald-600" /> Turno
-            </label>
-            <select
-              value={form.turno}
-              onChange={e => setForm(p => ({ ...p, turno: e.target.value }))}
-              className="w-full h-11 border border-gray-200 rounded-xl bg-white shadow-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none px-3 font-medium text-gray-700"
-            >
-              <option value="">Selecione o turno...</option>
-              {turnos.map(t => <option key={t} value={t}>{t}</option>)}
-            </select>
-            {erros.turno && <p className="text-red-500 text-xs mt-1 ml-1 italic">{erros.turno}</p>}
-          </div>
-
-          {/* Regime / Semestre */}
-          <div className="space-y-1">
-            <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700 ml-1">
-              🗓️ Regime / Semestre do Vínculo
-            </label>
-            <select
-              value={form.semestre}
-              onChange={e => setForm(p => ({ ...p, semestre: Number(e.target.value) }))}
-              className="w-full h-11 border border-gray-200 rounded-xl bg-white shadow-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none px-3 font-medium text-gray-700"
-            >
-              <option value={0}>🔄 Anual / Ambos os Semestres</option>
-              <option value={1}>🗓️ 1º Semestre</option>
-              <option value={2}>🗓️ 2º Semestre</option>
-            </select>
-          </div>
-
-          {/* Disciplina */}
-          <div className="space-y-1">
-            <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700 ml-1">
-              <BookOpenIcon className="w-4 h-4 text-emerald-600" /> Disciplina
-            </label>
+        {/* Barra Clean de Duas Abas: Criar (Fallback) | Editar */}
+        <div className="px-6 pt-4 pb-2 bg-white border-b border-gray-100 flex-shrink-0">
+          <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200/80">
             <button
               type="button"
-              onClick={() => setDiscModalOpen(true)}
-              className={`w-full h-11 border rounded-xl bg-white shadow-sm px-3 flex items-center gap-2 transition-all outline-none focus:ring-2 focus:ring-emerald-500 hover:border-emerald-400 group ${erros.disciplina_id ? "border-red-400" : "border-gray-200"}`}
+              onClick={ativarAbaCriar}
+              className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                !isModoEditar
+                  ? "bg-white text-emerald-700 shadow-sm border border-emerald-200/80"
+                  : "text-slate-600 hover:text-slate-800"
+              }`}
             >
-              {selectedDisc ? (
-                <span className="font-bold text-gray-800 text-sm flex-1 text-left truncate">
-                  {(selectedDisc.disciplina ?? selectedDisc.nome ?? "—").toUpperCase()}
-                </span>
-              ) : (
-                <span className="text-gray-400 text-sm flex-1 text-left">Selecione a disciplina...</span>
-              )}
-              <ChevronRightIcon className="w-4 h-4 text-gray-300 flex-shrink-0 group-hover:text-emerald-400 transition-colors" />
+              <PlusCircleIcon className="w-4 h-4" />
+              <span>Criar</span>
             </button>
-            {erros.disciplina_id && <p className="text-red-500 text-xs mt-1 ml-1 italic">{erros.disciplina_id}</p>}
+
+            <button
+              type="button"
+              onClick={() => ativarAbaEditar()}
+              className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                isModoEditar
+                  ? "bg-white text-blue-700 shadow-sm border border-blue-200/80"
+                  : "text-slate-600 hover:text-slate-800"
+              }`}
+            >
+              <PencilSquareIcon className="w-4 h-4" />
+              <span>Editar</span>
+              <span
+                className={`text-[10px] px-1.5 py-0.2 rounded-full font-extrabold ${
+                  isModoEditar
+                    ? "bg-blue-100 text-blue-800"
+                    : vinculosExistentes.length > 0
+                    ? "bg-slate-200 text-slate-700"
+                    : "bg-slate-200/70 text-slate-400"
+                }`}
+              >
+                {vinculosExistentes.length}
+              </span>
+            </button>
           </div>
+        </div>
 
-          {/* Aulas */}
-          <div className="space-y-1.5">
-            <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700 ml-1">
-              <AcademicCapIcon className="w-4 h-4 text-emerald-600" /> Carga horária semanal (aulas)
-            </label>
-            <CleanIntInput
-              min={0}
-              max={40}
-              fallback={0}
-              value={form.aulas}
-              onChangeValue={(num) => setForm((p) => ({ ...p, aulas: num }))}
-              className="w-full px-3 border outline-none h-11 rounded-xl shadow-sm border-gray-200 focus:ring-2 focus:ring-emerald-500 font-bold text-center text-emerald-700"
-            />
-            {erros.aulas && <p className="text-red-500 text-xs mt-1 ml-1 italic">{erros.aulas}</p>}
+        <form onSubmit={handleSubmit} className="p-6 space-y-5 bg-gray-50/50 overflow-y-auto flex-1">
+          {/* Contexto da Aba EDITAR */}
+          {isModoEditar && vinculosExistentes.length === 0 && (
+            <div className="p-5 rounded-2xl bg-white border border-slate-200 text-center space-y-3">
+              <p className="text-sm font-bold text-slate-700">
+                Nenhum vínculo cadastrado para este docente em {anoLetivo || "vigência"}.
+              </p>
+              <p className="text-xs text-slate-500">
+                Utilize a aba <strong>Criar</strong> para adicionar o primeiro vínculo de turno e disciplina.
+              </p>
+              <button
+                type="button"
+                onClick={ativarAbaCriar}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-all"
+              >
+                <PlusCircleIcon className="w-4 h-4" />
+                Ir para Criar Vínculo
+              </button>
+            </div>
+          )}
 
-            {agrupamentoExistenteInfo && (
-              <div className="p-3 rounded-xl bg-purple-50 border border-purple-200 text-xs text-purple-950 space-y-1">
-                <div className="font-extrabold text-purple-800">
-                  👥 Modo Híbrido (Turmas Regulares + Agrupamento na mesma disciplina)
-                </div>
-                <p className="text-[11px] text-purple-900 leading-snug">
-                  Este docente já possui <strong>{agrupamentoExistenteInfo.horasAgr}h</strong> em Turma(s) de Agrupamento
-                  {agrupamentoExistenteInfo.nomes ? ` (${agrupamentoExistenteInfo.nomes})` : ""}. Informe acima a{" "}
-                  <strong>carga total da disciplina no turno</strong> (regulares + {agrupamentoExistenteInfo.horasAgr}h do agrupamento).
-                </p>
-                <div className="text-[11px] font-bold text-indigo-900 bg-white/80 px-2.5 py-1 rounded-lg border border-purple-200">
-                  Divisão com {Number(form.aulas) || 0}h:{" "}
-                  <span className="text-emerald-700">
-                    {Math.max(0, (Number(form.aulas) || 0) - agrupamentoExistenteInfo.horasAgr)}h p/ turmas regulares
-                  </span>{" "}
-                  + <span className="text-purple-700">{agrupamentoExistenteInfo.horasAgr}h em Agrupamento</span> ={" "}
-                  <strong>{Math.max(Number(form.aulas) || 0, agrupamentoExistenteInfo.horasAgr)}h totais</strong>
-                </div>
+          {/* Caso 1 único vínculo: badge informativo limpo confirmando o vínculo carregado */}
+          {isModoEditar && vinculosExistentes.length === 1 && vinculoEmEdicao && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-blue-50/80 border border-blue-200 flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-xs font-bold text-blue-900">Vínculo carregado:</span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span
+                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded border uppercase ${
+                    turnoBadgeStyles[norm(vinculoEmEdicao.turno)] ||
+                    "bg-gray-100 text-gray-700 border-gray-200"
+                  }`}
+                >
+                  {norm(vinculoEmEdicao.turno)}
+                </span>
+                <span
+                  className={`text-[9px] font-bold px-1.5 py-0.5 rounded border uppercase ${corSemestreCurto(
+                    vinculoEmEdicao.semestre
+                  )}`}
+                >
+                  {labelSemestreCurto(vinculoEmEdicao.semestre)}
+                </span>
+                <span className="text-xs font-extrabold text-blue-800">
+                  {(vinculoEmEdicao.disciplina_nome || "—").toUpperCase()} ·{" "}
+                  {Number(vinculoEmEdicao.aulas) || 0}h
+                </span>
               </div>
-            )}
-          </div>
+            </div>
+          )}
+
+          {/* Caso 2+ vínculos: solicitação orientada por badges (1 badge para cada vínculo) */}
+          {isModoEditar && vinculosExistentes.length >= 2 && (
+            <div className="p-3.5 rounded-2xl bg-white border border-blue-100 shadow-sm space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-extrabold text-slate-800">
+                  Qual vínculo deseja editar?
+                </p>
+                <span className="text-[11px] font-semibold text-slate-400">
+                  {vinculosExistentes.length} vínculos
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {vinculosExistentes.map((v) => {
+                  const ativo = v._uiKey === vinculoSelecionadoKey;
+                  const tNorm = norm(v.turno);
+                  return (
+                    <button
+                      key={v._uiKey}
+                      type="button"
+                      onClick={() => selecionarBadgeVinculoParaEditar(v)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-left transition-all cursor-pointer ${
+                        ativo
+                          ? "bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-500/20 ring-2 ring-blue-200"
+                          : "bg-slate-50 hover:bg-blue-50/70 text-slate-700 border-slate-200 hover:border-blue-300"
+                      }`}
+                    >
+                      <span
+                        className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded border uppercase ${
+                          ativo
+                            ? "bg-white/20 text-white border-white/30"
+                            : turnoBadgeStyles[tNorm] || "bg-gray-100 text-gray-700 border-gray-200"
+                        }`}
+                      >
+                        {tNorm}
+                      </span>
+                      <span
+                        className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded border uppercase ${
+                          ativo
+                            ? "bg-white/20 text-white border-white/30"
+                            : corSemestreCurto(v.semestre)
+                        }`}
+                      >
+                        {labelSemestreCurto(v.semestre)}
+                      </span>
+                      <span
+                        className={`text-xs font-bold truncate max-w-[155px] ${
+                          ativo ? "text-white" : "text-slate-800"
+                        }`}
+                      >
+                        {(v.disciplina_nome || "—").toUpperCase()}
+                      </span>
+                      <span
+                        className={`text-[11px] font-extrabold ${
+                          ativo ? "text-blue-100" : "text-blue-600"
+                        }`}
+                      >
+                        · {Number(v.aulas) || 0}h
+                      </span>
+                      {ativo && <CheckIcon className="w-3.5 h-3.5 text-white flex-shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+              {!vinculoEmEdicao && (
+                <p className="text-[11.5px] text-blue-600 font-semibold pt-0.5">
+                  👆 Clique em um dos badges acima para carregar os dados do vínculo.
+                </p>
+              )}
+            </div>
+          )}
+
+          {erroApi && (
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
+              ⚠️ {erroApi}
+            </div>
+          )}
+
+          {/* Campos do Formulário (exibidos na aba Criar ou assim que o vínculo alvo estiver selecionado na aba Editar) */}
+          {exibirFormularioCampos && (
+            <>
+              {/* Turno */}
+              <div className="space-y-1">
+                <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700 ml-1">
+                  <ClockIcon
+                    className={`w-4 h-4 ${isModoEditar ? "text-blue-600" : "text-emerald-600"}`}
+                  />{" "}
+                  Turno
+                </label>
+                <select
+                  value={form.turno}
+                  onChange={(e) => setForm((p) => ({ ...p, turno: e.target.value }))}
+                  className={`w-full h-11 border border-gray-200 rounded-xl bg-white shadow-sm focus:ring-2 focus:outline-none px-3 font-medium text-gray-700 ${
+                    isModoEditar ? "focus:ring-blue-500" : "focus:ring-emerald-500"
+                  }`}
+                >
+                  <option value="">Selecione o turno...</option>
+                  {opcoesTurnoFinal.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+                {erros.turno && (
+                  <p className="text-red-500 text-xs mt-1 ml-1 italic">{erros.turno}</p>
+                )}
+              </div>
+
+              {/* Regime / Semestre */}
+              <div className="space-y-1">
+                <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700 ml-1">
+                  🗓️ Regime / Semestre do Vínculo
+                </label>
+                <select
+                  value={form.semestre}
+                  onChange={(e) => setForm((p) => ({ ...p, semestre: Number(e.target.value) }))}
+                  className={`w-full h-11 border border-gray-200 rounded-xl bg-white shadow-sm focus:ring-2 focus:outline-none px-3 font-medium text-gray-700 ${
+                    isModoEditar ? "focus:ring-blue-500" : "focus:ring-emerald-500"
+                  }`}
+                >
+                  <option value={0}>🔄 Anual / Ambos os Semestres</option>
+                  <option value={1}>🗓️ 1º Semestre</option>
+                  <option value={2}>🗓️ 2º Semestre</option>
+                </select>
+              </div>
+
+              {/* Disciplina */}
+              <div className="space-y-1">
+                <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700 ml-1">
+                  <BookOpenIcon
+                    className={`w-4 h-4 ${isModoEditar ? "text-blue-600" : "text-emerald-600"}`}
+                  />{" "}
+                  Disciplina
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setDiscModalOpen(true)}
+                  className={`w-full h-11 border rounded-xl bg-white shadow-sm px-3 flex items-center gap-2 transition-all outline-none focus:ring-2 group ${
+                    isModoEditar
+                      ? "focus:ring-blue-500 hover:border-blue-400"
+                      : "focus:ring-emerald-500 hover:border-emerald-400"
+                  } ${erros.disciplina_id ? "border-red-400" : "border-gray-200"}`}
+                >
+                  {nomeDisciplinaExibicao ? (
+                    <span className="font-bold text-gray-800 text-sm flex-1 text-left truncate">
+                      {nomeDisciplinaExibicao}
+                    </span>
+                  ) : (
+                    <span className="text-gray-400 text-sm flex-1 text-left">
+                      Selecione a disciplina...
+                    </span>
+                  )}
+                  <ChevronRightIcon
+                    className={`w-4 h-4 text-gray-300 flex-shrink-0 transition-colors ${
+                      isModoEditar
+                        ? "group-hover:text-blue-400"
+                        : "group-hover:text-emerald-400"
+                    }`}
+                  />
+                </button>
+                {erros.disciplina_id && (
+                  <p className="text-red-500 text-xs mt-1 ml-1 italic">{erros.disciplina_id}</p>
+                )}
+              </div>
+
+              {/* Aulas */}
+              <div className="space-y-1.5">
+                <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700 ml-1">
+                  <AcademicCapIcon
+                    className={`w-4 h-4 ${isModoEditar ? "text-blue-600" : "text-emerald-600"}`}
+                  />{" "}
+                  Carga horária semanal (aulas)
+                </label>
+                <CleanIntInput
+                  min={0}
+                  max={40}
+                  fallback={0}
+                  value={form.aulas}
+                  onChangeValue={(num) => setForm((p) => ({ ...p, aulas: num }))}
+                  className={`w-full px-3 border outline-none h-11 rounded-xl shadow-sm border-gray-200 focus:ring-2 font-bold text-center bg-white ${
+                    isModoEditar
+                      ? "focus:ring-blue-500 text-blue-700"
+                      : "focus:ring-emerald-500 text-emerald-700"
+                  }`}
+                />
+                {erros.aulas && (
+                  <p className="text-red-500 text-xs mt-1 ml-1 italic">{erros.aulas}</p>
+                )}
+
+                {agrupamentoExistenteInfo && (
+                  <div className="p-3 rounded-xl bg-purple-50 border border-purple-200 text-xs text-purple-950 space-y-1">
+                    <div className="font-extrabold text-purple-800">
+                      👥 Modo Híbrido (Turmas Regulares + Agrupamento na mesma disciplina)
+                    </div>
+                    <p className="text-[11px] text-purple-900 leading-snug">
+                      Este docente já possui <strong>{agrupamentoExistenteInfo.horasAgr}h</strong> em
+                      Turma(s) de Agrupamento
+                      {agrupamentoExistenteInfo.nomes
+                        ? ` (${agrupamentoExistenteInfo.nomes})`
+                        : ""}
+                      . Informe acima a <strong>carga total da disciplina no turno</strong>{" "}
+                      (regulares + {agrupamentoExistenteInfo.horasAgr}h do agrupamento).
+                    </p>
+                    <div className="text-[11px] font-bold text-indigo-900 bg-white/80 px-2.5 py-1 rounded-lg border border-purple-200">
+                      Divisão com {Number(form.aulas) || 0}h:{" "}
+                      <span className="text-emerald-700">
+                        {Math.max(
+                          0,
+                          (Number(form.aulas) || 0) - agrupamentoExistenteInfo.horasAgr
+                        )}
+                        h p/ turmas regulares
+                      </span>{" "}
+                      +{" "}
+                      <span className="text-purple-700">
+                        {agrupamentoExistenteInfo.horasAgr}h em Agrupamento
+                      </span>{" "}
+                      ={" "}
+                      <strong>
+                        {Math.max(Number(form.aulas) || 0, agrupamentoExistenteInfo.horasAgr)}h
+                        totais
+                      </strong>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
 
           {/* Rodapé */}
           <div className="pt-4 border-t border-gray-200 flex gap-3 justify-end">
-            <button type="button" onClick={onClose}
-              className="px-6 py-2.5 rounded-xl border border-gray-200 bg-white text-gray-600 font-bold hover:bg-gray-50 transition-all text-sm">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-6 py-2.5 rounded-xl border border-gray-200 bg-white text-gray-600 font-bold hover:bg-gray-50 transition-all text-sm"
+            >
               CANCELAR
             </button>
-            <button type="submit" disabled={enviando}
-              className="px-8 py-2.5 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700 shadow-lg shadow-emerald-500/30 transition-all hover:-translate-y-0.5 disabled:opacity-50 text-sm">
-              {enviando ? "SALVANDO..." : "ADICIONAR VÍNCULO"}
-            </button>
+            {(!isModoEditar || vinculosExistentes.length > 0) && (
+              <button
+                type="submit"
+                disabled={enviando || (isModoEditar && !vinculoEmEdicao)}
+                className={`px-7 py-2.5 rounded-xl text-white font-bold shadow-lg transition-all hover:-translate-y-0.5 disabled:opacity-45 disabled:hover:translate-y-0 text-sm ${
+                  isModoEditar
+                    ? "bg-blue-600 hover:bg-blue-700 shadow-blue-500/30"
+                    : "bg-emerald-600 hover:bg-emerald-700 shadow-emerald-500/30"
+                }`}
+              >
+                {enviando
+                  ? "SALVANDO..."
+                  : isModoEditar
+                  ? "SALVAR ALTERAÇÕES"
+                  : "ADICIONAR VÍNCULO"}
+              </button>
+            )}
           </div>
         </form>
       </div>
@@ -333,7 +816,7 @@ export default function VinculoForm({ open, onClose, onSalvar, professor, anoLet
         open={discModalOpen}
         disciplinas={disciplinas}
         selectedId={form.disciplina_id}
-        onSelect={d => setForm(p => ({ ...p, disciplina_id: d.id }))}
+        onSelect={(d) => setForm((p) => ({ ...p, disciplina_id: d.id }))}
         onClose={() => setDiscModalOpen(false)}
       />
     </div>,

@@ -43,6 +43,19 @@ export function buildHorariosWhatsAppUrl(mensagemSemPrefixo) {
   return `https://wa.me/${WHATSAPP_COMERCIAL_E164}?text=${encodeURIComponent(textoFinal)}`;
 }
 
+function WhatsAppSvgIcon({ className = "h-4 w-4 shrink-0" }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M20.52 3.48A11.82 11.82 0 0 0 12.07 0C5.53 0 .21 5.32.21 11.86c0 2.09.55 4.13 1.59 5.93L0 24l6.38-1.67a11.84 11.84 0 0 0 5.68 1.45h.01c6.54 0 11.86-5.32 11.86-11.86 0-3.17-1.23-6.15-3.41-8.44ZM12.07 21.78h-.01a9.86 9.86 0 0 1-5.03-1.38l-.36-.21-3.79.99 1.01-3.69-.24-.38a9.85 9.85 0 0 1-1.51-5.25c0-5.45 4.44-9.89 9.9-9.89 2.64 0 5.13 1.03 6.99 2.9a9.83 9.83 0 0 1 2.9 7c0 5.45-4.44 9.91-9.86 9.91Zm5.43-7.41c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.65.07-.3-.15-1.25-.46-2.39-1.48-.88-.79-1.48-1.76-1.65-2.06-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.61-.92-2.21-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.22 3.08c.15.2 2.1 3.2 5.08 4.49.71.31 1.26.49 1.69.63.71.23 1.36.2 1.87.12.57-.09 1.76-.72 2.01-1.41.25-.7.25-1.29.17-1.41-.07-.13-.27-.2-.57-.35Z" />
+    </svg>
+  );
+}
+
 function detectarOrigemCanal() {
   try {
     const sp = new URLSearchParams(window.location.search || "");
@@ -331,10 +344,17 @@ const GRADE_PREVIEW_ROWS = [
 export default function HorariosLandingPage() {
   const navigate = useNavigate();
   const [precificacao, setPrecificacao] = useState(null);
-  const [abaPreview, setAbaPreview] = useState("grade"); // "grade" | "hall" | "impressao"
+  const [abaPreview, setAbaPreview] = useState(() =>
+    typeof window !== "undefined" && window.innerWidth < 768 ? "hall" : "grade"
+  ); // No mobile abre direto no Destravamento 1-Toque (impacto visual imediato sem tabela larga)
+  const [diaPreviewMobile, setDiaPreviewMobile] = useState("qua");
   const [hallCorrigido, setHallCorrigido] = useState(false);
   const [turmasSimuladas, setTurmasSimuladas] = useState(24);
   const [naturezaSimulada, setNaturezaSimulada] = useState("particular"); // "particular" | "publica"
+  const [escolaPersonalizada, setEscolaPersonalizada] = useState("");
+  const [gestorPersonalizado, setGestorPersonalizado] = useState("");
+  const [veioDoWhatsApp, setVeioDoWhatsApp] = useState(false);
+  const [mostrarWhatsAppFlutuante, setMostrarWhatsAppFlutuante] = useState(false);
   const [faqAberta, setFaqAberta] = useState(0);
   const [videoAberto, setVideoAberto] = useState(false);
 
@@ -350,6 +370,38 @@ export default function HorariosLandingPage() {
         "Feche 100% do horário escolar em minutos, sem janelas docentes e sem instalar nada no Windows. Diagnóstico Inteligente de Conflitos em 1 Clique, Eletivas, Semestral e PDFs A4."
       );
     }
+
+    // Personalização inteligente via link (WhatsApp / LinkedIn / Convite VIP para escola específica)
+    try {
+      const sp = new URLSearchParams(window.location.search || "");
+      const escParam = String(sp.get("escola") || "").trim().slice(0, 90);
+      const gesParam = String(sp.get("gestor") || sp.get("diretor") || "").trim().slice(0, 60);
+      const turmasParam = Number(sp.get("turmas") || 0);
+      const origemParam = String(sp.get("origem") || "").trim().toLowerCase();
+      const utmParam = String(sp.get("utm_source") || sp.get("ref") || "").toLowerCase();
+      const ua = String(navigator.userAgent || "").toLowerCase();
+
+      if (escParam) setEscolaPersonalizada(escParam);
+      if (gesParam) setGestorPersonalizado(gesParam);
+      if (turmasParam >= 1 && turmasParam <= 200) setTurmasSimuladas(turmasParam);
+      if (origemParam === "publica" || origemParam === "particular") {
+        setNaturezaSimulada(origemParam);
+      }
+      if (
+        utmParam.includes("whats") ||
+        utmParam.includes("wpp") ||
+        utmParam.includes("zap") ||
+        ua.includes("whatsapp")
+      ) {
+        setVeioDoWhatsApp(true);
+      }
+    } catch {}
+
+    const onScroll = () => {
+      setMostrarWhatsAppFlutuante(window.scrollY > 520);
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
 
     api
       .get("/api/horarios-public/planos")
@@ -374,6 +426,7 @@ export default function HorariosLandingPage() {
     }
 
     return () => {
+      window.removeEventListener("scroll", onScroll);
       document.title = prevTitle;
       if (metaDesc && prevDesc !== null) {
         metaDesc.setAttribute("content", prevDesc);
@@ -403,12 +456,16 @@ export default function HorariosLandingPage() {
   const irParaCriarConta = (codigoPlano = planoRecomendado?.codigo) => {
     registrarBeaconFunil(
       "CLICK_CTA_CADASTRO",
-      `${codigoPlano || "AUTO"} • ${turmasSimuladas}t (${naturezaSimulada})`
+      `${codigoPlano || "AUTO"} • ${turmasSimuladas}t (${naturezaSimulada})${
+        escolaPersonalizada ? ` • ${escolaPersonalizada}` : ""
+      }`
     );
     const params = new URLSearchParams();
     if (codigoPlano) params.set("plano", codigoPlano);
     if (turmasSimuladas) params.set("turmas", String(turmasSimuladas));
     if (naturezaSimulada) params.set("origem", naturezaSimulada);
+    if (escolaPersonalizada) params.set("escola", escolaPersonalizada);
+    if (gestorPersonalizado) params.set("gestor", gestorPersonalizado);
     navigate(`/horarios/criar-conta?${params.toString()}`);
   };
 
@@ -418,22 +475,22 @@ export default function HorariosLandingPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white selection:bg-amber-400 selection:text-slate-950">
+    <div className="min-h-screen w-full max-w-[100vw] overflow-x-hidden bg-slate-950 text-white selection:bg-amber-400 selection:text-slate-950">
       {/* =====================================================================
-          BARRA SUPERIOR FIXA (STICKY HEADER)
+          BARRA SUPERIOR FIXA (STICKY HEADER MOBILE-FIRST SEM QUEBRA DE LINHA)
          ===================================================================== */}
-      <header className="sticky top-0 z-50 bg-slate-950/90 backdrop-blur-xl border-b border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <Link to="/horarios" className="flex items-center gap-2.5 group">
-            <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-amber-400 via-orange-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-amber-500/20">
-              <ClockIcon className="h-5 w-5 text-slate-950 stroke-[2.5]" />
+      <header className="sticky top-0 z-50 w-full bg-slate-950/92 backdrop-blur-xl border-b border-white/10">
+        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
+          <Link to="/horarios" className="flex items-center gap-2 min-w-0 shrink">
+            <div className="h-8 w-8 sm:h-9 sm:w-9 shrink-0 rounded-xl bg-gradient-to-br from-amber-400 via-orange-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-amber-500/20">
+              <ClockIcon className="h-4 w-4 sm:h-5 sm:w-5 text-slate-950 stroke-[2.5]" />
             </div>
-            <div className="leading-tight">
-              <div className="font-extrabold text-base tracking-tight text-white flex items-center gap-1.5">
+            <div className="leading-tight min-w-0">
+              <div className="font-extrabold text-sm sm:text-base tracking-tight text-white truncate">
                 Educa <span className="text-amber-300">Horários</span>
               </div>
-              <div className="text-[10px] text-blue-200/70 font-semibold uppercase tracking-widest">
-                by Educa.Melhor • 100% Web
+              <div className="text-[9px] sm:text-[10px] text-blue-200/75 font-semibold uppercase tracking-wider truncate">
+                100% Web • Brasília/DF
               </div>
             </div>
           </Link>
@@ -476,195 +533,341 @@ export default function HorariosLandingPage() {
             </button>
           </nav>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <Link
               to="/login"
-              className="px-3.5 py-2 rounded-xl text-xs font-bold text-blue-100 hover:text-white hover:bg-white/10 border border-white/15 transition"
+              className="whitespace-nowrap px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold text-blue-100 hover:text-white hover:bg-white/10 border border-white/15 transition"
             >
-              Já sou cliente (Entrar)
+              <span className="sm:hidden">Entrar</span>
+              <span className="hidden sm:inline">Já sou cliente (Entrar)</span>
             </Link>
             <button
               type="button"
               onClick={() => irParaCriarConta()}
-              className="px-4 py-2 rounded-xl text-xs font-extrabold bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-slate-950 shadow-lg shadow-amber-500/20 transition cursor-pointer"
+              className="whitespace-nowrap px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-extrabold bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-slate-950 shadow-lg shadow-amber-500/20 transition cursor-pointer"
             >
-              Testar Grátis Agora →
+              <span className="sm:hidden">Testar Grátis →</span>
+              <span className="hidden sm:inline">Testar Grátis Agora →</span>
             </button>
           </div>
         </div>
       </header>
 
       {/* =====================================================================
-          HERO SECTION — PROMESSA CLARA + SIMULADOR INTERATIVO AO VIVO
+          HERO SECTION — MOBILE-FIRST, PERSONALIZADA E ZERO CORTE LATERAL
          ===================================================================== */}
-      <section className="relative overflow-hidden pt-10 pb-16 sm:pt-14 sm:pb-24 border-b border-white/10">
-        {/* Glows decorativos leves em CSS puro (zero bloqueio de renderização) */}
-        <div className="pointer-events-none absolute -top-32 left-1/2 -translate-x-1/2 w-[820px] h-[420px] bg-indigo-600/25 blur-[130px] rounded-full" />
-        <div className="pointer-events-none absolute top-20 right-0 w-[360px] h-[360px] bg-amber-500/15 blur-[120px] rounded-full" />
+      <section className="relative w-full overflow-hidden pt-5 pb-12 sm:pt-12 sm:pb-20 border-b border-white/10">
+        {/* Glows decorativos contidos (nunca expandem a largura do viewport no iOS) */}
+        <div className="pointer-events-none absolute -top-32 left-1/2 -translate-x-1/2 w-full max-w-[820px] h-[360px] bg-indigo-600/25 blur-[120px] rounded-full" />
+        <div className="pointer-events-none absolute top-20 right-0 w-64 sm:w-[360px] h-64 sm:h-[360px] bg-amber-500/15 blur-[110px] rounded-full" />
 
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 grid lg:grid-cols-12 gap-10 items-center">
-          {/* Coluna Esquerda: Headline + Proposta Executiva + CTAs */}
-          <div className="lg:col-span-6 space-y-6">
-            <div className="inline-flex flex-wrap items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-200 text-xs font-extrabold uppercase tracking-wider">
-              <span>⚡ {precificacao?.lote_fundador_badge || "SAFRA ANO LETIVO 2027 • BRASÍLIA/DF & BRASIL"}</span>
-            </div>
+        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-10 items-center">
+          {/* Coluna Esquerda: Recepção Personalizada + Headline Enxuta + Mini-Seletor de Porte + CTAs */}
+          <div className="min-w-0 lg:col-span-6 space-y-4 sm:space-y-6">
+            {escolaPersonalizada || gestorPersonalizado ? (
+              <div className="p-3.5 rounded-2xl bg-gradient-to-r from-amber-400/20 via-indigo-500/20 to-emerald-500/15 border border-amber-400/45 shadow-lg">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
+                  ✨ Apresentação Preparada Sob Medida • Ano Letivo 2027
+                </div>
+                <div className="text-sm sm:text-base font-extrabold text-white mt-0.5 break-words">
+                  {gestorPersonalizado ? `Olá, ${gestorPersonalizado}! ` : "Bem-vindo(a)! "}
+                  {escolaPersonalizada
+                    ? `Simulação pronta para ${escolaPersonalizada}`
+                    : "Ambiente exclusivo para a direção escolar"}
+                </div>
+              </div>
+            ) : (
+              <div className="inline-flex max-w-full items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-200 text-[10px] sm:text-xs font-extrabold uppercase tracking-wider">
+                <span className="truncate">
+                  {veioDoWhatsApp
+                    ? "📱 Acesso Direto via WhatsApp • Safra 2027 • Brasília/DF"
+                    : `⚡ ${precificacao?.lote_fundador_badge || "SAFRA ANO LETIVO 2027 • BRASÍLIA/DF"}`}
+                </span>
+              </div>
+            )}
 
-            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-[1.12]">
-              Feche 100% do horário da sua escola em{" "}
+            <h1 className="text-[26px] sm:text-5xl font-extrabold tracking-tight leading-[1.15] break-words">
+              Feche 100% do horário escolar em{" "}
               <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-orange-300 to-emerald-300">
                 minutos, sem janelas
               </span>{" "}
-              e sem ficar refém de programa instalado no Windows.
+              e sem programa preso ao Windows.
             </h1>
 
-            <p className="text-base sm:text-lg text-blue-100/85 leading-relaxed">
-              Chega de perder 4 madrugadas de janeiro tentando adivinhar por que a grade travou em 96%. O{" "}
-              <strong className="text-white">Educa Horários</strong> é o gerador inteligente 100% Web que{" "}
-              <strong className="text-emerald-300">aponta na hora a causa exata de qualquer conflito</strong>, destrava em 1 clique,
-              elimina buracos na agenda docente e já imprime o mosaico oficial A4 da secretaria.
+            <p className="text-sm sm:text-lg text-blue-100/85 leading-relaxed">
+              Sem perder madrugadas quando a grade trava em 96%. O{" "}
+              <strong className="text-white">Educa Horários</strong>{" "}
+              <strong className="text-emerald-300">aponta na hora a causa exata de qualquer conflito</strong>,
+              resolve em 1 clique e já gera o Mosaico Oficial A4 (10 professores/folha).
             </p>
 
-            {/* Bullets de credibilidade rápida */}
-            <div className="grid sm:grid-cols-2 gap-2.5 text-xs text-slate-200">
-              <div className="flex items-center gap-2 bg-white/5 border border-white/10 rounded-xl px-3 py-2.5">
-                <CheckCircleIcon className="h-4 w-4 text-emerald-400 shrink-0" />
-                <span>Escolas <strong>Particulares e Públicas</strong> (Anual, Semestral e Integral)</span>
+            {/* Seletor Rápido Interativo no Topo (Personalização em 1 Toque no Celular!) */}
+            <div className="p-3.5 rounded-2xl bg-slate-900/90 border border-indigo-400/30 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-extrabold text-indigo-200 uppercase tracking-wider">
+                  🎯 Personalize para o porte da sua escola:
+                </span>
+                <span className="font-extrabold text-emerald-300 whitespace-nowrap">
+                  {formatBRL(planoRecomendado?.valor_anual)}/ano
+                </span>
               </div>
-              <div className="flex items-center gap-2 bg-white/5 border border-white/10 rounded-xl px-3 py-2.5">
-                <CheckCircleIcon className="h-4 w-4 text-emerald-400 shrink-0" />
-                <span>Monte em 3 min até <strong>sem CPF</strong> (vagas genéricas BNCC)</span>
+              <div className="grid grid-cols-4 gap-1.5">
+                {[
+                  { label: "Até 12t", sub: "Porte P", val: 10 },
+                  { label: "13–30t", sub: "Porte M", val: 24 },
+                  { label: "31–60t", sub: "Porte G", val: 42 },
+                  { label: "61+ turmas", sub: "Complexo", val: 75 },
+                ].map((op) => {
+                  const ativo =
+                    (op.val === 10 && turmasSimuladas <= 12) ||
+                    (op.val === 24 && turmasSimuladas >= 13 && turmasSimuladas <= 30) ||
+                    (op.val === 42 && turmasSimuladas >= 31 && turmasSimuladas <= 60) ||
+                    (op.val === 75 && turmasSimuladas >= 61);
+                  return (
+                    <button
+                      key={op.label}
+                      type="button"
+                      onClick={() => setTurmasSimuladas(op.val)}
+                      className={`py-2 px-1.5 rounded-xl border text-center transition cursor-pointer ${
+                        ativo
+                          ? "bg-amber-400 text-slate-950 border-amber-300 font-extrabold shadow"
+                          : "bg-slate-950/90 text-slate-300 border-white/10 hover:border-white/25 font-bold"
+                      }`}
+                    >
+                      <div className="text-[11px] leading-tight">{op.label}</div>
+                      <div
+                        className={`text-[9px] leading-tight mt-0.5 ${
+                          ativo ? "text-slate-800 font-extrabold" : "text-slate-500"
+                        }`}
+                      >
+                        {op.sub}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
-              <div className="flex items-center gap-2 bg-white/5 border border-white/10 rounded-xl px-3 py-2.5">
-                <CheckCircleIcon className="h-4 w-4 text-emerald-400 shrink-0" />
-                <span><strong>Polos de Eletivas</strong>, Salas/Quadras e Interjornada CLT 11h</span>
-              </div>
-              <div className="flex items-center gap-2 bg-white/5 border border-white/10 rounded-xl px-3 py-2.5">
-                <CheckCircleIcon className="h-4 w-4 text-emerald-400 shrink-0" />
-                <span><strong>Teste Grátis</strong> na grade real da sua escola (sem cartão)</span>
+              <div className="flex items-center justify-between text-[11px] text-slate-300 pt-0.5">
+                <span>
+                  Equivale a{" "}
+                  <strong className="text-amber-300">
+                    {formatBRLDecimais(custoPorTurmaMes)}/turma por mês
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setNaturezaSimulada((prev) => (prev === "particular" ? "publica" : "particular"))
+                  }
+                  className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-white/10 text-blue-200 border border-white/15 cursor-pointer"
+                >
+                  {naturezaSimulada === "publica" ? "🏛️ Rede Pública (trocar)" : "🏫 Particular (trocar)"}
+                </button>
               </div>
             </div>
 
-            {/* CTAs Principais */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-1">
+            {/* 4 Pílulas Compactas em Grade 2x2 (metade da altura no iPhone, zero corte!) */}
+            <div className="grid grid-cols-2 gap-2 text-[11px] sm:text-xs text-slate-200">
+              <div className="flex items-center gap-1.5 bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 min-w-0">
+                <CheckCircleIcon className="h-4 w-4 text-emerald-400 shrink-0" />
+                <span className="leading-tight"><strong>Anual, Semestral</strong> e Integral</span>
+              </div>
+              <div className="flex items-center gap-1.5 bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 min-w-0">
+                <CheckCircleIcon className="h-4 w-4 text-emerald-400 shrink-0" />
+                <span className="leading-tight">Monte até <strong>sem CPF</strong> docente</span>
+              </div>
+              <div className="flex items-center gap-1.5 bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 min-w-0">
+                <CheckCircleIcon className="h-4 w-4 text-emerald-400 shrink-0" />
+                <span className="leading-tight"><strong>Eletivas</strong> e CLT 11h</span>
+              </div>
+              <div className="flex items-center gap-1.5 bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 min-w-0">
+                <CheckCircleIcon className="h-4 w-4 text-emerald-400 shrink-0" />
+                <span className="leading-tight"><strong>7 Dias Grátis</strong> s/ cartão</span>
+              </div>
+            </div>
+
+            {/* CTAs Principais com Cores 100% Distintas: Âmbar/Ouro = Criar Conta | Verde Oficial = WhatsApp */}
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3 pt-0.5">
               <button
                 type="button"
                 onClick={() => irParaCriarConta()}
-                className="group flex-1 inline-flex items-center justify-center gap-2.5 px-6 py-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-extrabold text-sm sm:text-base shadow-xl shadow-emerald-500/25 transition cursor-pointer"
+                className="group flex-1 inline-flex items-center justify-center gap-2 px-5 py-3.5 sm:py-4 rounded-2xl bg-gradient-to-r from-amber-400 via-amber-300 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-slate-950 font-extrabold text-sm sm:text-base shadow-xl shadow-amber-500/25 transition cursor-pointer"
               >
-                <span>Criar Ambiente Grátis em 2 Minutos</span>
-                <ArrowRightIcon className="h-5 w-5 stroke-[2.5] transition-transform group-hover:translate-x-1" />
+                <span>Criar Ambiente Grátis em 2 Min</span>
+                <ArrowRightIcon className="h-4 w-4 sm:h-5 sm:w-5 stroke-[2.5] shrink-0 transition-transform group-hover:translate-x-1" />
               </button>
 
               <a
                 href={buildHorariosWhatsAppUrl(
-                  "Olá! Sou Diretor(a)/Coordenador(a) e quero conhecer o Educa Horários para o ano letivo de 2027."
+                  `Olá! Sou gestor(a)${
+                    escolaPersonalizada ? ` da instituição ${escolaPersonalizada}` : ""
+                  } (~${turmasSimuladas} turmas) e quero conhecer o Educa Horários para 2027.`
                 )}
-                onClick={() => registrarBeaconFunil("CLICK_WHATSAPP", "Hero • Especialista DF")}
+                onClick={() => registrarBeaconFunil("CLICK_WHATSAPP", `Hero • ~${turmasSimuladas}t`)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-2 px-5 py-4 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/20 text-white font-bold text-sm transition"
+                className="inline-flex items-center justify-center gap-2 px-5 py-3.5 sm:py-4 rounded-2xl bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-extrabold text-sm shadow-lg shadow-emerald-500/20 transition"
               >
-                <span>💬 Falar com Especialista (DF)</span>
+                <WhatsAppSvgIcon className="h-4 w-4 text-slate-950 shrink-0" />
+                <span>Falar no WhatsApp (DF)</span>
               </a>
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[11px] text-blue-200/75">
-              <span>✓ Nenhum cartão exigido no teste</span>
-              <span>✓ Proposta Comercial em PDF em 1 clique</span>
-              <span>✓ Atendimento direto em Brasília: {WHATSAPP_COMERCIAL_DISPLAY}</span>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-blue-200/75">
+              <span>✓ Sem cartão no teste</span>
+              <span>✓ Orçamento PDF em 1 clique</span>
+              <span>✓ Brasília: {WHATSAPP_COMERCIAL_DISPLAY}</span>
             </div>
           </div>
 
-          {/* Coluna Direita: Painel Interativo ao Vivo (Prova Visual Instantânea) */}
-          <div className="lg:col-span-6">
-            <div className="rounded-3xl bg-slate-900/90 border border-white/15 shadow-2xl shadow-indigo-950/60 overflow-hidden">
-              {/* Barra de janela estilo macOS/Web + Seletor das 3 provas */}
-              <div className="px-4 py-3 bg-slate-950/80 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-rose-500/80" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-amber-400/80" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/80" />
-                  <span className="ml-2 text-[11px] font-bold text-slate-400">
-                    sistemaeducamelhor.com.br • Processamento Instantâneo na Nuvem
+          {/* Coluna Direita: Mini-App Interativo ao Vivo (100% Nativo no Mobile, Zero Corte!) */}
+          <div className="min-w-0 lg:col-span-6">
+            <div className="w-full rounded-3xl bg-slate-900/95 border border-white/15 shadow-2xl shadow-indigo-950/60 overflow-hidden">
+              {/* Barra de janela estilo App Web + Seletor */}
+              <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 bg-slate-950/85 border-b border-white/10 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="h-2.5 w-2.5 rounded-full bg-rose-500/80 shrink-0" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-amber-400/80 shrink-0" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/80 shrink-0" />
+                  <span className="ml-1.5 text-[10px] sm:text-[11px] font-bold text-slate-400 truncate">
+                    Simulador ao Vivo • Toque nas abas abaixo
                   </span>
                 </div>
                 {YOUTUBE_DEMO_EMBED_URL ? (
                   <button
                     type="button"
                     onClick={() => setVideoAberto(true)}
-                    className="inline-flex items-center gap-1 text-[11px] font-extrabold text-amber-300 hover:text-amber-200 cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] font-extrabold text-amber-300 hover:text-amber-200 shrink-0 cursor-pointer"
                   >
                     <PlayCircleIcon className="h-4 w-4" />
-                    Assistir Vídeo (2 min)
+                    Vídeo (2 min)
                   </button>
                 ) : (
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
-                    Simulação Interativa • Clique nas Abas
+                  <span className="shrink-0 text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+                    Interativo
                   </span>
                 )}
               </div>
 
-              {/* 3 Abas Interativas do Produto */}
-              <div className="grid grid-cols-3 border-b border-white/10 bg-slate-900 text-[11px] font-extrabold">
-                <button
-                  type="button"
-                  onClick={() => setAbaPreview("grade")}
-                  className={`py-3 px-2 text-center transition cursor-pointer border-b-2 ${
-                    abaPreview === "grade"
-                      ? "border-emerald-400 text-emerald-300 bg-emerald-500/10"
-                      : "border-transparent text-slate-400 hover:text-white"
-                  }`}
-                >
-                  1. Grade 100% s/ Janelas
-                </button>
+              {/* 3 Abas Interativas do Produto (Rótulos curtos para caber perfeitamente em 360px) */}
+              <div className="grid grid-cols-3 border-b border-white/10 bg-slate-900 text-[10px] sm:text-[11px] font-extrabold">
                 <button
                   type="button"
                   onClick={() => setAbaPreview("hall")}
-                  className={`py-3 px-2 text-center transition cursor-pointer border-b-2 ${
+                  className={`py-2.5 sm:py-3 px-1.5 text-center transition cursor-pointer border-b-2 ${
                     abaPreview === "hall"
                       ? "border-amber-400 text-amber-300 bg-amber-500/10"
                       : "border-transparent text-slate-400 hover:text-white"
                   }`}
                 >
-                  2. Destravar 96% → 100%
+                  ⚡ 97% → 100%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAbaPreview("grade")}
+                  className={`py-2.5 sm:py-3 px-1.5 text-center transition cursor-pointer border-b-2 ${
+                    abaPreview === "grade"
+                      ? "border-emerald-400 text-emerald-300 bg-emerald-500/10"
+                      : "border-transparent text-slate-400 hover:text-white"
+                  }`}
+                >
+                  📅 Grade 100%
                 </button>
                 <button
                   type="button"
                   onClick={() => setAbaPreview("impressao")}
-                  className={`py-3 px-2 text-center transition cursor-pointer border-b-2 ${
+                  className={`py-2.5 sm:py-3 px-1.5 text-center transition cursor-pointer border-b-2 ${
                     abaPreview === "impressao"
                       ? "border-indigo-400 text-indigo-300 bg-indigo-500/10"
                       : "border-transparent text-slate-400 hover:text-white"
                   }`}
                 >
-                  3. Mosaico A4 &amp; Troca
+                  🖨️ Mosaico A4
                 </button>
               </div>
 
-              {/* CONTEÚDO DA ABA 1: GRADE 100% FECHADA */}
+              {/* CONTEÚDO DA ABA: GRADE 100% FECHADA (Cards Nativos por Dia no Mobile + Tabela Completa no Desktop) */}
               {abaPreview === "grade" && (
-                <div className="p-4 sm:p-5 space-y-3">
+                <div className="p-3.5 sm:p-5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
+                    <div className="min-w-0">
                       <div className="text-xs font-extrabold text-white">
-                        Turma: 1ª Série A — Ensino Médio • Matutino
+                        1ª Série A — Ensino Médio • Matutino
                       </div>
                       <div className="text-[11px] text-slate-400">
-                        28 turmas processadas em 3,4 segundos • Score Pedagógico: <strong className="text-emerald-300">98/100</strong>
+                        28 turmas em 3,4s • Score: <strong className="text-emerald-300">98/100</strong>
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-extrabold">
-                        ✓ 100% ALOCADO
+                      <span className="px-2 py-0.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-extrabold">
+                        ✓ 100%
                       </span>
-                      <span className="px-2.5 py-1 rounded-lg bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 text-[10px] font-extrabold">
+                      <span className="px-2 py-0.5 rounded-lg bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 text-[10px] font-extrabold">
                         0 JANELAS
                       </span>
                     </div>
                   </div>
 
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse min-w-[460px]">
+                  {/* VISÃO MOBILE (< 640px): Seletor Nativo por Dia da Semana (Zero Rolagem Horizontal!) */}
+                  <div className="sm:hidden space-y-2.5">
+                    <div className="grid grid-cols-5 gap-1 bg-slate-950 p-1 rounded-xl border border-white/10">
+                      {[
+                        { id: "seg", rot: "Seg" },
+                        { id: "ter", rot: "Ter" },
+                        { id: "qua", rot: "Qua" },
+                        { id: "qui", rot: "Qui" },
+                        { id: "sex", rot: "Sex" },
+                      ].map((d) => (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => setDiaPreviewMobile(d.id)}
+                          className={`py-1.5 rounded-lg text-[11px] font-extrabold transition cursor-pointer ${
+                            diaPreviewMobile === d.id
+                              ? "bg-emerald-400 text-slate-950 shadow"
+                              : "text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          {d.rot}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {GRADE_PREVIEW_ROWS.map((row, idx) => {
+                        if (row.recreio) {
+                          return (
+                            <div
+                              key={`m-rec-${idx}`}
+                              className="text-center text-[10px] font-extrabold text-amber-200 bg-amber-500/15 border border-amber-400/30 rounded-xl py-1.5 px-2"
+                            >
+                              ☕ Recreio (09:45–10:05) • Nunca parte aulas duplas
+                            </div>
+                          );
+                        }
+                        const slot = row[diaPreviewMobile];
+                        return (
+                          <div
+                            key={`m-${row.aula}`}
+                            className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 ${slot.cor}`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="text-[10px] font-mono font-bold text-white/80 shrink-0">
+                                {row.aula}
+                              </span>
+                              <span className="font-extrabold text-xs truncate">{slot.disc}</span>
+                            </div>
+                            <span className="text-[10px] font-semibold opacity-90 shrink-0">
+                              {slot.prof}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* VISÃO DESKTOP (>= 640px): Tabela Completa Seg-Sex */}
+                  <div className="hidden sm:block overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
                       <thead>
                         <tr className="text-[10px] uppercase tracking-wider text-slate-400 border-b border-white/10">
                           <th className="py-1.5 pr-2">Horário</th>
@@ -713,13 +916,13 @@ export default function HorariosLandingPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-300">
-                    <span>✓ Geminadas nunca partidas pelo recreio</span>
+                    <span>✓ Geminadas protegidas do recreio</span>
                     <button
                       type="button"
                       onClick={() => setAbaPreview("hall")}
                       className="text-amber-300 hover:text-amber-200 font-extrabold underline cursor-pointer"
                     >
-                      Ver o que acontece quando há conflito impossível →
+                      Testar destravamento 97% → 100% →
                     </button>
                   </div>
                 </div>
@@ -966,8 +1169,39 @@ export default function HorariosLandingPage() {
             </p>
           </div>
 
-          <div className="overflow-x-auto rounded-3xl border border-white/15 bg-slate-900/70 shadow-2xl">
-            <table className="w-full text-left border-collapse min-w-[780px]">
+          {/* VISÃO MOBILE (< 768px): Cards Comparativos Verticais Nativos (Zero Rolagem Horizontal!) */}
+          <div className="md:hidden space-y-3">
+            {MATRIZ_COMPARATIVA.map((row) => (
+              <div
+                key={`mob-comp-${row.criterio}`}
+                className="p-4 rounded-2xl bg-slate-900/90 border border-white/15 space-y-2.5"
+              >
+                <div className="text-sm font-extrabold text-white">{row.criterio}</div>
+                <div className="flex items-start gap-2 text-xs text-rose-200/85 bg-rose-500/10 border border-rose-400/20 rounded-xl p-2.5">
+                  <XCircleIcon className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-extrabold text-rose-300 uppercase text-[10px] block">
+                      Programas Antigos (.exe / Urânia)
+                    </span>
+                    <span>{row.legado}</span>
+                  </div>
+                </div>
+                <div className="flex items-start gap-2 text-xs text-emerald-100 bg-emerald-500/15 border border-emerald-400/35 rounded-xl p-2.5">
+                  <CheckCircleIcon className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-extrabold text-emerald-300 uppercase text-[10px] block">
+                      ⚡ Educa Horários (100% Web)
+                    </span>
+                    <span className="font-semibold">{row.educa}</span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* VISÃO DESKTOP (>= 768px): Matriz Comparativa Completa de 4 Colunas */}
+          <div className="hidden md:block overflow-x-auto rounded-3xl border border-white/15 bg-slate-900/70 shadow-2xl">
+            <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-white/15 bg-slate-950/90 text-xs uppercase tracking-wider">
                   <th className="p-4 sm:p-5 text-slate-300 font-extrabold w-[22%]">Critério Real da Escola</th>
@@ -1211,7 +1445,7 @@ export default function HorariosLandingPage() {
                 <button
                   type="button"
                   onClick={() => irParaCriarConta(planoRecomendado.codigo)}
-                  className="w-full sm:w-auto shrink-0 px-5 py-3 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-xs shadow-lg transition cursor-pointer"
+                  className="w-full sm:w-auto shrink-0 px-5 py-3 rounded-xl bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-slate-950 font-extrabold text-xs shadow-lg transition cursor-pointer"
                 >
                   Testar Grátis neste Porte →
                 </button>
@@ -1356,12 +1590,12 @@ export default function HorariosLandingPage() {
          ===================================================================== */}
       <section className="py-16 sm:py-20 border-b border-white/10">
         <div className="max-w-5xl mx-auto px-4 sm:px-6">
-          <div className="p-8 sm:p-10 rounded-3xl bg-gradient-to-br from-indigo-950 via-slate-900 to-emerald-950/70 border border-amber-400/40 shadow-2xl grid md:grid-cols-12 gap-8 items-center">
-            <div className="md:col-span-8 space-y-3">
+          <div className="p-6 sm:p-10 rounded-3xl bg-gradient-to-br from-indigo-950 via-slate-900 to-emerald-950/70 border border-amber-400/40 shadow-2xl grid grid-cols-1 md:grid-cols-12 gap-6 sm:gap-8 items-center">
+            <div className="min-w-0 md:col-span-8 space-y-3">
               <span className="inline-block px-3 py-1 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-200 text-[11px] font-extrabold uppercase tracking-wider">
                 Atendimento Direto em Brasília / DF • Desafio Real
               </span>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-white leading-tight">
+              <h2 className="text-xl sm:text-3xl font-extrabold text-white leading-tight">
                 Sua grade do ano passado deu dor de cabeça ou você quer ver o sistema rodando ao vivo em 10 minutos?
               </h2>
               <p className="text-sm text-blue-100/90 leading-relaxed">
@@ -1369,17 +1603,19 @@ export default function HorariosLandingPage() {
                 nossa equipe de Brasília no WhatsApp para uma demonstração prática e objetiva direto no porte da sua escola.
               </p>
             </div>
-            <div className="md:col-span-4 flex flex-col gap-3">
+            <div className="min-w-0 md:col-span-4 flex flex-col gap-3">
               <button
                 type="button"
                 onClick={() => irParaCriarConta()}
-                className="w-full py-3.5 px-5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-sm shadow-lg transition cursor-pointer"
+                className="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-slate-950 font-extrabold text-sm shadow-lg transition cursor-pointer"
               >
                 Criar Conta Grátis Agora →
               </button>
               <a
                 href={buildHorariosWhatsAppUrl(
-                  `Olá! Sou gestor(a) de uma escola (${naturezaSimulada === "publica" ? "Pública" : "Particular"}, ~${turmasSimuladas} turmas) e gostaria de agendar uma demonstração rápida de 10 minutos do Educa Horários.`
+                  `Olá! Sou gestor(a)${
+                    escolaPersonalizada ? ` (${escolaPersonalizada})` : ""
+                  } de uma escola (${naturezaSimulada === "publica" ? "Pública" : "Particular"}, ~${turmasSimuladas} turmas) e gostaria de agendar uma demonstração rápida de 10 minutos do Educa Horários.`
                 )}
                 onClick={() =>
                   registrarBeaconFunil(
@@ -1389,9 +1625,10 @@ export default function HorariosLandingPage() {
                 }
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full py-3.5 px-5 rounded-2xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 font-extrabold text-xs text-center transition"
+                className="w-full py-3.5 px-5 rounded-2xl bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-extrabold text-xs inline-flex items-center justify-center gap-2 shadow-lg transition"
               >
-                💬 Agendar Demo 10 min no WhatsApp
+                <WhatsAppSvgIcon className="h-4 w-4 text-slate-950 shrink-0" />
+                <span>Agendar Demo 10 min no WhatsApp</span>
               </a>
             </div>
           </div>
@@ -1449,7 +1686,7 @@ export default function HorariosLandingPage() {
       {/* =====================================================================
           RODAPÉ INSTITUCIONAL
          ===================================================================== */}
-      <footer className="py-10 bg-slate-950 text-slate-400 text-xs">
+      <footer className="pt-10 pb-24 sm:pb-12 bg-slate-950 text-slate-400 text-xs">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <div className="h-7 w-7 rounded-lg bg-gradient-to-br from-amber-400 to-indigo-600 flex items-center justify-center">
@@ -1481,31 +1718,38 @@ export default function HorariosLandingPage() {
             </Link>
           </div>
 
-          <div className="text-slate-500">
+          <div className="text-slate-500 text-center">
             © {new Date().getFullYear()} Educa.Melhor • Brasília/DF • WhatsApp {WHATSAPP_COMERCIAL_DISPLAY}
           </div>
         </div>
       </footer>
 
       {/* =====================================================================
-          BOTÃO FLUTUANTE WHATSAPP COM TAG [EDUCA HORÁRIOS] OBRIGATÓRIA
+          BOTÃO FLUTUANTE WHATSAPP (APARECE APENAS APÓS ROLAR O HERO — ZERO SOBREPOSIÇÃO NO IPHONE!)
          ===================================================================== */}
-      <a
-        href={buildHorariosWhatsAppUrl(
-          `Olá! Vim pela página do Educa Horários e gostaria de tirar uma dúvida rápida (escola com ~${turmasSimuladas} turmas).`
-        )}
-        onClick={() =>
-          registrarBeaconFunil("CLICK_WHATSAPP", `Botão Flutuante • ${turmasSimuladas}t`)
-        }
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label="Falar com Especialista Educa Horários no WhatsApp"
-        className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2.5 px-4 py-3 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs shadow-2xl shadow-emerald-500/40 border border-emerald-300 transition hover:scale-105"
-      >
-        <span className="text-base leading-none">💬</span>
-        <span className="hidden sm:inline">Dúvidas? WhatsApp Especialista</span>
-        <span className="sm:hidden">WhatsApp</span>
-      </a>
+      {mostrarWhatsAppFlutuante && (
+        <a
+          href={buildHorariosWhatsAppUrl(
+            `Olá! Vim pela página do Educa Horários${
+              escolaPersonalizada ? ` (${escolaPersonalizada})` : ""
+            } e gostaria de tirar uma dúvida rápida (escola com ~${turmasSimuladas} turmas).`
+          )}
+          onClick={() =>
+            registrarBeaconFunil("CLICK_WHATSAPP", `Botão Flutuante • ${turmasSimuladas}t`)
+          }
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Falar com Especialista Educa Horários no WhatsApp"
+          style={{
+            bottom: "max(1.15rem, calc(env(safe-area-inset-bottom, 0px) + 0.85rem))",
+          }}
+          className="fixed right-4 sm:right-5 z-40 inline-flex items-center gap-2 px-4 py-3 rounded-full bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-extrabold text-xs shadow-2xl shadow-emerald-500/40 border border-emerald-200 transition hover:scale-105"
+        >
+          <WhatsAppSvgIcon className="h-4 w-4 text-slate-950 shrink-0" />
+          <span className="hidden sm:inline">Dúvidas? WhatsApp Especialista</span>
+          <span className="sm:hidden">WhatsApp DF</span>
+        </a>
+      )}
     </div>
   );
 }

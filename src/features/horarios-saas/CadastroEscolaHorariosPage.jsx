@@ -43,13 +43,13 @@ export default function CadastroEscolaHorariosPage() {
   const [codigoOtp, setCodigoOtp] = useState("");
 
   const [form, setForm] = useState({
-    nome_escola: "",
-    apelido_escola: "",
+    nome_escola: String(searchParams.get("escola") || "").trim(),
+    apelido_escola: String(searchParams.get("escola") || "").trim(),
     origem: origemQuery,
     cpf_cnpj: "",
-    cidade: "",
+    cidade: "Brasília",
     estado: "DF",
-    nome_diretor: "",
+    nome_diretor: String(searchParams.get("gestor") || "").trim(),
     email: "",
     telefone: "",
     senha: "",
@@ -163,13 +163,13 @@ export default function CadastroEscolaHorariosPage() {
   ];
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-950 via-blue-950 to-indigo-950 text-white py-8 px-4">
-      <div className="max-w-6xl mx-auto mb-6 flex flex-wrap items-center justify-between gap-3">
+    <div className="min-h-screen w-full max-w-[100vw] overflow-x-hidden bg-gradient-to-br from-slate-950 via-blue-950 to-indigo-950 text-white py-6 sm:py-8 px-4">
+      <div className="max-w-6xl mx-auto mb-5 sm:mb-6 flex flex-wrap items-center justify-between gap-2.5">
         <Link
           to="/horarios"
           className="inline-flex items-center gap-1.5 text-xs font-extrabold text-blue-200 hover:text-amber-300 transition"
         >
-          ← Voltar para apresentação completa e comparativo (/horarios)
+          ← Voltar para apresentação (/horarios)
         </Link>
         <a
           href={buildHorariosWhatsAppUrl(
@@ -179,12 +179,12 @@ export default function CadastroEscolaHorariosPage() {
           rel="noopener noreferrer"
           className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300 hover:text-emerald-200 transition"
         >
-          💬 Precisa de ajuda no cadastro? Fale no WhatsApp
+          💬 Precisa de ajuda? Fale no WhatsApp
         </a>
       </div>
-      <div className="max-w-6xl mx-auto grid lg:grid-cols-12 gap-8 items-start">
-        {/* Coluna Esquerda: Proposta de Valor + Faixas de Preço */}
-        <div className="lg:col-span-5 space-y-6">
+      <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-8 items-start">
+        {/* Coluna Esquerda: Proposta de Valor + Faixas de Preço (no mobile vai para baixo do formulário!) */}
+        <div className="min-w-0 order-2 lg:order-1 lg:col-span-5 space-y-6">
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 text-xs font-extrabold uppercase tracking-wider">
             🕒 {precificacao?.lote_fundador_badge || "SAFRA 2027 • GERADOR INTELIGENTE DE HORÁRIOS"}
           </div>
@@ -259,8 +259,8 @@ export default function CadastroEscolaHorariosPage() {
           </div>
         </div>
 
-        {/* Coluna Direita: Formulário de Auto-Cadastro */}
-        <div className="lg:col-span-7 bg-white text-slate-900 rounded-3xl shadow-2xl p-6 sm:p-8 border border-slate-100">
+        {/* Coluna Direita: Formulário de Auto-Cadastro (no mobile aparece em 1º lugar!) */}
+        <div className="min-w-0 order-1 lg:order-2 lg:col-span-7 bg-white text-slate-900 rounded-3xl shadow-2xl p-5 sm:p-8 border border-slate-100">
           {etapa === "formulario" ? (
             <form onSubmit={handleSolicitarOtp} className="space-y-4">
               <div>

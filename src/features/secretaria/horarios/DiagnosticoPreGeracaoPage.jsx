@@ -26,17 +26,32 @@ const SEV = {
   SOBRA:             { bg: "#dbeafe", border: "#60a5fa", text: "#1e40af", icon: "🔵" },
 };
 
-// ─── Score → zona ─────────────────────────────────────────────────────────────
-function scoreZona(s) {
-  if (s >= 91) return { label: "✅ Pronto para gerar", color: "#16a34a", ring: "#4ade80", bg: "#f0fdf4" };
-  if (s >= 76) return { label: "⚡ Quase pronto", color: "#d97706", ring: "#fbbf24", bg: "#fffbeb" };
-  if (s >= 51) return { label: "⚠️ Gerar com advertências", color: "#ea580c", ring: "#fb923c", bg: "#fff7ed" };
-  return { label: "🚫 Não é possível gerar ainda", color: "#dc2626", ring: "#f87171", bg: "#fef2f2" };
+// ─── Score → zona (100% coerente com bloqueios matemáticos coletivos e de duplas) ───
+function scoreZona(s, ctx = {}) {
+  if (ctx?.temConflitoPolo) {
+    return { label: "🚫 Conflito físico em Polo", color: "#dc2626", ring: "#f87171", bg: "#fef2f2" };
+  }
+  if (s < 50) {
+    return { label: "🚫 Não é possível gerar ainda", color: "#dc2626", ring: "#f87171", bg: "#fef2f2" };
+  }
+  if (ctx?.temBloqueioHard) {
+    return { label: "⚠️ Gargalo impede fechar 100%", color: "#c2410c", ring: "#fb923c", bg: "#fff7ed" };
+  }
+  if (ctx?.temBloqueioDuplas) {
+    return { label: "⚠️ Limite em duplas p/ 100%", color: "#b45309", ring: "#fbbf24", bg: "#fffbeb" };
+  }
+  if (s >= 91) {
+    return { label: "✅ Pronto para fechar 100%", color: "#16a34a", ring: "#4ade80", bg: "#f0fdf4" };
+  }
+  if (s >= 76) {
+    return { label: "⚡ Quase pronto", color: "#d97706", ring: "#fbbf24", bg: "#fffbeb" };
+  }
+  return { label: "⚠️ Gerar com advertências", color: "#ea580c", ring: "#fb923c", bg: "#fff7ed" };
 }
 
 // ─── Gauge circular SVG ───────────────────────────────────────────────────────
-function Gauge({ score }) {
-  const zona = scoreZona(score);
+function Gauge({ score, contextoBloqueio }) {
+  const zona = scoreZona(score, contextoBloqueio);
   const R = 54;
   const circ = 2 * Math.PI * R;
   const dash = (score / 100) * circ;
@@ -249,12 +264,13 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
   const [loadC, setLoadC] = useState(true);
   const [loadD, setLoadD] = useState(true);
   const [loadT, setLoadT] = useState(true);
+  const [loadPl, setLoadPl] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
 
     async function fetchAll() {
-      setLoadC(true); setLoadD(true); setLoadT(true);
+      setLoadC(true); setLoadD(true); setLoadT(true); setLoadPl(true);
       const anoParam = vigencia?.ano_letivo;
 
       // Cobertura (inclui detalhe_por_turma filtrado estritamente pelo semestre e ano ativo)
@@ -281,6 +297,12 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
           }
         }
         setSolverPl(pl);
+        setLoadPl(false);
+      }).catch(() => {
+        if (!cancelled) {
+          setSolverPl(null);
+          setLoadPl(false);
+        }
       });
 
       // Turmas descobertas + cruzamento com Modulação do semestre e Agrupamentos (IFA/Eletivas)
@@ -402,32 +424,6 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
     };
   }, [turmasDiscRaw, cobertura, modTurno, agrResumo, semestre, vigencia]);
 
-  // ── Calcular score do turno ─────────────────────────────────────────────────
-  const score = React.useMemo(() => {
-    if (loadC || loadD || loadT) return null;
-
-    // Componente 1: disciplinas cobertas (40%)
-    const totalDisc = cobertura?.resumo_por_disciplina?.length || 0;
-    const discOk = cobertura?.resumo_por_disciplina?.filter((d) => d.gap >= 0).length || 0;
-    const scoreDisc = totalDisc > 0 ? (discOk / totalDisc) * 40 : 40;
-
-    // Componente 2: professores sem conflito real de disponibilidade (40%)
-    // Professores com disponibilidade padrão 100% livre (sem restrições gravadas) contam como aptos se aulas <= slots.
-    const totalProf = disponib?.total_modulados || 0;
-    const profComConflito = disponib?.conflitos?.length || 0;
-    const profSemConflito = Math.max(0, totalProf - profComConflito);
-    const scoreDisp = totalProf > 0
-      ? (profSemConflito / totalProf) * 40
-      : 40; // se nenhum modulado, não penaliza
-
-    // Componente 3: turmas completas (20%)
-    const totalTurmas = turmasDisc?.total_turmas || 0;
-    const turmasOk = turmasDisc?.turmas_completas || 0;
-    const scoreTurmas = totalTurmas > 0 ? (turmasOk / totalTurmas) * 20 : 20;
-
-    return Math.round(scoreDisc + scoreDisp + scoreTurmas);
-  }, [loadC, loadD, loadT, cobertura, disponib, turmasDisc]);
-
   const conflitosPolosSimultaneos =
     disponib?.conflitos_polos_simultaneos ||
     disponib?.etapa3_resumo?.conflitos_polos_simultaneos ||
@@ -452,6 +448,97 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
     }
   }, [solverPl]);
 
+  const contextoBloqueio = React.useMemo(() => {
+    const qtdPolos = conflitosPolosSimultaneos.length;
+    const hardList = auditoriaMatematica?.impossibilidades_hard || [];
+    const duplasList = auditoriaMatematica?.bloqueios_duplas_obrigatorias || [];
+    return {
+      temConflitoPolo: qtdPolos > 0,
+      temBloqueioHard: hardList.length > 0,
+      temBloqueioDuplas: duplasList.length > 0,
+      qtdBloqueiosPara100: qtdPolos + hardList.length + duplasList.length,
+    };
+  }, [conflitosPolosSimultaneos.length, auditoriaMatematica]);
+
+  // ── Calcular score unificado do turno (nunca exibe 100% se houver bloqueio coletivo, de Polo ou de duplas!) ──
+  const score = React.useMemo(() => {
+    if (loadC || loadD || loadT || loadPl) return null;
+
+    // Componente 1: disciplinas cobertas (40%)
+    const totalDisc = cobertura?.resumo_por_disciplina?.length || 0;
+    const discOk = cobertura?.resumo_por_disciplina?.filter((d) => d.gap >= 0).length || 0;
+    const scoreDisc = totalDisc > 0 ? (discOk / totalDisc) * 40 : 40;
+
+    // Componente 2: professores sem conflito individual de disponibilidade (40%)
+    const totalProf = disponib?.total_modulados || 0;
+    const profComConflito = disponib?.conflitos?.length || 0;
+    const profSemConflito = Math.max(0, totalProf - profComConflito);
+    const scoreDisp = totalProf > 0
+      ? (profSemConflito / totalProf) * 40
+      : 40;
+
+    // Componente 3: turmas completas (20%)
+    const totalTurmas = turmasDisc?.total_turmas || 0;
+    const turmasOk = turmasDisc?.turmas_completas || 0;
+    const scoreTurmas = totalTurmas > 0 ? (turmasOk / totalTurmas) * 20 : 20;
+
+    let s = Math.round(scoreDisc + scoreDisp + scoreTurmas);
+
+    if (conflitosPolosSimultaneos.length > 0) {
+      return Math.min(s, 40);
+    }
+
+    const hardList = auditoriaMatematica?.impossibilidades_hard || [];
+    const duplasList = auditoriaMatematica?.bloqueios_duplas_obrigatorias || [];
+
+    if (hardList.length > 0) {
+      const hardColetivosOuPolo = hardList.filter((imp) => imp.tipo !== "DEFICIT_PROFESSOR_SLOTS");
+      if (hardColetivosOuPolo.length > 0) {
+        const demandaTotal = Math.max(
+          1,
+          (solverPl?.demanda || []).reduce((acc, d) => acc + (Number(d.carga) || 0), 0)
+        );
+        let aulasBloqueadas = 0;
+        for (const imp of hardColetivosOuPolo) {
+          if (imp.tipo === "GARGALO_COLETIVO_HALL") {
+            aulasBloqueadas +=
+              Math.max(1, imp.periodos?.length || 1) *
+              Math.max(1, Number(imp.deficit_por_horario) || 1);
+          } else {
+            aulasBloqueadas += Math.max(1, Number(imp.deficit) || 2);
+          }
+        }
+        const penalidadeHard =
+          13 +
+          Math.min(
+            25,
+            (hardColetivosOuPolo.length - 1) * 6 +
+              Math.ceil((aulasBloqueadas / demandaTotal) * 200)
+          );
+        s = s >= 65 ? Math.max(52, s - penalidadeHard) : Math.max(0, s - penalidadeHard);
+      }
+      // Jamais permite zona verde (91-100%) quando existe bloqueio matemático rígido
+      s = Math.min(s, 85);
+    } else if (duplasList.length > 0) {
+      const penalidadeDuplas = 12 + Math.min(14, (duplasList.length - 1) * 3);
+      s = s >= 65 ? Math.max(55, s - penalidadeDuplas) : Math.max(0, s - penalidadeDuplas);
+      s = Math.min(s, 88);
+    }
+
+    return Math.max(0, Math.min(100, Math.round(s)));
+  }, [
+    loadC,
+    loadD,
+    loadT,
+    loadPl,
+    cobertura,
+    disponib,
+    turmasDisc,
+    conflitosPolosSimultaneos.length,
+    auditoriaMatematica,
+    solverPl,
+  ]);
+
   const podereGerar =
     score !== null && score >= 50 && conflitosPolosSimultaneos.length === 0;
 
@@ -465,7 +552,7 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
           {score === null ? (
             <div className="w-36 h-36 rounded-2xl bg-slate-100 animate-pulse" />
           ) : (
-            <Gauge score={score} />
+            <Gauge score={score} contextoBloqueio={contextoBloqueio} />
           )}
         </div>
 
@@ -477,7 +564,7 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
           {score === null ? (
             <div className="text-sm text-slate-400">Calculando...</div>
           ) : (
-            <div className="grid grid-cols-3 gap-3 mb-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
               <div className="text-center">
                 <p className="text-2xl font-bold text-slate-800">
                   {cobertura?.resumo_por_disciplina?.filter((d) => d.gap < 0).length ?? "—"}
@@ -488,7 +575,25 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
                 <p className="text-2xl font-bold text-slate-800">
                   {disponib?.conflitos?.length ?? "—"}
                 </p>
-                <p className="text-xs text-slate-500">Professores c/ conflito</p>
+                <p className="text-xs text-slate-500">Conflitos individuais</p>
+              </div>
+              <div className="text-center">
+                <p
+                  className={`text-2xl font-bold ${
+                    contextoBloqueio.qtdBloqueiosPara100 > 0 ? "text-orange-600" : "text-slate-800"
+                  }`}
+                >
+                  {contextoBloqueio.qtdBloqueiosPara100}
+                </p>
+                <p
+                  className={`text-xs ${
+                    contextoBloqueio.qtdBloqueiosPara100 > 0
+                      ? "text-orange-700 font-semibold"
+                      : "text-slate-500"
+                  }`}
+                >
+                  Bloqueios p/ fechar 100%
+                </p>
               </div>
               <div className="text-center">
                 <p className="text-2xl font-bold text-slate-800">
@@ -503,18 +608,22 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
             onClick={() => onIrParaGerar?.(turno)}
             disabled={!podereGerar}
             className={`w-full py-2.5 rounded-xl font-bold text-sm transition-all ${
-              podereGerar
-                ? "bg-blue-600 hover:bg-blue-700 text-white shadow-md"
-                : "bg-gray-200 text-gray-400 cursor-not-allowed"
+              !podereGerar
+                ? "bg-gray-200 text-gray-400 cursor-not-allowed"
+                : contextoBloqueio.qtdBloqueiosPara100 > 0
+                ? "bg-amber-600 hover:bg-amber-700 text-white shadow-md"
+                : "bg-blue-600 hover:bg-blue-700 text-white shadow-md"
             }`}
           >
             {score === null
               ? "Calculando..."
               : conflitosPolosSimultaneos.length > 0
                 ? "🚫 Bloqueado: corrija o conflito físico de Polo Simultâneo abaixo"
-                : podereGerar
-                  ? `🚀 Gerar Horário — ${turno}`
-                  : `🚫 Corrija os problemas antes (score: ${score}%)`}
+                : !podereGerar
+                  ? `🚫 Corrija os problemas antes (score: ${score}%)`
+                  : contextoBloqueio.qtdBloqueiosPara100 > 0
+                    ? `⚠️ Gerar Rascunho Parcial — ${turno} (corrija ${contextoBloqueio.qtdBloqueiosPara100} bloqueio${contextoBloqueio.qtdBloqueiosPara100 > 1 ? "s" : ""} abaixo p/ 100%)`
+                    : `🚀 Gerar Horário — ${turno}`}
           </button>
           {!podereGerar && score !== null && conflitosPolosSimultaneos.length === 0 && (
             <p className="text-xs text-center text-red-500 mt-1">
@@ -569,18 +678,54 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
                 const perTxt = imp.periodos?.length === periodosPorDia
                   ? `1º ao ${periodosPorDia}º horário`
                   : `${(imp.periodos || []).map((p) => `${p}º`).join(", ")} horário`;
-                const profsBlq = (imp.professores_bloqueados_excluir || []).map((id) => pMap[id] || `Prof ${id}`).join(", ");
+                const idsBlq = Array.isArray(imp.professores_bloqueados_excluir)
+                  ? imp.professores_bloqueados_excluir
+                  : [];
+                const profsBlq = idsBlq.map((id) => pMap[id] || `Prof ${id}`).join(", ");
                 return (
                   <li key={`pre-hall-${idx}`}>
-                    <strong>Falta Coletiva de Professores na {dNome} ({perTxt}):</strong> <strong>{imp.turmas_exigidas_simultaneas} turmas</strong> precisam de aula ao mesmo tempo, mas só há <strong>{imp.professores_disponiveis} professores disponíveis</strong> (faltam <strong>{imp.deficit_por_horario} por horário</strong>).{profsBlq ? ` Marcados com Excluir na ${dNome}: ${profsBlq}.` : ""}
+                    <strong>Falta Coletiva de Professores na {dNome} ({perTxt}):</strong>{" "}
+                    <strong>{imp.turmas_exigidas_simultaneas} turmas</strong> precisam de aula ao mesmo tempo, mas só há{" "}
+                    <strong>{imp.professores_disponiveis} professores disponíveis</strong> (faltam{" "}
+                    <strong>{imp.deficit_por_horario} por horário</strong>).
+                    {profsBlq ? ` Marcados com Excluir na ${dNome}: ${profsBlq}.` : ""}
+                    {onIrParaDisponibilidade && idsBlq.length > 0 && (
+                      <span className="inline-flex flex-wrap gap-1.5 ml-2 align-middle">
+                        {idsBlq.map((pid) => (
+                          <button
+                            key={pid}
+                            type="button"
+                            onClick={() => onIrParaDisponibilidade(pid)}
+                            className="px-2 py-0.5 rounded-full font-bold bg-rose-200/90 text-rose-950 hover:bg-rose-300 transition-colors cursor-pointer"
+                          >
+                            → Ajustar {pMap[pid] || `Prof ${pid}`}
+                          </button>
+                        ))}
+                      </span>
+                    )}
                   </li>
                 );
               }
               if (imp.tipo === "POLO_SEM_JANELA_COMUM") {
-                const profsBlq = (imp.professores_bloqueados || []).map((id) => pMap[id] || `Prof ${id}`).join(", ");
+                const idsBlq = Array.isArray(imp.professores_bloqueados) ? imp.professores_bloqueados : [];
+                const profsBlq = idsBlq.map((id) => pMap[id] || `Prof ${id}`).join(", ");
                 return (
                   <li key={`pre-polo-${idx}`}>
                     <strong>Polo sem janela comum ({imp.bloco_nome}):</strong> exige <strong>{imp.aulas_exigidas} horários simultâneos</strong>, mas só há <strong>{imp.janelas_comuns_livres}</strong> livres para todos os professores.{profsBlq ? ` Com bloqueios: ${profsBlq}.` : ""}
+                    {onIrParaDisponibilidade && idsBlq.length > 0 && (
+                      <span className="inline-flex flex-wrap gap-1.5 ml-2 align-middle">
+                        {idsBlq.map((pid) => (
+                          <button
+                            key={pid}
+                            type="button"
+                            onClick={() => onIrParaDisponibilidade(pid)}
+                            className="px-2 py-0.5 rounded-full font-bold bg-rose-200/90 text-rose-950 hover:bg-rose-300 transition-colors cursor-pointer"
+                          >
+                            → Ajustar {pMap[pid] || `Prof ${pid}`}
+                          </button>
+                        ))}
+                      </span>
+                    )}
                   </li>
                 );
               }
@@ -589,6 +734,15 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
                 return (
                   <li key={`pre-def-${idx}`}>
                     <strong>Déficit de disponibilidade ({pNome}):</strong> possui <strong>{imp.aulas_exigidas} aulas</strong> para apenas <strong>{imp.slots_disponiveis} horários livres</strong> (faltam <strong>{imp.deficit}</strong>).
+                    {onIrParaDisponibilidade && imp.professor_id && (
+                      <button
+                        type="button"
+                        onClick={() => onIrParaDisponibilidade(imp.professor_id)}
+                        className="ml-2 px-2 py-0.5 rounded-full font-bold bg-rose-200/90 text-rose-950 hover:bg-rose-300 transition-colors cursor-pointer"
+                      >
+                        → Ajustar {pNome}
+                      </button>
+                    )}
                   </li>
                 );
               }

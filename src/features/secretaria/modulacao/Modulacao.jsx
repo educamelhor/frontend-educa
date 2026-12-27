@@ -1059,6 +1059,7 @@ export default function Modulacao() {
     try {
       // 1) Carrega alocações atuais do backend (existentes) para o turno e semestre selecionados
       let existentesSet = new Set();
+      let existentesInfoMap = new Map();
       let existentesArr = [];
       try {
         const { data } = await api.get(`/api/modulacao`, {
@@ -1069,10 +1070,15 @@ export default function Modulacao() {
           if (a.turma_id == null) continue;
           const k = `${a.professor_id}|${a.turma_id}|${a.disciplina_id}|${semestreSelecionado}`;
           existentesSet.add(k);
+          existentesInfoMap.set(k, {
+            aulas: Number(a.aulas) || 0,
+            rawSemestre: Number(a.semestre ?? 0),
+          });
           existentesArr.push(k);
         }
       } catch {
         existentesSet = new Set();
+        existentesInfoMap = new Map();
         existentesArr = [];
       }
 
@@ -1103,10 +1109,17 @@ export default function Modulacao() {
         }
       }
 
-      // 3) DIFF estrito por semestre
-      const novos = payload.filter(
-        (r) => !existentesSet.has(`${r.professor_id}|${r.turma_id}|${r.disciplina_id}|${r.semestre}`)
-      );
+      // 3) DIFF estrito por semestre + atualização automática de `aulas` quando a carga da turma mudou
+      const novos = payload.filter((r) => {
+        const k = `${r.professor_id}|${r.turma_id}|${r.disciplina_id}|${r.semestre}`;
+        if (!existentesSet.has(k)) return true;
+        const prev = existentesInfoMap.get(k);
+        return (
+          !prev ||
+          Number(prev.aulas) !== Number(r.aulas) ||
+          Number(prev.rawSemestre) !== Number(r.semestre)
+        );
+      });
       const removidos = existentesArr
         .filter((k) => !payloadSet.has(k))        // aquilo que existia no semestre e agora sumiu
         .map(parseKey);

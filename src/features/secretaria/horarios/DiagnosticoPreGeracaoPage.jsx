@@ -411,11 +411,13 @@ function DiagnosticoTurno({ turno, semestre, vigencia, onIrParaDisponibilidade, 
     const discOk = cobertura?.resumo_por_disciplina?.filter((d) => d.gap >= 0).length || 0;
     const scoreDisc = totalDisc > 0 ? (discOk / totalDisc) * 40 : 40;
 
-    // Componente 2: professores sem conflito de disponibilidade (40%)
+    // Componente 2: professores sem conflito real de disponibilidade (40%)
+    // Professores com disponibilidade padrão 100% livre (sem restrições gravadas) contam como aptos se aulas <= slots.
     const totalProf = disponib?.total_modulados || 0;
-    const profOk = disponib?.ok?.length || 0;
+    const profComConflito = disponib?.conflitos?.length || 0;
+    const profSemConflito = Math.max(0, totalProf - profComConflito);
     const scoreDisp = totalProf > 0
-      ? (profOk / totalProf) * 40
+      ? (profSemConflito / totalProf) * 40
       : 40; // se nenhum modulado, não penaliza
 
     // Componente 3: turmas completas (20%)

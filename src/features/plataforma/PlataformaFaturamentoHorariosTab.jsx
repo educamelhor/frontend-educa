@@ -43,6 +43,19 @@ function formatarTelefoneBR(raw) {
   return raw || "Não informado";
 }
 
+function flexaoGeneroEscola(nomeRaw) {
+  const limpo = String(nomeRaw || "").trim();
+  if (!limpo) return { art: "a", de: "da", nome: "sua escola" };
+  const ehMasculino = /^(col[eé]gio|centro|instituto|liceu|cef|ced|cem|cemi|cep|jardim|complexo|grupo)\b/i.test(
+    limpo
+  );
+  return {
+    art: ehMasculino ? "o" : "a",
+    de: ehMasculino ? "do" : "da",
+    nome: limpo,
+  };
+}
+
 function montarLinkWhatsAppLead(esc) {
   const e164 = normalizarTelefoneE164BR(esc.diretor_telefone);
   if (!e164) return null;
@@ -50,7 +63,7 @@ function montarLinkWhatsAppLead(esc) {
   const primeiroNome = String(esc.diretor_nome || "")
     .trim()
     .split(/\s+/)[0] || "Gestor(a)";
-  const nomeEscola = esc.apelido || esc.nome || "sua escola";
+  const { art, de, nome: nomeEscola } = flexaoGeneroEscola(esc.nome || esc.apelido);
   const qtdTurmas = Number(esc.qtd_turmas || 0);
   const qtdAulas = Number(esc.qtd_aulas_alocadas || 0);
   const descPct = Number(esc.desconto_percentual_custom || 0);
@@ -60,19 +73,23 @@ function montarLinkWhatsAppLead(esc) {
   let mensagem = "";
 
   if (temFaturaPendente) {
-    mensagem = `Olá, ${primeiroNome}! Tudo bem? Aqui é da equipe do Educa Horários em Brasília. Vi que a ${nomeEscola} já emitiu a cobrança da Licença Anual. Ficou alguma dúvida na Proposta Comercial ou no pagamento para já liberarmos todas as impressões oficiais A4 e Excel da escola?`;
+    if (descPct > 0) {
+      mensagem = `Olá, ${primeiroNome}! Tudo bem? Aqui é da direção do Educa Horários em Brasília. Vi que ${art} ${nomeEscola} iniciou a emissão da Licença Anual e já liberei uma condição especial de -${descPct}% no painel de vocês! Basta clicar em Emitir Cobrança em Assinatura & Faturas para gerar o valor atualizado com desconto (a cobrança anterior é cancelada automaticamente). Posso te ajudar em algo agora?`;
+    } else {
+      mensagem = `Olá, ${primeiroNome}! Tudo bem? Aqui é da equipe do Educa Horários em Brasília. Vi que ${art} ${nomeEscola} já emitiu a cobrança da Licença Anual. Ficou alguma dúvida na Proposta Comercial ou no pagamento para já liberarmos todas as impressões oficiais A4 e Excel ${de} ${nomeEscola}?`;
+    }
   } else if (trialExpirado) {
-    mensagem = `Olá, ${primeiroNome}! Tudo bem? Aqui é da direção do Educa Horários (Brasília/DF). Vi que o período de avaliação da ${nomeEscola} encerrou. Quer que eu reabra seu acesso por mais 3 dias ou te envie uma condição especial de lançamento para fecharmos o horário de 2027?`;
+    mensagem = `Olá, ${primeiroNome}! Tudo bem? Aqui é da direção do Educa Horários (Brasília/DF). Vi que o período de avaliação ${de} ${nomeEscola} encerrou. Quer que eu reabra seu acesso por mais 3 dias ou te envie uma condição especial de lançamento para fecharmos o horário de 2027?`;
   } else if (qtdAulas > 0) {
     const trechoDesconto =
       descPct > 0
         ? ` Já deixei inclusive uma condição especial de -${descPct}% liberada no painel de vocês.`
         : "";
-    mensagem = `Olá, ${primeiroNome}! Tudo bem? Aqui é da direção do Educa Horários em Brasília. Vi que a ${nomeEscola} já gerou a grade de ${qtdTurmas || "suas"} turmas no sistema! Ficou alguma dúvida em janelas de professores ou eletivas, ou posso te ajudar a ativar a Licença Anual para desbloquear todas as turmas e os PDFs oficiais A4?${trechoDesconto}`;
+    mensagem = `Olá, ${primeiroNome}! Tudo bem? Aqui é da direção do Educa Horários em Brasília. Vi que ${art} ${nomeEscola} já gerou a grade de ${qtdTurmas || "suas"} turmas no sistema! Ficou alguma dúvida em janelas de professores ou eletivas, ou posso te ajudar a ativar a Licença Anual para desbloquear todas as turmas e os PDFs oficiais A4?${trechoDesconto}`;
   } else if (qtdTurmas > 0) {
-    mensagem = `Olá, ${primeiroNome}! Tudo bem? Aqui é da equipe do Educa Horários (Brasília/DF). Vi que você já estruturou ${qtdTurmas} turmas da ${nomeEscola} no nosso sistema! Quer uma ajuda rápida de 5 minutos para rodar o gerador em 100% sem janelas?`;
+    mensagem = `Olá, ${primeiroNome}! Tudo bem? Aqui é da equipe do Educa Horários (Brasília/DF). Vi que você já estruturou ${qtdTurmas} turmas ${de} ${nomeEscola} no nosso sistema! Quer uma ajuda rápida de 5 minutos para rodar o gerador em 100% sem janelas?`;
   } else {
-    mensagem = `Olá, ${primeiroNome}! Tudo bem? Aqui é da equipe do Educa Horários em Brasília. Vi que você criou o ambiente gratuito da ${nomeEscola}. Quer ajuda rápida de 5 minutos para montar as turmas no Setup Rápido (mesmo sem CPF dos professores) e já ver o horário 100% pronto na tela?`;
+    mensagem = `Olá, ${primeiroNome}! Tudo bem? Aqui é da equipe do Educa Horários em Brasília. Vi que você criou o ambiente gratuito ${de} ${nomeEscola}. Quer ajuda rápida de 5 minutos para montar as turmas no Setup Rápido (mesmo sem CPF dos professores) e já ver o horário 100% pronto na tela?`;
   }
 
   return `https://wa.me/${e164}?text=${encodeURIComponent(mensagem)}`;

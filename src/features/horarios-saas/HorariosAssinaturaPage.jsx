@@ -39,6 +39,7 @@ export default function HorariosAssinaturaPage() {
   const [modalFatura, setModalFatura] = useState(null);
   const [copiadoPix, setCopiadoPix] = useState(false);
   const [verificando, setVerificando] = useState(false);
+  const [cancelandoId, setCancelandoId] = useState(null);
   const pollingRef = useRef(false);
 
   const carregarStatus = useCallback(async () => {
@@ -132,78 +133,269 @@ export default function HorariosAssinaturaPage() {
     }
   };
 
+  const handleCancelarFatura = async (fat) => {
+    if (!window.confirm(`Cancelar a Fatura #${fat.id} (${formatBRL(fat.valor_total)}) em aberto?`)) {
+      return;
+    }
+    setCancelandoId(fat.id);
+    try {
+      const { data } = await api.post(`/api/horarios-assinatura/faturas/${fat.id}/cancelar`);
+      setMsg({ tipo: "ok", texto: data?.message || `Fatura #${fat.id} cancelada.` });
+      if (modalFatura?.id === fat.id) setModalFatura(null);
+      carregarStatus();
+    } catch (err) {
+      setMsg({
+        tipo: "erro",
+        texto: err?.response?.data?.message || "Não foi possível cancelar a fatura.",
+      });
+    } finally {
+      setCancelandoId(null);
+    }
+  };
+
   const gerarPropostaPdfPublica = () => {
     const planos = dados?.precificacao?.planos || [];
     const plano = planos.find((p) => p.codigo === planoEscolhido) || dados?.plano_recomendado;
     if (!plano) return;
 
     const doc = new jsPDF({ unit: "mm", format: "a4" });
-    const hoje = new Date().toLocaleDateString("pt-BR");
+    const hojeDate = new Date();
+    const validadeDate = new Date(Date.now() + 30 * 86_400_000);
+    const hoje = hojeDate.toLocaleDateString("pt-BR");
+    const validadeAte = validadeDate.toLocaleDateString("pt-BR");
+    const numProposta = `EH-${hojeDate.getFullYear()}-${String(dados?.escola?.id || 1).padStart(4, "0")}`;
 
-    doc.setFillColor(15, 23, 42);
-    doc.rect(0, 0, 210, 32, "F");
-    doc.setTextColor(255, 255, 255);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(16);
-    doc.text("EDUCA.MELHOR — PROPOSTA COMERCIAL OFICIAL", 15, 15);
-    doc.setFontSize(10);
-    doc.setFont("helvetica", "normal");
-    doc.text("Licenciamento Anual de Software Web de Geração e Gestão de Horários Escolares", 15, 23);
-
-    doc.setTextColor(15, 23, 42);
-    doc.setFontSize(11);
-    doc.setFont("helvetica", "bold");
-    doc.text(`Data de Emissão: ${hoje}   |   Validade da Proposta: 30 dias`, 15, 44);
-
-    doc.setFontSize(12);
-    doc.text("1. UNIDADE ESCOLAR / CONTRATANTE", 15, 56);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(10.5);
-    doc.text(`Instituição / Contratante: ${sacadoNome || dados?.escola?.nome || "—"}`, 15, 64);
-    doc.text(`CNPJ / CPF: ${sacadoDoc || dados?.escola?.cnpj || "A informar na emissão"}`, 15, 71);
-    doc.text(`Município / UF: ${dados?.escola?.cidade || "—"} / ${dados?.escola?.estado || "—"}`, 15, 78);
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(12);
-    doc.text("2. OBJETO E ESPECIFICAÇÃO TÉCNICA DA LICENÇA ANUAL", 15, 92);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(10.5);
-    const linhasObjeto = doc.splitTextToSize(
-      `Licença de uso anual (12 meses) em nuvem do sistema Educa Horários (${plano.nome_plano}, capacidade de até ${plano.max_turmas} turmas ativas), incluindo motor automatizado de alocação com minimização de janelas docentes, diagnóstico matemático pré-geração, controle inter-turnos, gestão de salas/ambientes, cofre de cenários, substituição docente e exportação ilimitada de quadros oficiais em PDF Vetorial A4 e Excel.`,
-      180
-    );
-    doc.text(linhasObjeto, 15, 100);
+    const nomeContratante = sacadoNome || dados?.escola?.nome || "Instituição de Ensino";
+    const docContratante = sacadoDoc || dados?.escola?.cnpj || "A informar na emissão da fatura";
+    const cidadeUf = `${dados?.escola?.cidade || "Brasília"} / ${dados?.escola?.estado || "DF"}`;
+    const qtdTurmasAtivas = Number(dados?.qtd_turmas_ativas || 0);
 
     const descPctProposta = Math.min(
       Math.max(Number(dados?.assinatura?.desconto_percentual_custom || 0), 0),
       99.5
     );
-    const valorLiquidoProposta = Math.max(
-      5,
-      Number((Number(plano.valor_anual || 0) * (1 - descPctProposta / 100)).toFixed(2))
-    );
-
-    doc.setFillColor(241, 245, 249);
-    doc.roundedRect(15, 126, 180, 26, 3, 3, "F");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(12);
-    doc.text(
+    const valorAncora = Number(plano.valor_ancora || plano.valor_anual || 0);
+    const valorSafra = Number(plano.valor_anual || 0);
+    const valorLiquidoProposta =
       descPctProposta > 0
-        ? `INVESTIMENTO TOTAL ANUAL (12 MESES): ${formatBRL(valorLiquidoProposta)} (Desconto Especial -${descPctProposta}%)`
-        : `INVESTIMENTO TOTAL ANUAL (12 MESES): ${formatBRL(plano.valor_anual)}`,
-      20,
-      138
-    );
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(9.5);
-    doc.text("Formas de Pagamento: PIX Instantâneo, Cartão de Crédito/Corporativo ou Boleto Bancário Registrado FEBRABAN.", 20, 146);
+        ? Math.max(5, Number((valorSafra * (1 - descPctProposta / 100)).toFixed(2)))
+        : valorSafra;
+    const economiaTotal = Math.max(0, Number((valorAncora - valorLiquidoProposta).toFixed(2)));
+    const descontoAdicionalValor = Math.max(0, Number((valorSafra - valorLiquidoProposta).toFixed(2)));
 
-    doc.setFontSize(9.5);
+    // ── CABEÇALHO CORPORATIVO (0..36mm) ──
+    doc.setFillColor(15, 23, 42);
+    doc.rect(0, 0, 210, 35, "F");
+    doc.setFillColor(245, 158, 11);
+    doc.rect(0, 35, 210, 1.8, "F");
+
+    doc.setTextColor(251, 191, 36);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.5);
+    doc.text("EDUCA HORÁRIOS • BY EDUCA.MELHOR TECNOLOGIA EDUCACIONAL", 15, 11);
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(15.5);
+    doc.text("PROPOSTA COMERCIAL E ORÇAMENTO OFICIAL", 15, 19.5);
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9.2);
+    doc.setTextColor(203, 213, 225);
+    doc.text("Licenciamento Anual em Nuvem (100% Web) — Geração e Gestão Inteligente de Horários Escolares", 15, 26.5);
+
+    // Caixa de protocolo à direita no cabeçalho
+    doc.setFillColor(30, 41, 59);
+    doc.roundedRect(147, 7, 48, 22, 2, 2, "F");
+    doc.setTextColor(251, 191, 36);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8);
+    doc.text(`PROPOSTA: ${numProposta}`, 151, 13);
+    doc.setTextColor(241, 245, 249);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.8);
+    doc.text(`Emissão: ${hoje}`, 151, 19);
+    doc.text(`Validade: ${validadeAte} (30d)`, 151, 24.5);
+
+    // ── BLOCOS 1 & 2 LADO A LADO: CONTRATANTE vs FORNECEDORA (y = 43..79mm) ──
+    doc.setDrawColor(203, 213, 225);
+    doc.setFillColor(248, 250, 252);
+    doc.roundedRect(15, 43, 88, 36, 2.5, 2.5, "FD");
+    doc.roundedRect(107, 43, 88, 36, 2.5, 2.5, "FD");
+
+    doc.setTextColor(30, 58, 138);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9);
+    doc.text("1. UNIDADE ESCOLAR / CONTRATANTE", 19, 49.5);
+    doc.text("2. EMPRESA FORNECEDORA (CONTRATADA)", 111, 49.5);
+
+    doc.setTextColor(15, 23, 42);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9.2);
+    doc.text(doc.splitTextToSize(nomeContratante, 80)[0] || "—", 19, 56);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.5);
+    doc.setTextColor(51, 65, 85);
+    doc.text(`CNPJ / CPF: ${docContratante}`, 19, 62);
+    doc.text(`Município / UF: ${cidadeUf}`, 19, 67.5);
     doc.text(
-      "Condições Comerciais: Liberação imediata de 100% dos recursos, publicação oficial e exportações ilimitadas após confirmação bancária, com comprovante oficial de quitação.",
+      `Porte Identificado: ${qtdTurmasAtivas > 0 ? `${qtdTurmasAtivas} turmas cadastradas` : `Até ${plano.max_turmas} turmas`}`,
+      19,
+      73
+    );
+
+    doc.setTextColor(15, 23, 42);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9.2);
+    doc.text("Educa.Melhor — Divisão Educa Horários", 111, 56);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.5);
+    doc.setTextColor(51, 65, 85);
+    doc.text("Portal Oficial: sistemaeducamelhor.com.br/horarios", 111, 62);
+    doc.text("Central Comercial (Brasília/DF): (61) 99935-1166", 111, 67.5);
+    doc.text("Faturamento: Comprovante Oficial + Nota Fiscal (NFS-e)", 111, 73);
+
+    // ── SEÇÃO 3: OBJETO E ENTREGÁVEIS DE 365 DIAS (y = 86..155mm) ──
+    doc.setTextColor(15, 23, 42);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10.5);
+    doc.text("3. OBJETO E ESCOPO TÉCNICO DA LICENÇA ANUAL (365 DIAS)", 15, 87);
+
+    const tituloPlanoLimpo = String(plano.nome_plano || "Licença Anual").replace(/\s*\([^)]*\)\s*$/, "").trim();
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9.2);
+    doc.setTextColor(51, 65, 85);
+    const linhasObjeto = doc.splitTextToSize(
+      `Fornecimento de licença anual (12 meses corridos) do sistema em nuvem Educa Horários — modalidade ${tituloPlanoLimpo}, com capacidade para operação de até ${plano.max_turmas} turmas ativas por ano letivo, sem necessidade de instalação local em computadores Windows, contemplando integralmente:`,
+      180
+    );
+    doc.text(linhasObjeto, 15, 93.5);
+
+    const entregaveis = [
+      "Gerações e Recálculos Ilimitados por 12 Meses: cobre montagem inicial, virada semestral e ajustes o ano inteiro.",
+      "Diagnóstico Inteligente Anti-Travamento: identifica na hora choques de restrições e aplica correções em 1 clique.",
+      "Otimizador de Qualidade Docente: elimina janelas ociosas, protege aulas duplas do recreio e concentra folgas.",
+      "Suporte Completo à Realidade Escolar: turnos Anual, Semestral e Integral, Polos de Eletivas, Salas e descanso 11h.",
+      "Cofre de Cenários A/B/C e Substituição Docente: compare 3 grades e substitua professores afastados em 1 clique.",
+      "Impressão Oficial Vetorial A4 e Excel: Mosaico Compacto (8 ou 10/folha), Canhoto de Assinatura, Mural e Salas.",
+    ];
+
+    let yItem = 108;
+    for (const item of entregaveis) {
+      doc.setFillColor(236, 253, 245);
+      doc.circle(17.5, yItem - 1.2, 1.5, "F");
+      doc.setTextColor(5, 150, 105);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8);
+      doc.text("v", 16.8, yItem - 0.4);
+
+      const [tituloIt, restoIt] = item.split(":");
+      doc.setTextColor(15, 23, 42);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.7);
+      doc.text(`${tituloIt}:`, 21, yItem);
+      const wTit = doc.getTextWidth(`${tituloIt}: `);
+      doc.setFont("helvetica", "normal");
+      doc.setTextColor(51, 65, 85);
+      doc.text(String(restoIt || "").trim(), 21 + wTit, yItem);
+      yItem += 7.2;
+    }
+
+    // ── SEÇÃO 4: DEMONSTRATIVO FINANCEIRO DE/POR (y = 156..213mm) ──
+    doc.setTextColor(15, 23, 42);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10.5);
+    doc.text("4. DEMONSTRATIVO DE INVESTIMENTO ANUAL (PAGAMENTO ÚNICO • SEM MENSALIDADES)", 15, 158);
+
+    doc.setDrawColor(203, 213, 225);
+    doc.setFillColor(248, 250, 252);
+    doc.roundedRect(15, 162, 180, 49, 3, 3, "FD");
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(71, 85, 105);
+    doc.text(`Plano Enquadrado: ${plano.nome_plano} (Cobertura integral por 365 dias)`, 20, 169.5);
+
+    doc.text("Valor de Tabela Oficial (Referência Anual):", 20, 176.5);
+    doc.text(formatBRL(valorAncora), 190, 176.5, { align: "right" });
+
+    doc.text("Condição Especial de Lançamento — Safra Ano Letivo 2027:", 20, 183);
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(15, 23, 42);
+    doc.text(formatBRL(valorSafra), 190, 183, { align: "right" });
+
+    if (descPctProposta > 0) {
+      doc.setFont("helvetica", "bold");
+      doc.setTextColor(5, 150, 105);
+      doc.text(`Bonificação / Desconto Comercial Concedido (-${descPctProposta}%):`, 20, 189.5);
+      doc.text(`- ${formatBRL(descontoAdicionalValor)}`, 190, 189.5, { align: "right" });
+    } else if (economiaTotal > 0) {
+      doc.setFont("helvetica", "bold");
+      doc.setTextColor(5, 150, 105);
+      doc.text("Economia Direta na Adesão Safra 2027:", 20, 189.5);
+      doc.text(`- ${formatBRL(economiaTotal)}`, 190, 189.5, { align: "right" });
+    }
+
+    // Faixa de Total Líquido Destacada
+    doc.setFillColor(15, 23, 42);
+    doc.roundedRect(19, 193.5, 172, 14, 2, 2, "F");
+    doc.setTextColor(255, 255, 255);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10.5);
+    doc.text("INVESTIMENTO TOTAL ANUAL LÍQUIDO (12 MESES):", 23, 202.2);
+    doc.setTextColor(52, 211, 153);
+    doc.setFontSize(12.5);
+    doc.text(`${formatBRL(valorLiquidoProposta)} / ano`, 187, 202.3, { align: "right" });
+
+    doc.setTextColor(51, 65, 85);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.6);
+    doc.text(
+      "Meios de Liquidação: PIX Instantâneo (desbloqueio automático em segundos), Cartão de Crédito ou Boleto Registrado FEBRABAN.",
       15,
-      165,
-      { maxWidth: 180 }
+      217.5
+    );
+
+    // ── SEÇÃO 5: CONDIÇÕES DE ATIVAÇÃO E QUADRO DE APROVAÇÃO INTERNA (y = 224..274mm) ──
+    doc.setTextColor(15, 23, 42);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10.5);
+    doc.text("5. ATIVAÇÃO IMEDIATA E APROVAÇÃO DA DIREÇÃO / MANTENEDORA", 15, 226);
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.6);
+    doc.setTextColor(71, 85, 105);
+    const linhasAtiv = doc.splitTextToSize(
+      "Implantação imediata: todos os horários, turmas e professores já estruturados no período de avaliação permanecem 100% preservados. Após a confirmação bancária no painel oficial da escola (Assinatura & Faturas), o sistema remove instantaneamente os bloqueios de visualização e libera todas as exportações oficiais em PDF A4 e planilha Excel.",
+      180
+    );
+    doc.text(linhasAtiv, 15, 232);
+
+    doc.setDrawColor(203, 213, 225);
+    doc.roundedRect(15, 245, 180, 29, 2.5, 2.5, "S");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.5);
+    doc.setTextColor(30, 58, 138);
+    doc.text("DESPACHO INTERNO DE AUTORIZAÇÃO (OPCIONAL — USO INTERNO DA INSTITUIÇÃO)", 19, 251);
+
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(51, 65, 85);
+    doc.text("[   ] Autorizado via PIX Instantâneo      [   ] Autorizado via Boleto FEBRABAN      [   ] Autorizado via Cartão", 19, 258);
+    doc.text("Data: ____/____/202___", 19, 268.5);
+    doc.line(78, 268.5, 188, 268.5);
+    doc.setFontSize(7.8);
+    doc.text("Assinatura / Visto — Direção ou Financeiro da Instituição", 102, 272.2);
+
+    // ── RODAPÉ INSTITUCIONAL (y = 282..292mm) ──
+    doc.setDrawColor(226, 232, 240);
+    doc.line(15, 282, 195, 282);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      "Educa Horários • by Educa.Melhor Tecnologia Educacional • Brasília/DF • https://sistemaeducamelhor.com.br/horarios • WhatsApp (61) 99935-1166",
+      105,
+      287.5,
+      { align: "center" }
     );
 
     doc.save(`Proposta_Educa_Horarios_${(dados?.escola?.apelido || "Escola").replace(/\s+/g, "_")}.pdf`);
@@ -422,13 +614,23 @@ export default function HorariosAssinaturaPage() {
                       {f.status}
                     </span>
                     {f.status === "PENDENTE" && (
-                      <button
-                        type="button"
-                        onClick={() => setModalFatura(f)}
-                        className="px-3.5 py-1.5 rounded-xl bg-indigo-600 text-white font-bold text-xs cursor-pointer"
-                      >
-                        Pagar PIX / Boleto / Cartão
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setModalFatura(f)}
+                          className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs cursor-pointer"
+                        >
+                          Pagar PIX / Boleto / Cartão
+                        </button>
+                        <button
+                          type="button"
+                          disabled={cancelandoId === f.id}
+                          onClick={() => handleCancelarFatura(f)}
+                          className="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold text-xs cursor-pointer disabled:opacity-50"
+                        >
+                          {cancelandoId === f.id ? "Cancelando..." : "Cancelar"}
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>

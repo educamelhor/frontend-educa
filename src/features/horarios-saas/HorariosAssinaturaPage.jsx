@@ -54,6 +54,9 @@ export default function HorariosAssinaturaPage() {
         setSacadoNome((prev) => prev || data.escola.nome || "");
         setSacadoDoc((prev) => prev || data.escola.cnpj || "");
       }
+      if (data?.diretor_email) {
+        setSacadoEmail((prev) => prev || data.diretor_email || "");
+      }
     } catch (err) {
       setMsg({ tipo: "erro", texto: err?.response?.data?.message || "Erro ao carregar assinatura." });
     } finally {
@@ -199,9 +202,9 @@ export default function HorariosAssinaturaPage() {
     doc.text("PROPOSTA COMERCIAL E ORÇAMENTO OFICIAL", 15, 19.5);
 
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(9.2);
+    doc.setFontSize(8.8);
     doc.setTextColor(203, 213, 225);
-    doc.text("Licenciamento Anual em Nuvem (100% Web) — Geração e Gestão Inteligente de Horários Escolares", 15, 26.5);
+    doc.text("Licenciamento Anual em Nuvem (100% Web) — Geração Inteligente de Grades Escolares", 15, 26.5);
 
     // Caixa de protocolo à direita no cabeçalho
     doc.setFillColor(30, 41, 59);
@@ -292,8 +295,9 @@ export default function HorariosAssinaturaPage() {
       doc.setTextColor(15, 23, 42);
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.7);
-      doc.text(`${tituloIt}:`, 21, yItem);
-      const wTit = doc.getTextWidth(`${tituloIt}: `);
+      const rotuloNegrito = `${tituloIt}:`;
+      doc.text(rotuloNegrito, 21, yItem);
+      const wTit = doc.getTextWidth(rotuloNegrito) + 1.6;
       doc.setFont("helvetica", "normal");
       doc.setTextColor(51, 65, 85);
       doc.text(String(restoIt || "").trim(), 21 + wTit, yItem);

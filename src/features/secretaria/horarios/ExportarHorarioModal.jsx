@@ -2295,35 +2295,165 @@ export default function ExportarHorarioModal({
     }
     const wb = XLSX.utils.book_new();
     const dadosEscola = obterDadosEscola(config);
+    const dataEmissao = new Date().toLocaleDateString("pt-BR");
+    const turnoUpper = String(turno).toUpperCase();
 
-    // Aba 1: Quadro Geral por Turma
-    const rowsTurmas = [
-      [`${dadosEscola.tituloHeader} — QUADRO DE HORÁRIOS (${String(turno).toUpperCase()})`],
+    const resolverNomeDisc = (discId) => {
+      if (!discId) return "";
+      return extrairNomeDisciplina(
+        nomesDisciplinas?.[discId] ?? nomesDisciplinas?.[String(discId)],
+        String(discId)
+      );
+    };
+
+    // ════════════════════════════════════════════════════════════════════════
+    // ABA 1: QUADRO GERAL MURAL (Matriz Panorâmica Turmas × Dias/Aulas)
+    // ════════════════════════════════════════════════════════════════════════
+    const totalColsMural = 1 + diasSemana.length * periodosPorDia;
+    const muralRows = [
+      [`${dadosEscola.tituloHeader} — QUADRO GERAL PANORÂMICO (${turnoUpper} · ${temporal.vigenciaLabel})`],
+      [`Emitido em ${dataEmissao} · ${turmasOrdenadas.length} Turma(s) · ${professoresOrdenados.length} Docente(s)`],
       [],
-      ["TURMA", "DIA", "AULA", "DISCIPLINA", "PROFESSOR"],
     ];
+    const muralHeaderDias = ["TURMA"];
+    const muralHeaderAulas = ["TURMA"];
+    const muralMerges = [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: Math.max(1, totalColsMural - 1) } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: Math.max(1, totalColsMural - 1) } },
+      { s: { r: 3, c: 0 }, e: { r: 4, c: 0 } },
+    ];
+
+    let colCursor = 1;
+    for (const dia of diasSemana) {
+      const diaLbl = (DIAS_LABEL[dia] || `DIA ${dia}`).toUpperCase();
+      muralMerges.push({
+        s: { r: 3, c: colCursor },
+        e: { r: 3, c: colCursor + periodosPorDia - 1 },
+      });
+      for (let per = 1; per <= periodosPorDia; per++) {
+        muralHeaderDias.push(per === 1 ? diaLbl : "");
+        const pInfo = temporal.periodos[per - 1];
+        muralHeaderAulas.push(pInfo?.inicio ? `${per}ª (${pInfo.inicio})` : `${per}ª Aula`);
+      }
+      colCursor += periodosPorDia;
+    }
+    muralRows.push(muralHeaderDias, muralHeaderAulas);
+
     for (const tId of turmasOrdenadas) {
       const tNome = String(nomesTurmas[tId] || `Turma ${tId}`);
+      const linha = [tNome];
       for (const dia of diasSemana) {
-        const diaNome = DIAS_LABEL[dia] || `Dia ${dia}`;
         for (let per = 1; per <= periodosPorDia; per++) {
           const cell = resultado?.grade_por_turma?.[tId]?.[dia]?.[per];
-          const dNome = cell?.disciplina_id ? String(nomesDisciplinas[cell.disciplina_id] || cell.disciplina_id) : "—";
-          const pNome = cell?.professor_id ? String(nomesProfessores[cell.professor_id] || cell.professor_id) : "—";
-          rowsTurmas.push([tNome, diaNome, `${per}ª Aula`, dNome, pNome]);
+          if (cell?.disciplina_id) {
+            const dSigla = siglaSlotDisciplina(cell, nomesDisciplinas, siglasDisciplinas);
+            const pNome = cell?.professor_id
+              ? primeiroNomeProf(nomesProfessores[cell.professor_id] || cell.professor_id)
+              : "";
+            linha.push(pNome ? `${dSigla} (${pNome})` : dSigla);
+          } else {
+            linha.push("—");
+          }
         }
       }
+      muralRows.push(linha);
     }
-    const wsTurmas = XLSX.utils.aoa_to_sheet(rowsTurmas);
-    XLSX.utils.book_append_sheet(wb, wsTurmas, "Por_Turma");
 
-    // Aba 2: Grade Matricial por Professor
-    const headerProfs = ["PROFESSOR", "AULA", ...diasSemana.map((d) => DIAS_UPPER[d] || `DIA ${d}`)];
-    const rowsProfs = [headerProfs];
-    for (const pId of professoresOrdenados) {
-      const pNome = String(nomesProfessores[pId] || `Prof ${pId}`);
+    const wsMural = XLSX.utils.aoa_to_sheet(muralRows);
+    wsMural["!merges"] = muralMerges;
+    wsMural["!cols"] = [
+      { wch: 15 },
+      ...Array.from({ length: diasSemana.length * periodosPorDia }, () => ({ wch: 18 })),
+    ];
+    XLSX.utils.book_append_sheet(wb, wsMural, "Quadro_Geral_Mural");
+
+    // ════════════════════════════════════════════════════════════════════════
+    // ABA 2: GRADES VISUAIS POR TURMA (Blocos Seg–Sex prontos p/ Secretaria)
+    // ════════════════════════════════════════════════════════════════════════
+    const colsGrade5Dias = [
+      { wch: 19 },
+      ...diasSemana.map(() => ({ wch: 27 })),
+    ];
+    const headerDiasGrade = [
+      "AULA / HORÁRIO",
+      ...diasSemana.map((d) => (DIAS_LABEL[d] || `Dia ${d}`).toUpperCase()),
+    ];
+    const rowsGradesTurmas = [
+      [`${dadosEscola.tituloHeader} — CADERNO DE HORÁRIOS POR TURMA (${turnoUpper} · ${temporal.vigenciaLabel})`],
+      [],
+    ];
+    const mergesTurmas = [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: diasSemana.length } },
+    ];
+
+    for (const tId of turmasOrdenadas) {
+      const tNome = String(nomesTurmas[tId] || `Turma ${tId}`);
+      const rTitulo = rowsGradesTurmas.length;
+      rowsGradesTurmas.push([`TURMA: ${tNome} — TURNO ${turnoUpper}`]);
+      mergesTurmas.push({ s: { r: rTitulo, c: 0 }, e: { r: rTitulo, c: diasSemana.length } });
+      rowsGradesTurmas.push(headerDiasGrade);
+
       for (let per = 1; per <= periodosPorDia; per++) {
-        const linha = [pNome, `${per}ª Aula`];
+        const pInfo = temporal.periodos[per - 1];
+        const rotAula = pInfo?.inicio && pInfo?.fim ? `${per}ª Aula (${pInfo.inicio}–${pInfo.fim})` : `${per}ª Aula`;
+        const linha = [rotAula];
+        for (const dia of diasSemana) {
+          const cell = resultado?.grade_por_turma?.[tId]?.[dia]?.[per];
+          if (cell?.disciplina_id) {
+            const dNome = resolverNomeDisc(cell.disciplina_id);
+            const pNome = cell?.professor_id ? String(nomesProfessores[cell.professor_id] || "") : "";
+            linha.push(pNome ? `${dNome} — ${pNome}` : dNome);
+          } else {
+            linha.push("—");
+          }
+        }
+        rowsGradesTurmas.push(linha);
+
+        if (temporal.intervaloApos > 0 && per === temporal.intervaloApos && per < periodosPorDia) {
+          const rInt = rowsGradesTurmas.length;
+          rowsGradesTurmas.push([temporal.labelIntervalo]);
+          mergesTurmas.push({ s: { r: rInt, c: 0 }, e: { r: rInt, c: diasSemana.length } });
+        }
+      }
+      rowsGradesTurmas.push([]);
+    }
+    const wsGradesTurmas = XLSX.utils.aoa_to_sheet(rowsGradesTurmas);
+    wsGradesTurmas["!merges"] = mergesTurmas;
+    wsGradesTurmas["!cols"] = colsGrade5Dias;
+    XLSX.utils.book_append_sheet(wb, wsGradesTurmas, "Grades_Por_Turma");
+
+    // ════════════════════════════════════════════════════════════════════════
+    // ABA 3: AGENDAS VISUAIS POR PROFESSOR (Blocos Seg–Sex + Total Semanal)
+    // ════════════════════════════════════════════════════════════════════════
+    const rowsProfs = [
+      [`${dadosEscola.tituloHeader} — AGENDAS INDIVIDUAIS DOCENTES (${turnoUpper} · ${temporal.vigenciaLabel})`],
+      [],
+    ];
+    const mergesProfs = [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: diasSemana.length } },
+    ];
+
+    for (const pId of professoresOrdenados) {
+      let totalAulasDocente = 0;
+      for (const dia of diasSemana) {
+        for (let per = 1; per <= periodosPorDia; per++) {
+          if (resultado?.grade_por_professor?.[pId]?.[dia]?.[per]?.turma_id) {
+            totalAulasDocente++;
+          }
+        }
+      }
+      if (apenasComAulas && totalAulasDocente === 0) continue;
+
+      const pNome = String(nomesProfessores[pId] || `Professor ${pId}`);
+      const rTitP = rowsProfs.length;
+      rowsProfs.push([`DOCENTE: ${pNome} — ${totalAulasDocente} aula(s)/semana · TURNO ${turnoUpper}`]);
+      mergesProfs.push({ s: { r: rTitP, c: 0 }, e: { r: rTitP, c: diasSemana.length } });
+      rowsProfs.push(headerDiasGrade);
+
+      for (let per = 1; per <= periodosPorDia; per++) {
+        const pInfo = temporal.periodos[per - 1];
+        const rotAula = pInfo?.inicio && pInfo?.fim ? `${per}ª Aula (${pInfo.inicio}–${pInfo.fim})` : `${per}ª Aula`;
+        const linha = [rotAula];
         for (const dia of diasSemana) {
           const cell = resultado?.grade_por_professor?.[pId]?.[dia]?.[per];
           if (cell?.turma_id) {
@@ -2335,13 +2465,57 @@ export default function ExportarHorarioModal({
           }
         }
         rowsProfs.push(linha);
+
+        if (temporal.intervaloApos > 0 && per === temporal.intervaloApos && per < periodosPorDia) {
+          const rIntP = rowsProfs.length;
+          rowsProfs.push([temporal.labelIntervalo]);
+          mergesProfs.push({ s: { r: rIntP, c: 0 }, e: { r: rIntP, c: diasSemana.length } });
+        }
       }
       rowsProfs.push([]);
     }
     const wsProfs = XLSX.utils.aoa_to_sheet(rowsProfs);
-    XLSX.utils.book_append_sheet(wb, wsProfs, "Por_Professor");
+    wsProfs["!merges"] = mergesProfs;
+    wsProfs["!cols"] = colsGrade5Dias;
+    XLSX.utils.book_append_sheet(wb, wsProfs, "Grades_Por_Professor");
 
-    XLSX.writeFile(wb, `Horario_${String(turno).toUpperCase()}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    // ════════════════════════════════════════════════════════════════════════
+    // ABA 4: BASE TABULAR COM AUTO-FILTRO (Para Filtros / Tabela Dinâmica)
+    // ════════════════════════════════════════════════════════════════════════
+    const rowsLista = [
+      [`${dadosEscola.tituloHeader} — BASE TABULAR DE HORÁRIOS (${turnoUpper})`],
+      [],
+      ["TURMA", "DIA DA SEMANA", "AULA", "SIGLA", "DISCIPLINA", "PROFESSOR"],
+    ];
+    for (const tId of turmasOrdenadas) {
+      const tNome = String(nomesTurmas[tId] || `Turma ${tId}`);
+      for (const dia of diasSemana) {
+        const diaNome = DIAS_LABEL[dia] || `Dia ${dia}`;
+        for (let per = 1; per <= periodosPorDia; per++) {
+          const cell = resultado?.grade_por_turma?.[tId]?.[dia]?.[per];
+          const dSigla = cell?.disciplina_id
+            ? siglaSlotDisciplina(cell, nomesDisciplinas, siglasDisciplinas)
+            : "—";
+          const dNome = cell?.disciplina_id ? resolverNomeDisc(cell.disciplina_id) : "—";
+          const pNome = cell?.professor_id ? String(nomesProfessores[cell.professor_id] || cell.professor_id) : "—";
+          rowsLista.push([tNome, diaNome, `${per}ª Aula`, dSigla, dNome, pNome]);
+        }
+      }
+    }
+    const wsLista = XLSX.utils.aoa_to_sheet(rowsLista);
+    wsLista["!merges"] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 5 } }];
+    wsLista["!cols"] = [
+      { wch: 16 },
+      { wch: 16 },
+      { wch: 11 },
+      { wch: 10 },
+      { wch: 24 },
+      { wch: 24 },
+    ];
+    wsLista["!autofilter"] = { ref: `A3:F${Math.max(4, rowsLista.length)}` };
+    XLSX.utils.book_append_sheet(wb, wsLista, "Base_Dados_Filtro");
+
+    XLSX.writeFile(wb, `Horario_${turnoUpper}_${new Date().toISOString().slice(0, 10)}.xlsx`);
   }
 
   function handleVisualizarImprimir() {

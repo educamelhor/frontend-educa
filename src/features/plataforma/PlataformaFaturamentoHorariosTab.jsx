@@ -69,10 +69,13 @@ function montarLinkWhatsAppLead(esc) {
   const descPct = Number(esc.desconto_percentual_custom || 0);
   const trialExpirado = Boolean(Number(esc.trial_expirado));
   const temFaturaPendente = Number(esc.faturas_pendentes || 0) > 0;
+  const isAtiva = esc.status_assinatura === "ATIVA" || Boolean(Number(esc.cortesia_ceo));
 
   let mensagem = "";
 
-  if (temFaturaPendente) {
+  if (isAtiva) {
+    mensagem = `Olá, ${primeiroNome}! Tudo bem? Aqui é da direção do Educa Horários em Brasília. A Licença Anual ${de} ${nomeEscola} já está 100% ativa! Caso precise de qualquer apoio em ajustes finos de janelas, eletivas ou impressões A4 da secretaria, estamos à disposição por aqui.`;
+  } else if (temFaturaPendente) {
     if (descPct > 0) {
       mensagem = `Olá, ${primeiroNome}! Tudo bem? Aqui é da direção do Educa Horários em Brasília. Vi que ${art} ${nomeEscola} iniciou a emissão da Licença Anual e já liberei uma condição especial de -${descPct}% no painel de vocês! Basta clicar em Emitir Cobrança em Assinatura & Faturas para gerar o valor atualizado com desconto (a cobrança anterior é cancelada automaticamente). Posso te ajudar em algo agora?`;
     } else {
@@ -899,12 +902,14 @@ export default function PlataformaFaturamentoHorariosTab() {
                     className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
                       f.status === "PAGO"
                         ? "bg-emerald-100 text-emerald-800"
+                        : f.status === "CANCELADA"
+                        ? "bg-slate-100 text-slate-500"
                         : "bg-amber-100 text-amber-800"
                     }`}
                   >
                     {f.status}
                   </span>
-                  {f.invoice_url && (
+                  {f.invoice_url && f.status !== "CANCELADA" && (
                     <a
                       href={f.invoice_url}
                       target="_blank"
@@ -914,7 +919,7 @@ export default function PlataformaFaturamentoHorariosTab() {
                       Link Fatura
                     </a>
                   )}
-                  {f.status !== "PAGO" && (
+                  {["PENDENTE", "VENCIDA"].includes(f.status) && (
                     <button
                       type="button"
                       onClick={() => confirmarBaixaFatura(f)}

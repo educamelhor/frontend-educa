@@ -36,6 +36,7 @@ import {
   abrirDossieMescladoPdaf,
 } from "../financeiro/financeiroUtils";
 import PillsDossiePdaf from "../financeiro/PillsDossiePdaf";
+import ModalAtasPortariaPdaf from "../financeiro/ModalAtasPortariaPdaf";
 import ModalPortariasDodfUniag from "./ModalPortariasDodfUniag";
 import ModalRelatorioConferenciaUniag from "./ModalRelatorioConferenciaUniag";
 
@@ -119,6 +120,7 @@ export default function CreUniagPage() {
     anoCorrente,
     anoCorrente - 1,
   ]);
+  const [modalAtasUniag, setModalAtasUniag] = useState(null);
 
   const [regional, setRegional] = useState(null);
   const [trimestresRede, setTrimestresRede] = useState({});
@@ -1090,35 +1092,54 @@ export default function CreUniagPage() {
                                         l.ata_documentos.length > 0 ? (
                                           <button
                                             type="button"
-                                            onClick={() =>
-                                              l.ata_documentos.length === 1
-                                                ? abrirDocumentoDossiePdaf(
-                                                    api,
-                                                    l.ata_documentos[0].id,
-                                                    {
-                                                      escolaId:
-                                                        escolaSelecionadaId,
-                                                      isCre: true,
-                                                    }
+                                            onClick={() => {
+                                              const qtdEv =
+                                                Number(
+                                                  l.atas_eventos_count || 0
+                                                ) ||
+                                                new Set(
+                                                  l.ata_documentos.map(
+                                                    (a) =>
+                                                      a.lote_uid ||
+                                                      `DOC_${a.id}`
                                                   )
-                                                : abrirDossieMescladoPdaf(
-                                                    api,
-                                                    l.ata_documentos.map(
-                                                      (a) => a.id
-                                                    ),
-                                                    {
-                                                      escolaId:
-                                                        escolaSelecionadaId,
-                                                      isCre: true,
-                                                    }
-                                                  )
-                                            }
-                                            title="Visualizar Ata de Prioridades assinada pelo corpo diretivo"
+                                                ).size;
+                                              if (qtdEv > 1) {
+                                                setModalAtasUniag(l);
+                                              } else if (
+                                                l.ata_documentos.length === 1
+                                              ) {
+                                                abrirDocumentoDossiePdaf(
+                                                  api,
+                                                  l.ata_documentos[0].id,
+                                                  {
+                                                    escolaId:
+                                                      escolaSelecionadaId,
+                                                    isCre: true,
+                                                  }
+                                                );
+                                              } else {
+                                                abrirDossieMescladoPdaf(
+                                                  api,
+                                                  l.ata_documentos.map(
+                                                    (a) => a.id
+                                                  ),
+                                                  {
+                                                    escolaId:
+                                                      escolaSelecionadaId,
+                                                    isCre: true,
+                                                  }
+                                                );
+                                              }
+                                            }}
+                                            title="Visualizar Ata(s) de Prioridades assinada(s) pelo corpo diretivo"
                                             className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-600 hover:text-white transition cursor-pointer"
                                           >
                                             <EyeIcon className="w-3 h-3" />
-                                            {l.ata_documentos.length > 1
-                                              ? `Ata de Prioridades (${l.ata_documentos.length})`
+                                            {(Number(
+                                              l.atas_eventos_count || 0
+                                            ) || 1) > 1
+                                              ? `Atas de Prioridades (${l.atas_eventos_count})`
                                               : "Ata de Prioridades"}
                                           </button>
                                         ) : !Boolean(l.eh_origem_2024 || (l.eh_reprogramado && !l.eh_transporte_anual)) ? (
@@ -1242,35 +1263,54 @@ export default function CreUniagPage() {
                                         l.ata_documentos.length > 0 ? (
                                           <button
                                             type="button"
-                                            onClick={() =>
-                                              l.ata_documentos.length === 1
-                                                ? abrirDocumentoDossiePdaf(
-                                                    api,
-                                                    l.ata_documentos[0].id,
-                                                    {
-                                                      escolaId:
-                                                        escolaSelecionadaId,
-                                                      isCre: true,
-                                                    }
+                                            onClick={() => {
+                                              const qtdEv =
+                                                Number(
+                                                  l.atas_eventos_count || 0
+                                                ) ||
+                                                new Set(
+                                                  l.ata_documentos.map(
+                                                    (a) =>
+                                                      a.lote_uid ||
+                                                      `DOC_${a.id}`
                                                   )
-                                                : abrirDossieMescladoPdaf(
-                                                    api,
-                                                    l.ata_documentos.map(
-                                                      (a) => a.id
-                                                    ),
-                                                    {
-                                                      escolaId:
-                                                        escolaSelecionadaId,
-                                                      isCre: true,
-                                                    }
-                                                  )
-                                            }
-                                            title="Visualizar Ata de Prioridades assinada pelo corpo diretivo"
+                                                ).size;
+                                              if (qtdEv > 1) {
+                                                setModalAtasUniag(l);
+                                              } else if (
+                                                l.ata_documentos.length === 1
+                                              ) {
+                                                abrirDocumentoDossiePdaf(
+                                                  api,
+                                                  l.ata_documentos[0].id,
+                                                  {
+                                                    escolaId:
+                                                      escolaSelecionadaId,
+                                                    isCre: true,
+                                                  }
+                                                );
+                                              } else {
+                                                abrirDossieMescladoPdaf(
+                                                  api,
+                                                  l.ata_documentos.map(
+                                                    (a) => a.id
+                                                  ),
+                                                  {
+                                                    escolaId:
+                                                      escolaSelecionadaId,
+                                                    isCre: true,
+                                                  }
+                                                );
+                                              }
+                                            }}
+                                            title="Visualizar Ata(s) de Prioridades assinada(s) pelo corpo diretivo"
                                             className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-600 hover:text-white transition cursor-pointer"
                                           >
                                             <EyeIcon className="w-3 h-3" />
-                                            {l.ata_documentos.length > 1
-                                              ? `Ata de Prioridades (${l.ata_documentos.length})`
+                                            {(Number(
+                                              l.atas_eventos_count || 0
+                                            ) || 1) > 1
+                                              ? `Atas de Prioridades (${l.atas_eventos_count})`
                                               : "Ata de Prioridades"}
                                           </button>
                                         ) : !Boolean(l.eh_origem_2024 || (l.eh_reprogramado && !l.eh_transporte_anual)) ? (
@@ -1842,6 +1882,18 @@ export default function CreUniagPage() {
             await carregarEspelhoEscola(escolaSelecionadaId, exercicio);
           }
         }}
+      />
+
+      {/* Modal Prêmium — Histórico de Atas de Prioridades da Portaria / Emenda */}
+      <ModalAtasPortariaPdaf
+        aberto={Boolean(modalAtasUniag)}
+        onFechar={() => setModalAtasUniag(null)}
+        portariaLinha={modalAtasUniag}
+        exercicio={exercicio}
+        trimestre={trimestreSelecionado || 1}
+        bloqueadoTrimestre={true}
+        isCre={true}
+        escolaId={escolaSelecionadaId}
       />
 
       {/* Modal Prêmium — Relatório Automático de Conferência UNIAG por Escola */}

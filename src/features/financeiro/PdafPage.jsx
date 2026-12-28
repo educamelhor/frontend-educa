@@ -44,6 +44,7 @@ import {
 } from "./financeiroUtils";
 import ModalUexPdaf from "./ModalUexPdaf";
 import ModalPortariaPdaf from "./ModalPortariaPdaf";
+import ModalAtasPortariaPdaf from "./ModalAtasPortariaPdaf";
 import ModalDespesaPdaf from "./ModalDespesaPdaf";
 import ModalRecursosPropriosPdaf from "./ModalRecursosPropriosPdaf";
 import PillsDossiePdaf from "./PillsDossiePdaf";
@@ -125,6 +126,7 @@ export default function PdafPage() {
     aberto: false,
     item: null,
   });
+  const [modalAtasPortaria, setModalAtasPortaria] = useState(null);
   const [confirmacaoExclusaoRp, setConfirmacaoExclusaoRp] = useState(null);
   const [erroExclusaoRp, setErroExclusaoRp] = useState(null);
 
@@ -756,72 +758,86 @@ export default function PdafPage() {
   function renderizarSeloAtaPortaria(
     linhaOuPortaria,
     cadOriginal = null,
-    veioDeAnoAnterior = false
+    _veioDeAnoAnterior = false
   ) {
     if (!linhaOuPortaria || linhaOuPortaria.eh_recurso_proprio_sistema) {
       return null;
     }
-    const pid = Number(
-      linhaOuPortaria.portaria_id || linhaOuPortaria.id || 0
-    );
     const atas = Array.isArray(linhaOuPortaria.ata_documentos)
       ? linhaOuPortaria.ata_documentos
       : Array.isArray(cadOriginal?.ata_documentos)
       ? cadOriginal.ata_documentos
       : [];
+    const qtdAtas =
+      Number(linhaOuPortaria.atas_eventos_count || 0) ||
+      (Array.isArray(linhaOuPortaria.atas_eventos) &&
+      linhaOuPortaria.atas_eventos.length > 0
+        ? linhaOuPortaria.atas_eventos.length
+        : atas.length > 0
+        ? new Set(atas.map((a) => a.lote_uid || `DOC_${a.id}`)).size
+        : 0);
+
+    const payloadModalAtas = {
+      ...linhaOuPortaria,
+      portaria_id: Number(
+        linhaOuPortaria.portaria_id || linhaOuPortaria.id || 0
+      ),
+      ata_documentos: atas,
+    };
 
     if (atas.length > 0) {
       return (
-        <div className="mt-1">
+        <div className="mt-1 flex flex-wrap items-center gap-1">
           <button
             type="button"
-            onClick={() => handleVisualizarAtaPortaria(atas)}
+            onClick={() => {
+              if (qtdAtas > 1) {
+                setModalAtasPortaria(payloadModalAtas);
+              } else {
+                handleVisualizarAtaPortaria(atas);
+              }
+            }}
             title={
-              atas.length === 1
-                ? `Visualizar Ata de Prioridades: ${atas[0].nome_original}`
-                : `Visualizar Ata de Prioridades (${atas.length} páginas unificadas em PDF)`
+              qtdAtas > 1
+                ? `Esta verba possui ${qtdAtas} Atas (ex.: Inicial + Saldo Remanescente). Clique para consultar todas.`
+                : `Visualizar Ata de Prioridades: ${atas[0].nome_original}`
             }
             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-600 hover:text-white transition cursor-pointer"
           >
             <EyeIcon className="w-3 h-3" />
             <span>
-              {atas.length > 1
-                ? `Ata de Prioridades (${atas.length})`
+              {qtdAtas > 1
+                ? `Atas de Prioridades (${qtdAtas})`
                 : "Ata de Prioridades"}
             </span>
           </button>
+
+          {!bloqueado && (
+            <button
+              type="button"
+              onClick={() => setModalAtasPortaria(payloadModalAtas)}
+              title="Anexar nova Ata nesta verba (ex.: ata para utilização de saldo remanescente) ou gerenciar atas"
+              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-600 hover:text-white transition cursor-pointer"
+            >
+              <PlusIcon className="w-2.5 h-2.5" />
+              <span>Nova Ata</span>
+            </button>
+          )}
         </div>
       );
     }
 
     if (!bloqueado) {
-      const enviandoEsta = enviandoAtaPortariaId === pid;
       return (
         <div className="mt-1">
           <button
             type="button"
-            disabled={enviandoEsta}
-            onClick={() => {
-              if (!veioDeAnoAnterior && cadOriginal) {
-                setModalPortaria({
-                  aberto: true,
-                  item: cadOriginal,
-                  modoReprogramado2024: Boolean(cadOriginal?.eh_reprogramado),
-                });
-              } else {
-                iniciarUploadAtaDiretaPortaria(
-                  pid,
-                  linhaOuPortaria.numero_portaria
-                );
-              }
-            }}
+            onClick={() => setModalAtasPortaria(payloadModalAtas)}
             title="Importar Ata de Prioridades assinada pelo corpo diretivo"
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-600 hover:text-white disabled:opacity-50 transition cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-600 hover:text-white transition cursor-pointer"
           >
             <DocumentArrowUpIcon className="w-3 h-3" />
-            <span>
-              {enviandoEsta ? "Enviando Ata..." : "+ Anexar Ata de Prioridades"}
-            </span>
+            <span>+ Anexar Ata de Prioridades</span>
           </button>
         </div>
       );
@@ -2724,6 +2740,30 @@ export default function PdafPage() {
         onFechar={() => setModalUexOpen(false)}
         uex={uex}
         onSalvo={() => carregarPdaf(exercicio)}
+      />
+
+      <ModalAtasPortariaPdaf
+        aberto={Boolean(modalAtasPortaria)}
+        onFechar={() => setModalAtasPortaria(null)}
+        portariaLinha={modalAtasPortaria}
+        exercicio={exercicio}
+        trimestre={trimestreSelecionado || 1}
+        bloqueadoTrimestre={bloqueado}
+        onAtualizado={async () => {
+          const novo = await carregarPdaf(exercicio, { silencioso: true });
+          if (novo && modalAtasPortaria?.portaria_id && trimestreSelecionado) {
+            const tNovo = novo.trimestres?.[trimestreSelecionado];
+            const todasLinhas = [
+              ...(tNovo?.ordinario?.linhas || []),
+              ...(tNovo?.emendas?.linhas || []),
+            ];
+            const atualizada = todasLinhas.find(
+              (x) =>
+                Number(x.portaria_id) === Number(modalAtasPortaria.portaria_id)
+            );
+            if (atualizada) setModalAtasPortaria(atualizada);
+          }
+        }}
       />
 
       <ModalPortariaPdaf

@@ -1225,8 +1225,21 @@ export default function CreUniagPage() {
 
                       {/* Quadro de Rendimentos do Trimestre */}
                       <div className="rounded-xl bg-amber-50/50 border border-amber-200 p-4 space-y-3">
-                        <div className="text-xs font-extrabold uppercase tracking-wider text-amber-900">
-                          Rendimentos de Aplicação Financeira ({trimestreSelecionado}º Trimestre)
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-xs font-extrabold uppercase tracking-wider text-amber-900">
+                            Rendimentos de Aplicação Financeira ({trimestreSelecionado}º Trimestre)
+                          </div>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border ${
+                              (dadosTriEscola.rendimentos?.extratos_anexados_count || 0) === 3
+                                ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                                : "bg-white text-amber-900 border-amber-300"
+                            }`}
+                          >
+                            <DocumentTextIcon className="w-3.5 h-3.5" />
+                            Extratos BRB:{" "}
+                            {dadosTriEscola.rendimentos?.extratos_anexados_count || 0}/3
+                          </span>
                         </div>
                         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
                           <div className="bg-white rounded-lg p-2.5 border border-amber-200 flex flex-col justify-between gap-1">
@@ -1249,10 +1262,11 @@ export default function CreUniagPage() {
                             const ehCapital =
                               String(m.natureza || "CUSTEIO").toUpperCase() ===
                               "CAPITAL";
+                            const temExtrato = Boolean(m.extrato?.id);
                             return (
                               <div
                                 key={m.mes}
-                                className="bg-white rounded-lg p-2.5 border border-amber-200 flex flex-col justify-between gap-1"
+                                className="bg-white rounded-lg p-2.5 border border-amber-200 flex flex-col justify-between gap-1.5"
                               >
                                 <div>
                                   <span className="block text-[10px] font-bold uppercase text-slate-500">
@@ -1262,7 +1276,7 @@ export default function CreUniagPage() {
                                     {formatBRL(m.valor || 0)}
                                   </strong>
                                 </div>
-                                <div>
+                                <div className="flex flex-wrap items-center justify-between gap-1">
                                   <span
                                     className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
                                       ehCapital
@@ -1272,6 +1286,34 @@ export default function CreUniagPage() {
                                   >
                                     {ehCapital ? "Capital" : "Custeio"}
                                   </span>
+
+                                  {temExtrato ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        abrirDocumentoDossiePdaf(
+                                          api,
+                                          m.extrato.id,
+                                          {
+                                            escolaId: escolaSelecionadaId,
+                                            isCre: true,
+                                          }
+                                        )
+                                      }
+                                      title={`Visualizar extrato em PDF: ${m.extrato.nome_original}`}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-600 hover:text-white transition cursor-pointer"
+                                    >
+                                      <EyeIcon className="w-3 h-3" />
+                                      Extrato
+                                    </button>
+                                  ) : Number(m.valor || 0) > 0 ? (
+                                    <span
+                                      title="Rendimento informado manualmente sem PDF anexado"
+                                      className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-50 text-amber-800 border border-amber-200"
+                                    >
+                                      Sem PDF
+                                    </span>
+                                  ) : null}
                                 </div>
                               </div>
                             );

@@ -10,7 +10,7 @@
 //   Passo C: Executar a ação limpa apenas da etapa selecionada
 // ============================================================================
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-hot-toast";
 import {
@@ -25,6 +25,8 @@ import {
   LockClosedIcon,
   LockOpenIcon,
   ArrowDownTrayIcon,
+  DocumentArrowUpIcon,
+  DocumentTextIcon,
   BanknotesIcon,
   EyeIcon,
   ShieldExclamationIcon,
@@ -130,10 +132,16 @@ export default function PdafPage() {
   const [rendReprog2024CapStr, setRendReprog2024CapStr] = useState("");
   const [salvandoRend2024, setSalvandoRend2024] = useState(false);
 
-  // Estado local da etapa 2 (Rendimentos Mensais do Trimestre + Natureza Custeio/Capital)
+  // Estado local da etapa 2 (Rendimentos Mensais do Trimestre + Natureza Custeio/Capital + Extratos PDF)
   const [rendMesesStr, setRendMesesStr] = useState({});
   const [rendMesesNat, setRendMesesNat] = useState({});
   const [salvandoRend, setSalvandoRend] = useState(false);
+  const [salvandoNatMes, setSalvandoNatMes] = useState(null);
+  const [enviandoExtratos, setEnviandoExtratos] = useState(false);
+  const [modalResultadoExtratos, setModalResultadoExtratos] = useState(null);
+  const [confirmacaoExclusaoExtrato, setConfirmacaoExclusaoExtrato] = useState(null);
+  const [removendoExtrato, setRemovendoExtrato] = useState(false);
+  const inputExtratosRef = useRef(null);
 
   // Estado local da etapa 4 (Envio Pré-SEI UNIAG)
   const [processoSeiPrestacao, setProcessoSeiPrestacao] = useState("");
@@ -144,8 +152,8 @@ export default function PdafPage() {
   const [reabrindoTrimestre, setReabrindoTrimestre] = useState(false);
 
   const carregarPdaf = useCallback(
-    async (ano = exercicio) => {
-      setCarregando(true);
+    async (ano = exercicio, { silencioso = false } = {}) => {
+      if (!silencioso) setCarregando(true);
       try {
         const { data } = await api.get("/api/financeiro/pdaf", {
           params: { exercicio: ano },
@@ -167,7 +175,7 @@ export default function PdafPage() {
         );
         return null;
       } finally {
-        setCarregando(false);
+        if (!silencioso) setCarregando(false);
       }
     },
     [exercicio]
@@ -315,11 +323,139 @@ export default function PdafPage() {
         itens,
       });
       toast.success("Rendimentos mensais do trimestre salvos!");
-      await carregarPdaf(exercicio);
+      await carregarPdaf(exercicio, { silencioso: true });
     } catch (err) {
-      toast.error(err?.response?.data?.message || "Erro ao salvar rendimentos.");
+      setErroExclusaoRp({
+        titulo: "Não Foi Possível Salvar os Rendimentos",
+        mensagem:
+          err?.response?.data?.message || "Erro ao salvar rendimentos.",
+      });
     } finally {
       setSalvandoRend(false);
+    }
+  }
+
+  async function handleAlternarNaturezaMes(mesNum, novaNatureza) {
+    if (bloqueado || !dadosTri) return;
+    const natLimpa = novaNatureza === "CAPITAL" ? "CAPITAL" : "CUSTEIO";
+    const natAnterior = rendMesesNat[mesNum] === "CAPITAL" ? "CAPITAL" : "CUSTEIO";
+    if (natLimpa === natAnterior) return;
+
+    setRendMesesNat((prev) => ({ ...prev, [mesNum]: natLimpa }));
+    setSalvandoNatMes(mesNum);
+    try {
+      const valorAtual = parseMoedaInput(rendMesesStr[mesNum] || "");
+      await api.put("/api/financeiro/pdaf/rendimentos", {
+        exercicio,
+        itens: [
+          {
+            mes: mesNum,
+            valor: valorAtual,
+            natureza: natLimpa,
+          },
+        ],
+      });
+      await carregarPdaf(exercicio, { silencioso: true });
+    } catch (err) {
+      setRendMesesNat((prev) => ({ ...prev, [mesNum]: natAnterior }));
+      setErroExclusaoRp({
+        titulo: "Erro ao Atualizar Destinação do Rendimento",
+        mensagem:
+          err?.response?.data?.message ||
+          "Não foi possível alterar a classificação entre Custeio e Capital.",
+      });
+    } finally {
+      setSalvandoNatMes(null);
+    }
+  }
+
+  async function handleUploadExtratosPdf(e) {
+    const fileList = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (fileList.length === 0 || bloqueado) return;
+
+    const formData = new FormData();
+    formData.append("exercicio", String(exercicio));
+    if (trimestreSelecionado) {
+      formData.append("trimestre", String(trimestreSelecionado));
+    }
+    for (const file of fileList) {
+      formData.append("extratos", file);
+    }
+
+    setEnviandoExtratos(true);
+    try {
+      const { data } = await api.post(
+        "/api/financeiro/pdaf/rendimentos/extratos",
+        formData,
+        {
+          headers: { "Content-Type": "multipart/form-data" },
+          timeout: 60000,
+        }
+      );
+
+      const importados = Array.isArray(data?.importados) ? data.importados : [];
+      const anosImportados = Array.from(
+        new Set(importados.map((it) => Number(it.ano)).filter(Boolean))
+      );
+      const anoRecarregar =
+        anosImportados.length === 1 && !anosImportados.includes(Number(exercicio))
+          ? anosImportados[0]
+          : exercicio;
+
+      if (Number(anoRecarregar) !== Number(exercicio)) {
+        setExercicio(Number(anoRecarregar));
+      }
+      await carregarPdaf(anoRecarregar, { silencioso: true });
+
+      if (
+        importados.length > 0 &&
+        importados.every((it) => it.fora_trimestre_selecionado) &&
+        importados.every((it) => it.trimestre === importados[0].trimestre)
+      ) {
+        setTrimestreSelecionado(Number(importados[0].trimestre));
+        setEtapaAtiva("rendimentos");
+      }
+
+      setModalResultadoExtratos({
+        totalArquivos: Number(data?.total_arquivos || fileList.length),
+        importados,
+      });
+    } catch (err) {
+      setErroExclusaoRp({
+        titulo: "Falha ao Importar Extrato(s) BRB",
+        mensagem:
+          err?.response?.data?.message ||
+          "Não foi possível ler os arquivos PDF enviados. Verifique se são extratos oficiais em PDF exportados do portal BRB PDAF.",
+      });
+    } finally {
+      setEnviandoExtratos(false);
+    }
+  }
+
+  async function handleConfirmarRemocaoExtrato(zerarValor = true) {
+    if (!confirmacaoExclusaoExtrato?.extratoId) return;
+    setRemovendoExtrato(true);
+    try {
+      await api.delete(
+        `/api/financeiro/pdaf/documentos/${confirmacaoExclusaoExtrato.extratoId}`,
+        {
+          params: { zerar_valor: zerarValor ? "1" : "0" },
+        }
+      );
+      setConfirmacaoExclusaoExtrato(null);
+      await carregarPdaf(exercicio, { silencioso: true });
+    } catch (err) {
+      const msg =
+        err?.response?.data?.message ||
+        "Não foi possível remover o extrato mensal.";
+      setConfirmacaoExclusaoExtrato(null);
+      setErroExclusaoRp({
+        titulo: "Remoção de Extrato Bloqueada",
+        mensagem: msg,
+      });
+    } finally {
+      setRemovendoExtrato(false);
     }
   }
 
@@ -1530,9 +1666,51 @@ export default function PdafPage() {
           {/* ── ETAPA 2: RENDIMENTOS DO TRIMESTRE ── */}
           {etapaAtiva === "rendimentos" && (
             <div className="bg-white rounded-xl shadow-md p-5 max-w-3xl mx-auto space-y-5 border border-slate-200">
-              <h2 className="text-xl sm:text-2xl font-bold text-blue-900">
-                Rendimentos de Aplicação — {trimestreSelecionado}º Trimestre
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl sm:text-2xl font-bold text-blue-900">
+                    Rendimentos de Aplicação — {trimestreSelecionado}º Trimestre
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Envie os 3 extratos mensais em PDF do BRB PDAF para preenchimento automático e defina Custeio ou Capital em cada mês.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={inputExtratosRef}
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    multiple
+                    className="hidden"
+                    onChange={handleUploadExtratosPdf}
+                  />
+
+                  {!bloqueado ? (
+                    <button
+                      type="button"
+                      disabled={enviandoExtratos}
+                      onClick={() => inputExtratosRef.current?.click()}
+                      title="Selecionar 1, 2 ou os 3 extratos mensais em PDF do trimestre"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold border-2 border-blue-600 bg-blue-600 hover:bg-blue-700 text-white shadow-sm disabled:opacity-60 transition cursor-pointer"
+                    >
+                      <DocumentArrowUpIcon className="w-4 h-4" />
+                      <span>
+                        {enviandoExtratos ? "LENDO EXTRATOS..." : "EXTRATOS"}
+                      </span>
+                      <span className="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-extrabold bg-white/20 text-white">
+                        {dadosTri.rendimentos?.extratos_anexados_count || 0}/3
+                      </span>
+                    </button>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-slate-100 text-slate-700 border border-slate-300">
+                      <DocumentTextIcon className="w-3.5 h-3.5 text-slate-500" />
+                      Extratos:{" "}
+                      {dadosTri.rendimentos?.extratos_anexados_count || 0}/3
+                    </span>
+                  )}
+                </div>
+              </div>
 
               <form onSubmit={handleSalvarRendimentos} className="space-y-4">
                 {trimestreSelecionado === 1 ? (
@@ -1618,46 +1796,122 @@ export default function PdafPage() {
                   {(dadosTri.rendimentos?.meses || []).map((m) => {
                     const natAtual =
                       rendMesesNat[m.mes] === "CAPITAL" ? "CAPITAL" : "CUSTEIO";
+                    const temExtrato = Boolean(m.extrato?.id);
+                    const valorExibido =
+                      temExtrato && !(rendMesesStr[m.mes] ?? "")
+                        ? "0,00"
+                        : rendMesesStr[m.mes] ?? "";
                     return (
                       <div
                         key={m.mes}
-                        className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5"
+                        className={`rounded-xl border p-3.5 transition ${
+                          temExtrato
+                            ? "border-emerald-200 bg-emerald-50/25"
+                            : "border-slate-200 bg-slate-50/50"
+                        }`}
                       >
-                        <label className="block text-xs font-extrabold text-slate-700 mb-1.5">
-                          Rendimento {m.label} (R$)
-                        </label>
+                        <div className="flex items-center justify-between gap-1.5 mb-1.5">
+                          <label className="block text-xs font-extrabold text-slate-700">
+                            Rendimento {m.label} (R$)
+                          </label>
+
+                          {temExtrato ? (
+                            <div className="inline-flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  abrirDocumentoDossiePdaf(api, m.extrato.id)
+                                }
+                                title={`Visualizar extrato em PDF: ${m.extrato.nome_original}`}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-600 hover:text-white transition cursor-pointer"
+                              >
+                                <EyeIcon className="w-3 h-3" />
+                                Extrato
+                              </button>
+                              {!bloqueado && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmacaoExclusaoExtrato({
+                                      extratoId: m.extrato.id,
+                                      mes: m.mes,
+                                      label: m.label,
+                                      valor: m.valor,
+                                      nomeOriginal: m.extrato.nome_original,
+                                    })
+                                  }
+                                  title="Remover ou substituir extrato deste mês"
+                                  className="p-0.5 text-slate-400 hover:text-rose-600 transition cursor-pointer"
+                                >
+                                  <TrashIcon className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            !bloqueado && (
+                              <button
+                                type="button"
+                                disabled={enviandoExtratos}
+                                onClick={() => inputExtratosRef.current?.click()}
+                                title={`Enviar PDF do extrato de ${m.label}`}
+                                className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-600 hover:text-white transition cursor-pointer shrink-0"
+                              >
+                                <DocumentArrowUpIcon className="w-3 h-3" />
+                                PDF
+                              </button>
+                            )
+                          )}
+                        </div>
+
                         <input
                           type="text"
                           inputMode="numeric"
                           disabled={bloqueado}
-                          value={rendMesesStr[m.mes] ?? ""}
-                          onChange={(e) =>
+                          readOnly={temExtrato}
+                          value={valorExibido}
+                          onChange={(e) => {
+                            if (temExtrato) return;
                             setRendMesesStr((prev) => ({
                               ...prev,
                               [m.mes]: maskMoedaInput(e.target.value),
-                            }))
+                            }));
+                          }}
+                          title={
+                            temExtrato
+                              ? `Valor preenchido automaticamente pelo extrato "${m.extrato.nome_original}". Para substituir, envie novo PDF em EXTRATOS.`
+                              : undefined
                           }
                           placeholder="0,00"
-                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-right text-slate-900 disabled:bg-slate-100"
+                          className={`w-full rounded-xl border px-3 py-2 text-sm font-bold text-right text-slate-900 disabled:bg-slate-100 ${
+                            temExtrato
+                              ? "border-emerald-300 bg-white cursor-default"
+                              : "border-slate-300 bg-white"
+                          }`}
                         />
+
+                        {temExtrato && (
+                          <div className="mt-1 flex items-center justify-between text-[10px] font-semibold text-emerald-800">
+                            <span>✓ Extraído do PDF BRB</span>
+                            {m.extrato?.data_credito_iso && (
+                              <span>{formatDataBR(m.extrato.data_credito_iso)}</span>
+                            )}
+                          </div>
+                        )}
 
                         {/* Pills de Destinação Mensal (Custeio vs Capital) */}
                         <div className="mt-2.5 flex items-center justify-center gap-2">
                           <button
                             type="button"
-                            disabled={bloqueado}
+                            disabled={bloqueado || salvandoNatMes === m.mes}
                             onClick={() =>
-                              setRendMesesNat((prev) => ({
-                                ...prev,
-                                [m.mes]: "CUSTEIO",
-                              }))
+                              handleAlternarNaturezaMes(m.mes, "CUSTEIO")
                             }
                             className={`flex-1 py-1 px-2.5 rounded-full text-[11px] font-extrabold tracking-wide border transition ${
                               natAtual === "CUSTEIO"
                                 ? "bg-blue-600 text-white border-blue-600 shadow-sm"
                                 : "bg-white text-slate-500 border-slate-300 hover:border-blue-400 hover:text-blue-700"
                             } ${
-                              bloqueado
+                              bloqueado || salvandoNatMes === m.mes
                                 ? "opacity-60 cursor-not-allowed"
                                 : "cursor-pointer"
                             }`}
@@ -1667,19 +1921,16 @@ export default function PdafPage() {
 
                           <button
                             type="button"
-                            disabled={bloqueado}
+                            disabled={bloqueado || salvandoNatMes === m.mes}
                             onClick={() =>
-                              setRendMesesNat((prev) => ({
-                                ...prev,
-                                [m.mes]: "CAPITAL",
-                              }))
+                              handleAlternarNaturezaMes(m.mes, "CAPITAL")
                             }
                             className={`flex-1 py-1 px-2.5 rounded-full text-[11px] font-extrabold tracking-wide border transition ${
                               natAtual === "CAPITAL"
                                 ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
                                 : "bg-white text-slate-500 border-slate-300 hover:border-emerald-400 hover:text-emerald-700"
                             } ${
-                              bloqueado
+                              bloqueado || salvandoNatMes === m.mes
                                 ? "opacity-60 cursor-not-allowed"
                                 : "cursor-pointer"
                             }`}
@@ -2461,6 +2712,172 @@ export default function PdafPage() {
                   className="px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-blue-900 hover:bg-blue-950 disabled:opacity-50 shadow-sm cursor-pointer"
                 >
                   {reabrindoTrimestre ? "Reabrindo..." : "Sim, Retomar Edição"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Prêmium — Resultado da Leitura Inteligente de Extratos BRB PDAF */}
+      {modalResultadoExtratos && (
+        <div className="fixed inset-0 z-[73] flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden">
+            <div className="px-5 py-4 bg-gradient-to-r from-blue-950 via-blue-900 to-emerald-800 text-white flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+                  <CheckCircleIcon className="w-6 h-6 text-emerald-300" />
+                </div>
+                <div>
+                  <span className="block text-[10px] font-extrabold uppercase tracking-wider text-emerald-200">
+                    Automação de Rendimentos • BRB PDAF
+                  </span>
+                  <h3 className="text-base font-extrabold leading-tight">
+                    Extrato(s) Identificado(s) e Salvo(s)
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalResultadoExtratos(null)}
+                className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+              >
+                <XMarkIcon className="w-4 h-4 text-white" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                Os arquivos em PDF foram armazenados com segurança para consulta pela{" "}
+                <strong>Escola, Contabilidade e CRE/UNIAG</strong>, e os campos de rendimento
+                de cada mês já foram preenchidos automaticamente:
+              </p>
+
+              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                {(modalResultadoExtratos.importados || []).map((it) => (
+                  <div
+                    key={`${it.ano}_${it.mes}`}
+                    className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-extrabold text-blue-950">
+                          {it.mes_nome} ({it.label})
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-900">
+                          {it.trimestre}º Tri/{it.ano}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                        Arquivo: {it.nome_arquivo}
+                        {it.data_credito_iso
+                          ? ` • Crédito: ${formatDataBR(it.data_credito_iso)}`
+                          : ""}
+                      </div>
+                    </div>
+
+                    <div className="text-right shrink-0">
+                      <strong className="block text-sm font-extrabold text-emerald-900">
+                        {formatBRL(it.valor)}
+                      </strong>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          abrirDocumentoDossiePdaf(api, it.documento_id)
+                        }
+                        className="inline-flex items-center gap-1 text-[11px] font-extrabold text-blue-700 hover:underline cursor-pointer"
+                      >
+                        <EyeIcon className="w-3.5 h-3.5" />
+                        Ver PDF
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-950 leading-relaxed">
+                <strong>Próximo passo do contador/gestor:</strong> confirme nos botões abaixo de cada mês se o respectivo rendimento será destinado a{" "}
+                <strong>Custeio</strong> ou <strong>Capital</strong>.
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setModalResultadoExtratos(null)}
+                  className="px-5 py-2.5 rounded-xl text-xs font-extrabold text-white bg-blue-900 hover:bg-blue-950 shadow-sm cursor-pointer"
+                >
+                  Conferir Custeio / Capital
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Prêmium — Confirmação de Remoção de Extrato Mensal */}
+      {confirmacaoExclusaoExtrato && (
+        <div className="fixed inset-0 z-[74] flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+            <div className="px-5 py-4 bg-gradient-to-r from-rose-700 via-rose-600 to-red-600 text-white flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center shrink-0">
+                  <TrashIcon className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <span className="block text-[10px] font-extrabold uppercase tracking-wider text-rose-100">
+                    Extrato de Rendimentos • {confirmacaoExclusaoExtrato.label}
+                  </span>
+                  <h3 className="text-base font-extrabold leading-tight">
+                    Remover Extrato em PDF?
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={removendoExtrato}
+                onClick={() => setConfirmacaoExclusaoExtrato(null)}
+                className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+              >
+                <XMarkIcon className="w-4 h-4 text-white" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                Deseja remover o extrato{" "}
+                <strong>{confirmacaoExclusaoExtrato.nomeOriginal}</strong> do mês{" "}
+                <strong>{confirmacaoExclusaoExtrato.label}</strong> (
+                {formatBRL(confirmacaoExclusaoExtrato.valor)})?
+              </p>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                Dica: se quiser apenas substituir pelo PDF correto, basta clicar diretamente no botão{" "}
+                <strong>EXTRATOS</strong> e enviar o novo arquivo do mês.
+              </p>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={removendoExtrato}
+                  onClick={() => setConfirmacaoExclusaoExtrato(null)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={removendoExtrato}
+                  onClick={() => handleConfirmarRemocaoExtrato(false)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-800 bg-amber-100 hover:bg-amber-200 border border-amber-300 cursor-pointer"
+                >
+                  Manter Valor Manual
+                </button>
+                <button
+                  type="button"
+                  disabled={removendoExtrato}
+                  onClick={() => handleConfirmarRemocaoExtrato(true)}
+                  className="px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 shadow-sm cursor-pointer"
+                >
+                  {removendoExtrato ? "Removendo..." : "Remover e Zerar Mês"}
                 </button>
               </div>
             </div>

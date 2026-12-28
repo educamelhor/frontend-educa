@@ -40,6 +40,7 @@ import {
   numberToMoedaInput,
   parseMoedaInput,
   abrirDocumentoDossiePdaf,
+  abrirDossieMescladoPdaf,
 } from "./financeiroUtils";
 import ModalUexPdaf from "./ModalUexPdaf";
 import ModalPortariaPdaf from "./ModalPortariaPdaf";
@@ -142,6 +143,9 @@ export default function PdafPage() {
   const [confirmacaoExclusaoExtrato, setConfirmacaoExclusaoExtrato] = useState(null);
   const [removendoExtrato, setRemovendoExtrato] = useState(false);
   const inputExtratosRef = useRef(null);
+  const inputAtaDiretaRef = useRef(null);
+  const portariaAlvoAtaDiretaRef = useRef(null);
+  const [enviandoAtaPortariaId, setEnviandoAtaPortariaId] = useState(null);
 
   // Estado local da etapa 4 (Envio Pré-SEI UNIAG)
   const [processoSeiPrestacao, setProcessoSeiPrestacao] = useState("");
@@ -459,6 +463,79 @@ export default function PdafPage() {
     }
   }
 
+  async function handleVisualizarAtaPortaria(ataDocs = []) {
+    if (!Array.isArray(ataDocs) || ataDocs.length === 0) return;
+    try {
+      if (ataDocs.length === 1) {
+        await abrirDocumentoDossiePdaf(api, ataDocs[0].id);
+      } else {
+        await abrirDossieMescladoPdaf(
+          api,
+          ataDocs.map((d) => d.id)
+        );
+      }
+    } catch (err) {
+      setErroExclusaoRp({
+        titulo: "Erro ao Abrir Ata de Prioridades",
+        mensagem:
+          err?.response?.data?.message ||
+          "Não foi possível visualizar a Ata de Prioridades desta portaria.",
+      });
+    }
+  }
+
+  function iniciarUploadAtaDiretaPortaria(portariaId, numeroPortaria) {
+    if (bloqueado || !portariaId) return;
+    portariaAlvoAtaDiretaRef.current = {
+      id: Number(portariaId),
+      numero: numeroPortaria || "",
+    };
+    inputAtaDiretaRef.current?.click();
+  }
+
+  async function handleUploadAtaDiretaChange(e) {
+    const arquivos = Array.from(e.target.files || []);
+    e.target.value = "";
+    const alvo = portariaAlvoAtaDiretaRef.current;
+    portariaAlvoAtaDiretaRef.current = null;
+    if (!alvo?.id || arquivos.length === 0 || bloqueado) return;
+
+    const formData = new FormData();
+    formData.append("exercicio_contexto", String(exercicio));
+    if (trimestreSelecionado) {
+      formData.append("trimestre_contexto", String(trimestreSelecionado));
+    }
+    for (const f of arquivos) {
+      formData.append("ata_files", f);
+    }
+
+    setEnviandoAtaPortariaId(alvo.id);
+    try {
+      const { data } = await api.post(
+        `/api/financeiro/pdaf/portarias/${alvo.id}/ata`,
+        formData,
+        {
+          headers: { "Content-Type": "multipart/form-data" },
+          timeout: 60000,
+        }
+      );
+      toast.success(
+        data?.message ||
+          `Ata de Prioridades anexada à Portaria ${alvo.numero}!`
+      );
+      await carregarPdaf(exercicio, { silencioso: true });
+    } catch (err) {
+      setErroExclusaoRp({
+        titulo: "Falha ao Anexar Ata de Prioridades",
+        mensagem:
+          err?.response?.data?.message ||
+          "Não foi possível enviar o arquivo da Ata de Prioridades.",
+      });
+    } finally {
+      setEnviandoAtaPortariaId(null);
+    }
+  }
+
   async function handleExcluirPortaria(portariaId, numero) {
     if (!window.confirm(`Deseja realmente excluir a Portaria ${numero}?`)) return;
     try {
@@ -674,6 +751,96 @@ export default function PdafPage() {
         ⚠ Data do crédito pendente
       </span>
     );
+  }
+
+  function renderizarSeloAtaPortaria(
+    linhaOuPortaria,
+    cadOriginal = null,
+    veioDeAnoAnterior = false
+  ) {
+    if (!linhaOuPortaria || linhaOuPortaria.eh_recurso_proprio_sistema) {
+      return null;
+    }
+    const pid = Number(
+      linhaOuPortaria.portaria_id || linhaOuPortaria.id || 0
+    );
+    const atas = Array.isArray(linhaOuPortaria.ata_documentos)
+      ? linhaOuPortaria.ata_documentos
+      : Array.isArray(cadOriginal?.ata_documentos)
+      ? cadOriginal.ata_documentos
+      : [];
+
+    if (atas.length > 0) {
+      return (
+        <div className="mt-1">
+          <button
+            type="button"
+            onClick={() => handleVisualizarAtaPortaria(atas)}
+            title={
+              atas.length === 1
+                ? `Visualizar Ata de Prioridades: ${atas[0].nome_original}`
+                : `Visualizar Ata de Prioridades (${atas.length} páginas unificadas em PDF)`
+            }
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-600 hover:text-white transition cursor-pointer"
+          >
+            <EyeIcon className="w-3 h-3" />
+            <span>
+              {atas.length > 1
+                ? `Ata de Prioridades (${atas.length})`
+                : "Ata de Prioridades"}
+            </span>
+          </button>
+        </div>
+      );
+    }
+
+    if (!bloqueado) {
+      const enviandoEsta = enviandoAtaPortariaId === pid;
+      return (
+        <div className="mt-1">
+          <button
+            type="button"
+            disabled={enviandoEsta}
+            onClick={() => {
+              if (!veioDeAnoAnterior && cadOriginal) {
+                setModalPortaria({
+                  aberto: true,
+                  item: cadOriginal,
+                  modoReprogramado2024: Boolean(cadOriginal?.eh_reprogramado),
+                });
+              } else {
+                iniciarUploadAtaDiretaPortaria(
+                  pid,
+                  linhaOuPortaria.numero_portaria
+                );
+              }
+            }}
+            title="Importar Ata de Prioridades assinada pelo corpo diretivo"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-600 hover:text-white disabled:opacity-50 transition cursor-pointer"
+          >
+            <DocumentArrowUpIcon className="w-3 h-3" />
+            <span>
+              {enviandoEsta ? "Enviando Ata..." : "+ Anexar Ata de Prioridades"}
+            </span>
+          </button>
+        </div>
+      );
+    }
+
+    const ehMarcoZero2024 = Boolean(
+      linhaOuPortaria.eh_origem_2024 ||
+        (linhaOuPortaria.eh_reprogramado &&
+          !linhaOuPortaria.eh_transporte_anual)
+    );
+    if (!ehMarcoZero2024) {
+      return (
+        <span className="mt-1 inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+          Sem Ata anexada
+        </span>
+      );
+    }
+
+    return null;
   }
 
   function renderizarSeloOrigemLinha(l) {
@@ -1143,6 +1310,7 @@ export default function PdafPage() {
                                     Dep.: {p.deputado}
                                   </div>
                                 )}
+                                {renderizarSeloAtaPortaria(p, p, false)}
                               </td>
                               <td className="py-2.5 px-3 text-right font-bold text-blue-900">
                                 {formatBRL(p.credito_custeio)}
@@ -1365,6 +1533,11 @@ export default function PdafPage() {
                                           })
                                       : null
                                   )}
+                                {renderizarSeloAtaPortaria(
+                                  l,
+                                  cadOriginal,
+                                  veioDeAnoAnterior
+                                )}
                               </td>
                               <td className="py-2.5 px-3 text-right">
                                 {formatBRL(l.credito_custeio)}
@@ -1551,6 +1724,11 @@ export default function PdafPage() {
                                           })
                                       : null
                                   )}
+                                {renderizarSeloAtaPortaria(
+                                  l,
+                                  cadOriginal,
+                                  veioDeAnoAnterior
+                                )}
                               </td>
                               <td className="py-2.5 px-3 text-right">
                                 {formatBRL(l.credito_custeio)}
@@ -2529,6 +2707,16 @@ export default function PdafPage() {
           )}
         </div>
       )}
+
+      {/* Input oculto para anexar Ata de Prioridades em portaria transportada de exercício anterior */}
+      <input
+        ref={inputAtaDiretaRef}
+        type="file"
+        accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp"
+        multiple
+        className="hidden"
+        onChange={handleUploadAtaDiretaChange}
+      />
 
       {/* Modais Auxiliares */}
       <ModalUexPdaf

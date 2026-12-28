@@ -33,6 +33,7 @@ import {
   formatBRL,
   formatDataBR,
   abrirDocumentoDossiePdaf,
+  abrirDossieMescladoPdaf,
 } from "../financeiro/financeiroUtils";
 import PillsDossiePdaf from "../financeiro/PillsDossiePdaf";
 import ModalPortariasDodfUniag from "./ModalPortariasDodfUniag";
@@ -1080,8 +1081,51 @@ export default function CreUniagPage() {
                                     <td className="py-2 px-3 font-mono font-bold text-slate-900">
                                       {l.numero_portaria}
                                     </td>
-                                    <td className="py-2 px-3 font-semibold text-slate-800">
-                                      {l.titulo_portaria}
+                                    <td className="py-2 px-3">
+                                      <div className="font-semibold text-slate-800">
+                                        {l.titulo_portaria}
+                                      </div>
+                                      {!l.eh_recurso_proprio_sistema &&
+                                        (Array.isArray(l.ata_documentos) &&
+                                        l.ata_documentos.length > 0 ? (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              l.ata_documentos.length === 1
+                                                ? abrirDocumentoDossiePdaf(
+                                                    api,
+                                                    l.ata_documentos[0].id,
+                                                    {
+                                                      escolaId:
+                                                        escolaSelecionadaId,
+                                                      isCre: true,
+                                                    }
+                                                  )
+                                                : abrirDossieMescladoPdaf(
+                                                    api,
+                                                    l.ata_documentos.map(
+                                                      (a) => a.id
+                                                    ),
+                                                    {
+                                                      escolaId:
+                                                        escolaSelecionadaId,
+                                                      isCre: true,
+                                                    }
+                                                  )
+                                            }
+                                            title="Visualizar Ata de Prioridades assinada pelo corpo diretivo"
+                                            className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-600 hover:text-white transition cursor-pointer"
+                                          >
+                                            <EyeIcon className="w-3 h-3" />
+                                            {l.ata_documentos.length > 1
+                                              ? `Ata de Prioridades (${l.ata_documentos.length})`
+                                              : "Ata de Prioridades"}
+                                          </button>
+                                        ) : !Boolean(l.eh_origem_2024 || (l.eh_reprogramado && !l.eh_transporte_anual)) ? (
+                                          <span className="mt-1 inline-block px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                            Sem Ata
+                                          </span>
+                                        ) : null)}
                                     </td>
                                     <td className="py-2 px-3 text-right">
                                       {formatBRL(l.credito_custeio)}
@@ -1193,6 +1237,47 @@ export default function CreUniagPage() {
                                           Dep.: {l.deputado}
                                         </div>
                                       )}
+                                      {!l.eh_recurso_proprio_sistema &&
+                                        (Array.isArray(l.ata_documentos) &&
+                                        l.ata_documentos.length > 0 ? (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              l.ata_documentos.length === 1
+                                                ? abrirDocumentoDossiePdaf(
+                                                    api,
+                                                    l.ata_documentos[0].id,
+                                                    {
+                                                      escolaId:
+                                                        escolaSelecionadaId,
+                                                      isCre: true,
+                                                    }
+                                                  )
+                                                : abrirDossieMescladoPdaf(
+                                                    api,
+                                                    l.ata_documentos.map(
+                                                      (a) => a.id
+                                                    ),
+                                                    {
+                                                      escolaId:
+                                                        escolaSelecionadaId,
+                                                      isCre: true,
+                                                    }
+                                                  )
+                                            }
+                                            title="Visualizar Ata de Prioridades assinada pelo corpo diretivo"
+                                            className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-600 hover:text-white transition cursor-pointer"
+                                          >
+                                            <EyeIcon className="w-3 h-3" />
+                                            {l.ata_documentos.length > 1
+                                              ? `Ata de Prioridades (${l.ata_documentos.length})`
+                                              : "Ata de Prioridades"}
+                                          </button>
+                                        ) : !Boolean(l.eh_origem_2024 || (l.eh_reprogramado && !l.eh_transporte_anual)) ? (
+                                          <span className="mt-1 inline-block px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                            Sem Ata
+                                          </span>
+                                        ) : null)}
                                     </td>
                                     <td className="py-2 px-3 text-right">
                                       {formatBRL(l.credito_custeio)}

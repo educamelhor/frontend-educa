@@ -7,10 +7,14 @@
 // - modoReprogramado2024 = false: Portarias/Emendas liberadas no próprio exercício.
 // ============================================================================
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   XMarkIcon,
   DocumentTextIcon,
+  DocumentArrowUpIcon,
+  CheckCircleIcon,
+  EyeIcon,
+  TrashIcon,
   ShieldExclamationIcon,
   CalendarDaysIcon,
 } from "@heroicons/react/24/outline";
@@ -21,6 +25,8 @@ import {
   maskMoedaInput,
   numberToMoedaInput,
   parseMoedaInput,
+  abrirDocumentoDossiePdaf,
+  abrirDossieMescladoPdaf,
 } from "./financeiroUtils";
 
 const ANO_MARCO_ZERO = 2025;
@@ -70,12 +76,25 @@ export default function ModalPortariaPdaf({
   const [alertaPremium, setAlertaPremium] = useState(null);
   const [destacarCredito, setDestacarCredito] = useState(false);
 
+  // Upload da Ata de Prioridades (assinada pelo corpo diretivo / UEx)
+  const [ataFiles, setAtaFiles] = useState([]);
+  const [docsAtaSalvos, setDocsAtaSalvos] = useState([]);
+  const [idsAtaRemover, setIdsAtaRemover] = useState([]);
+  const [draggingAta, setDraggingAta] = useState(false);
+  const inputAtaRef = useRef(null);
+
   useEffect(() => {
     if (!aberto) {
       setAlertaPremium(null);
       setDestacarCredito(false);
+      setAtaFiles([]);
+      setIdsAtaRemover([]);
+      setDraggingAta(false);
       return;
     }
+    setAtaFiles([]);
+    setIdsAtaRemover([]);
+    setDraggingAta(false);
     if (portariaEdicao) {
       setTipo(portariaEdicao.tipo || "ORDINARIO");
       setNumeroPortaria(portariaEdicao.numero_portaria || "");
@@ -89,6 +108,11 @@ export default function ModalPortariaPdaf({
       setDataPagamentoCredito(portariaEdicao.data_pagamento_credito || "");
       setDestinacaoOficio(portariaEdicao.destinacao_oficio || "");
       setDestacarCredito(!portariaEdicao.data_pagamento_credito);
+      setDocsAtaSalvos(
+        Array.isArray(portariaEdicao.ata_documentos)
+          ? portariaEdicao.ata_documentos
+          : []
+      );
     } else {
       setTipo("ORDINARIO");
       setNumeroPortaria("");
@@ -102,6 +126,7 @@ export default function ModalPortariaPdaf({
       setDataPagamentoCredito("");
       setDestinacaoOficio("");
       setDestacarCredito(false);
+      setDocsAtaSalvos([]);
     }
   }, [aberto, portariaEdicao, trimestreSugerido, ehModo2024]);
 
@@ -125,6 +150,79 @@ export default function ModalPortariaPdaf({
   function alertar(titulo, mensagem, focarCredito = false) {
     setAlertaPremium({ titulo, mensagem });
     if (focarCredito) setDestacarCredito(true);
+  }
+
+  const docsAtaRestantes = docsAtaSalvos.filter(
+    (d) => !idsAtaRemover.includes(Number(d.id))
+  );
+  const totalArquivosAta = docsAtaRestantes.length + ataFiles.length;
+
+  function adicionarArquivosAta(listaBruta) {
+    const candidatos = Array.from(listaBruta || []);
+    if (candidatos.length === 0) return;
+
+    const extAceitas = /\.(pdf|jpe?g|png|webp)$/i;
+    const mimesAceitos = new Set([
+      "application/pdf",
+      "image/jpeg",
+      "image/jpg",
+      "image/png",
+      "image/webp",
+    ]);
+
+    for (const arq of candidatos) {
+      const mimeOk = mimesAceitos.has(String(arq.type || "").toLowerCase());
+      const extOk = extAceitas.test(String(arq.name || ""));
+      if (!mimeOk && !extOk) {
+        alertar(
+          "Formato Inválido na Ata de Prioridades",
+          `O arquivo "${arq.name}" não é suportado. Envie a Ata assinada em formato PDF ou Imagem (JPG, PNG, WEBP).`
+        );
+        return;
+      }
+      if (arq.size > 15 * 1024 * 1024) {
+        alertar(
+          "Arquivo Acima de 15 MB",
+          `O arquivo "${arq.name}" excede o limite de 15 MB por documento.`
+        );
+        return;
+      }
+    }
+
+    setAtaFiles((prev) => {
+      const unidos = [...prev];
+      for (const arq of candidatos) {
+        const jaExiste = unidos.some(
+          (x) =>
+            x.name === arq.name &&
+            x.size === arq.size &&
+            x.lastModified === arq.lastModified
+        );
+        if (!jaExiste) unidos.push(arq);
+      }
+      return unidos.slice(0, 10);
+    });
+  }
+
+  async function handleVisualizarAtaSalva(docId = null) {
+    try {
+      if (docId) {
+        await abrirDocumentoDossiePdaf(api, docId);
+      } else if (docsAtaRestantes.length === 1) {
+        await abrirDocumentoDossiePdaf(api, docsAtaRestantes[0].id);
+      } else if (docsAtaRestantes.length > 1) {
+        await abrirDossieMescladoPdaf(
+          api,
+          docsAtaRestantes.map((d) => d.id)
+        );
+      }
+    } catch (err) {
+      alertar(
+        "Erro ao Abrir Ata de Prioridades",
+        err?.response?.data?.message ||
+          "Não foi possível abrir o arquivo da Ata de Prioridades."
+      );
+    }
   }
 
   async function handleSubmit(e) {
@@ -209,31 +307,83 @@ export default function ModalPortariaPdaf({
 
     setSalvando(true);
     try {
-      const payload = {
-        exercicio,
-        tipo,
-        numero_portaria: numeroPortaria.trim(),
-        titulo_portaria: tituloPortaria.trim() || undefined,
-        data_portaria: dataPortaria || null,
-        eh_reprogramado: ehModo2024,
-        trimestre_entrada: ehModo2024 ? 1 : trimestreDerivado || Number(trimestreEntrada),
-        credito_custeio: valorCusteio,
-        credito_capital: valorCapital,
-        deputado: tipo === "EMENDA" ? deputado.trim() || null : null,
-        processo_sei_liberacao:
-          tipo === "EMENDA" ? processoSeiLiberacao.trim() || null : null,
-        data_pagamento_credito: creditoInfo.iso,
-        destinacao_oficio:
-          tipo === "EMENDA" ? destinacaoOficio.trim() || null : null,
-      };
+      const trimestreEfetivo = ehModo2024
+        ? 1
+        : trimestreDerivado || Number(trimestreEntrada);
+      const usaMultipart = ataFiles.length > 0 || idsAtaRemover.length > 0;
 
-      if (portariaEdicao?.id) {
-        await api.put(
-          `/api/financeiro/pdaf/portarias/${portariaEdicao.id}`,
-          payload
-        );
+      if (usaMultipart) {
+        const formData = new FormData();
+        formData.append("exercicio", String(exercicio));
+        formData.append("tipo", tipo);
+        formData.append("numero_portaria", numeroPortaria.trim());
+        if (tituloPortaria.trim()) {
+          formData.append("titulo_portaria", tituloPortaria.trim());
+        }
+        if (dataPortaria) {
+          formData.append("data_portaria", dataPortaria);
+        }
+        formData.append("eh_reprogramado", ehModo2024 ? "true" : "false");
+        formData.append("trimestre_entrada", String(trimestreEfetivo));
+        formData.append("credito_custeio", String(valorCusteio));
+        formData.append("credito_capital", String(valorCapital));
+        if (tipo === "EMENDA" && deputado.trim()) {
+          formData.append("deputado", deputado.trim());
+        }
+        if (tipo === "EMENDA" && processoSeiLiberacao.trim()) {
+          formData.append("processo_sei_liberacao", processoSeiLiberacao.trim());
+        }
+        formData.append("data_pagamento_credito", creditoInfo.iso);
+        if (tipo === "EMENDA" && destinacaoOficio.trim()) {
+          formData.append("destinacao_oficio", destinacaoOficio.trim());
+        }
+        if (idsAtaRemover.length > 0) {
+          formData.append("remover_ata_ids", JSON.stringify(idsAtaRemover));
+        }
+        for (const f of ataFiles) {
+          formData.append("ata_files", f);
+        }
+
+        const cfgMultipart = {
+          headers: { "Content-Type": "multipart/form-data" },
+          timeout: 60000,
+        };
+        if (portariaEdicao?.id) {
+          await api.put(
+            `/api/financeiro/pdaf/portarias/${portariaEdicao.id}`,
+            formData,
+            cfgMultipart
+          );
+        } else {
+          await api.post("/api/financeiro/pdaf/portarias", formData, cfgMultipart);
+        }
       } else {
-        await api.post("/api/financeiro/pdaf/portarias", payload);
+        const payload = {
+          exercicio,
+          tipo,
+          numero_portaria: numeroPortaria.trim(),
+          titulo_portaria: tituloPortaria.trim() || undefined,
+          data_portaria: dataPortaria || null,
+          eh_reprogramado: ehModo2024,
+          trimestre_entrada: trimestreEfetivo,
+          credito_custeio: valorCusteio,
+          credito_capital: valorCapital,
+          deputado: tipo === "EMENDA" ? deputado.trim() || null : null,
+          processo_sei_liberacao:
+            tipo === "EMENDA" ? processoSeiLiberacao.trim() || null : null,
+          data_pagamento_credito: creditoInfo.iso,
+          destinacao_oficio:
+            tipo === "EMENDA" ? destinacaoOficio.trim() || null : null,
+        };
+
+        if (portariaEdicao?.id) {
+          await api.put(
+            `/api/financeiro/pdaf/portarias/${portariaEdicao.id}`,
+            payload
+          );
+        } else {
+          await api.post("/api/financeiro/pdaf/portarias", payload);
+        }
       }
 
       if (onSalvo) await onSalvo();
@@ -526,6 +676,158 @@ export default function ModalPortariaPdaf({
               </div>
             </div>
           )}
+
+          {/* Ata de Prioridades assinada pelo Corpo Diretivo / UEx */}
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDraggingAta(true);
+            }}
+            onDragLeave={() => setDraggingAta(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDraggingAta(false);
+              adicionarArquivosAta(e.dataTransfer?.files);
+            }}
+            className={`rounded-xl border-2 border-dashed p-4 space-y-3 transition ${
+              draggingAta
+                ? "border-blue-500 bg-blue-50/70"
+                : totalArquivosAta > 0
+                ? "border-emerald-300 bg-emerald-50/35"
+                : "border-slate-300 bg-slate-50/70"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
+                    Ata de Prioridades (Corpo Diretivo / UEx)
+                  </span>
+                  {totalArquivosAta > 0 ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                      <CheckCircleIcon className="w-3.5 h-3.5" />
+                      {totalArquivosAta === 1
+                        ? "1 arquivo vinculado"
+                        : `${totalArquivosAta} páginas/arquivos`}
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300">
+                      Exigência Legal PDAF
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                  Importe a Ata de Prioridades legalmente assinada pelo corpo diretivo da unidade escolar referente a esta liberação (PDF do SEI ou páginas digitalizadas).
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <input
+                  ref={inputAtaRef}
+                  type="file"
+                  accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    adicionarArquivosAta(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
+                {docsAtaRestantes.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => handleVisualizarAtaSalva(null)}
+                    className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-600 hover:text-white transition cursor-pointer"
+                    title="Abrir todas as páginas salvas unificadas em um único PDF"
+                  >
+                    <EyeIcon className="w-4 h-4" />
+                    Ver Ata Unificada
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => inputAtaRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold bg-blue-700 hover:bg-blue-800 text-white shadow-sm transition cursor-pointer"
+                >
+                  <DocumentArrowUpIcon className="w-4 h-4" />
+                  {totalArquivosAta > 0
+                    ? "ADICIONAR ARQUIVO"
+                    : "IMPORTAR ATA DE PRIORIDADES"}
+                </button>
+              </div>
+            </div>
+
+            {totalArquivosAta > 0 && (
+              <div className="space-y-1.5 pt-1">
+                {docsAtaRestantes.map((doc) => (
+                  <div
+                    key={`saved_${doc.id}`}
+                    className="rounded-lg bg-white border border-emerald-200 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <DocumentTextIcon className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <span className="font-semibold text-slate-800 truncate">
+                        {doc.nome_original}
+                      </span>
+                      <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 shrink-0">
+                        Salva
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleVisualizarAtaSalva(doc.id)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-extrabold text-emerald-800 bg-emerald-50 border border-emerald-300 hover:bg-emerald-600 hover:text-white transition cursor-pointer"
+                      >
+                        <EyeIcon className="w-3.5 h-3.5" />
+                        Ver
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setIdsAtaRemover((prev) => [...prev, Number(doc.id)])
+                        }
+                        title="Remover este arquivo ao salvar"
+                        className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                      >
+                        <TrashIcon className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+
+                {ataFiles.map((file, idx) => (
+                  <div
+                    key={`new_${file.name}_${idx}`}
+                    className="rounded-lg bg-white border border-blue-200 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <DocumentArrowUpIcon className="w-4 h-4 text-blue-700 shrink-0" />
+                      <span className="font-semibold text-slate-800 truncate">
+                        {file.name}
+                      </span>
+                      <span className="text-[10px] text-slate-500 shrink-0">
+                        ({Math.max(1, Math.round(file.size / 1024))} KB)
+                      </span>
+                      <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200 shrink-0">
+                        Pronta p/ envio
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAtaFiles((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      title="Cancelar envio deste arquivo"
+                      className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                    >
+                      <TrashIcon className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
           <div className="pt-3 flex items-center justify-between border-t border-slate-100">
             <span className="text-xs text-slate-600">

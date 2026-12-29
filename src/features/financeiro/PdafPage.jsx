@@ -127,6 +127,10 @@ export default function PdafPage() {
     item: null,
   });
   const [modalAtasPortaria, setModalAtasPortaria] = useState(null);
+  const [confirmacaoExclusaoDespesa, setConfirmacaoExclusaoDespesa] = useState(null);
+  const [excluindoDespesa, setExcluindoDespesa] = useState(false);
+  const [confirmacaoExclusaoPortaria, setConfirmacaoExclusaoPortaria] = useState(null);
+  const [excluindoPortaria, setExcluindoPortaria] = useState(false);
   const [confirmacaoExclusaoRp, setConfirmacaoExclusaoRp] = useState(null);
   const [erroExclusaoRp, setErroExclusaoRp] = useState(null);
 
@@ -538,30 +542,74 @@ export default function PdafPage() {
     }
   }
 
-  async function handleExcluirPortaria(portariaId, numero) {
-    if (!window.confirm(`Deseja realmente excluir a Portaria ${numero}?`)) return;
+  function handleExcluirPortaria(portariaId, numero) {
+    if (!portariaId) return;
+    setConfirmacaoExclusaoPortaria({ id: Number(portariaId), numero: numero || "" });
+  }
+
+  async function handleConfirmarExclusaoPortaria() {
+    if (!confirmacaoExclusaoPortaria?.id) return;
+    const alvo = confirmacaoExclusaoPortaria;
+    setExcluindoPortaria(true);
     try {
-      await api.delete(`/api/financeiro/pdaf/portarias/${portariaId}`);
-      toast.success("Portaria excluída.");
-      await carregarPdaf(exercicio);
+      await api.delete(`/api/financeiro/pdaf/portarias/${alvo.id}`);
+      setConfirmacaoExclusaoPortaria(null);
+      await carregarPdaf(exercicio, { silencioso: true });
     } catch (err) {
-      toast.error(err?.response?.data?.message || "Erro ao excluir portaria.");
+      setConfirmacaoExclusaoPortaria(null);
+      setErroExclusaoRp({
+        titulo: "Exclusão de Portaria Bloqueada",
+        mensagem:
+          err?.response?.data?.message ||
+          "Não foi possível remover esta portaria.",
+      });
+    } finally {
+      setExcluindoPortaria(false);
     }
   }
 
-  async function handleExcluirDespesa(desp) {
-    if (
-      !window.confirm(
-        `Confirma excluir a compra ${desp.compra} (${desp.fornecedor})?`
-      )
-    )
-      return;
+  function handleExcluirDespesa(desp) {
+    if (!desp?.id) return;
+    const todasDespesas = dadosTri?.despesas || dados?.despesas || [];
+    const irmasRateio = desp.grupo_rateio_uid
+      ? todasDespesas.filter((x) => x.grupo_rateio_uid === desp.grupo_rateio_uid)
+      : [desp];
+    const valorParcela =
+      Number(desp.valor_custeio || 0) + Number(desp.valor_capital || 0);
+    const valorTotalCompra = irmasRateio.reduce(
+      (acc, x) => acc + Number(x.valor_custeio || 0) + Number(x.valor_capital || 0),
+      0
+    );
+    setConfirmacaoExclusaoDespesa({
+      item: desp,
+      ehRateio: irmasRateio.length > 1,
+      qtdParcelas: irmasRateio.length,
+      irmasRateio,
+      valorParcela,
+      valorTotalCompra,
+    });
+  }
+
+  async function handleConfirmarExclusaoDespesa(escopo = "grupo") {
+    if (!confirmacaoExclusaoDespesa?.item?.id) return;
+    const alvo = confirmacaoExclusaoDespesa.item;
+    setExcluindoDespesa(true);
     try {
-      await api.delete(`/api/financeiro/pdaf/despesas/${desp.id}`);
-      toast.success("Despesa removida.");
-      await carregarPdaf(exercicio);
+      await api.delete(`/api/financeiro/pdaf/despesas/${alvo.id}`, {
+        params: { escopo },
+      });
+      setConfirmacaoExclusaoDespesa(null);
+      await carregarPdaf(exercicio, { silencioso: true });
     } catch (err) {
-      toast.error(err?.response?.data?.message || "Erro ao excluir despesa.");
+      setConfirmacaoExclusaoDespesa(null);
+      setErroExclusaoRp({
+        titulo: "Não Foi Possível Excluir o Lançamento",
+        mensagem:
+          err?.response?.data?.message ||
+          "Erro ao excluir a despesa selecionada.",
+      });
+    } finally {
+      setExcluindoDespesa(false);
     }
   }
 
@@ -3107,6 +3155,227 @@ export default function PdafPage() {
                   className="px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 shadow-sm cursor-pointer"
                 >
                   {removendoExtrato ? "Removendo..." : "Remover e Zerar Mês"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Prêmium — Confirmação de Exclusão de Despesa (Simples ou Compra Rateada) */}
+      {confirmacaoExclusaoDespesa && (
+        <div className="fixed inset-0 z-[74] flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden">
+            <div className="px-5 py-4 bg-gradient-to-r from-rose-700 via-rose-600 to-red-600 text-white flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center shrink-0">
+                  <TrashIcon className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <span className="block text-[10px] font-extrabold uppercase tracking-wider text-rose-100">
+                    Despesas Realizadas • {trimestreSelecionado}º Trimestre/{exercicio}
+                  </span>
+                  <h3 className="text-base font-extrabold leading-tight">
+                    Excluir Compra {confirmacaoExclusaoDespesa.item.compra}?
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={excluindoDespesa}
+                onClick={() => setConfirmacaoExclusaoDespesa(null)}
+                className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+              >
+                <XMarkIcon className="w-4 h-4 text-white" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-1 text-xs">
+                <div className="font-extrabold text-slate-900 text-sm">
+                  {confirmacaoExclusaoDespesa.item.fornecedor}
+                </div>
+                <div className="text-slate-600">
+                  Data Pagto:{" "}
+                  <strong>
+                    {formatDataBR(confirmacaoExclusaoDespesa.item.data_pagamento)}
+                  </strong>
+                  {confirmacaoExclusaoDespesa.item.documento_fiscal
+                    ? ` • Doc: ${confirmacaoExclusaoDespesa.item.documento_fiscal}`
+                    : ""}
+                </div>
+                {confirmacaoExclusaoDespesa.ehRateio ? (
+                  <div className="pt-1.5 mt-1.5 border-t border-slate-200 space-y-1">
+                    <div className="font-extrabold text-amber-900">
+                      ⚡ Compra Rateada em {confirmacaoExclusaoDespesa.qtdParcelas} fontes (Total:{" "}
+                      {formatBRL(confirmacaoExclusaoDespesa.valorTotalCompra)}):
+                    </div>
+                    {confirmacaoExclusaoDespesa.irmasRateio.map((ir) => {
+                      const valIr =
+                        Number(ir.valor_custeio || 0) +
+                        Number(ir.valor_capital || 0);
+                      const ehClicada =
+                        Number(ir.id) ===
+                        Number(confirmacaoExclusaoDespesa.item.id);
+                      return (
+                        <div
+                          key={ir.id}
+                          className={`flex items-center justify-between px-2 py-1 rounded ${
+                            ehClicada
+                              ? "bg-rose-50 text-rose-900 font-bold border border-rose-200"
+                              : "text-slate-700"
+                          }`}
+                        >
+                          <span>Fonte: {ir.fonte_codigo}</span>
+                          <span>{formatBRL(valIr)}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="text-slate-700">
+                    Fonte:{" "}
+                    <strong>
+                      {confirmacaoExclusaoDespesa.item.fonte_codigo}
+                    </strong>{" "}
+                    • Valor:{" "}
+                    <strong className="text-rose-700">
+                      {formatBRL(confirmacaoExclusaoDespesa.valorParcela)}
+                    </strong>
+                  </div>
+                )}
+              </div>
+
+              {confirmacaoExclusaoDespesa.ehRateio ? (
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Escolha se deseja excluir a{" "}
+                  <strong>
+                    Compra {confirmacaoExclusaoDespesa.item.compra} inteira
+                  </strong>{" "}
+                  (todas as parcelas e o dossiê anexado), remover apenas a parcela da fonte{" "}
+                  <strong>
+                    {confirmacaoExclusaoDespesa.item.fonte_codigo}
+                  </strong>{" "}
+                  ou abrir a edição do rateio:
+                </p>
+              ) : (
+                <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                  Esta ação removerá o lançamento e seus anexos digitais, estornando o saldo automaticamente para{" "}
+                  <strong>
+                    {confirmacaoExclusaoDespesa.item.fonte_codigo}
+                  </strong>{" "}
+                  e renumerando a sequência do trimestre.
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={excluindoDespesa}
+                  onClick={() => setConfirmacaoExclusaoDespesa(null)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+
+                {confirmacaoExclusaoDespesa.ehRateio && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={excluindoDespesa}
+                      onClick={() => {
+                        const itemEdit = confirmacaoExclusaoDespesa.item;
+                        setConfirmacaoExclusaoDespesa(null);
+                        setModalDespesa({
+                          aberto: true,
+                          item: itemEdit,
+                          rateio: false,
+                        });
+                      }}
+                      className="px-3.5 py-2 rounded-xl text-xs font-extrabold text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 cursor-pointer"
+                    >
+                      Editar Rateio
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={excluindoDespesa}
+                      onClick={() => handleConfirmarExclusaoDespesa("parcela")}
+                      className="px-3.5 py-2 rounded-xl text-xs font-extrabold text-amber-950 bg-amber-100 hover:bg-amber-200 border border-amber-300 disabled:opacity-50 cursor-pointer"
+                    >
+                      {excluindoDespesa
+                        ? "Excluindo..."
+                        : `Só Parcela ${confirmacaoExclusaoDespesa.item.fonte_codigo}`}
+                    </button>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  disabled={excluindoDespesa}
+                  onClick={() => handleConfirmarExclusaoDespesa("grupo")}
+                  className="px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 shadow-sm cursor-pointer"
+                >
+                  {excluindoDespesa
+                    ? "Excluindo..."
+                    : confirmacaoExclusaoDespesa.ehRateio
+                    ? `Excluir Compra ${confirmacaoExclusaoDespesa.item.compra} Inteira`
+                    : "Confirmar Exclusão"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Prêmium — Confirmação de Exclusão de Portaria / Emenda */}
+      {confirmacaoExclusaoPortaria && (
+        <div className="fixed inset-0 z-[74] flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+            <div className="px-5 py-4 bg-gradient-to-r from-rose-700 via-rose-600 to-red-600 text-white flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center shrink-0">
+                  <TrashIcon className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <span className="block text-[10px] font-extrabold uppercase tracking-wider text-rose-100">
+                    Portarias & Emendas • PDAF
+                  </span>
+                  <h3 className="text-base font-extrabold leading-tight">
+                    Excluir Portaria {confirmacaoExclusaoPortaria.numero}?
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={excluindoPortaria}
+                onClick={() => setConfirmacaoExclusaoPortaria(null)}
+                className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+              >
+                <XMarkIcon className="w-4 h-4 text-white" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                Confirma remover a Portaria/Emenda{" "}
+                <strong>{confirmacaoExclusaoPortaria.numero}</strong>? A exclusão só é permitida quando não houver despesas ou ressarcimentos vinculados a ela.
+              </p>
+              <div className="flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={excluindoPortaria}
+                  onClick={() => setConfirmacaoExclusaoPortaria(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={excluindoPortaria}
+                  onClick={handleConfirmarExclusaoPortaria}
+                  className="px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 shadow-sm cursor-pointer"
+                >
+                  {excluindoPortaria ? "Excluindo..." : "Confirmar Exclusão"}
                 </button>
               </div>
             </div>

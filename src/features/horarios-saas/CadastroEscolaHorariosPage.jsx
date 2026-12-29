@@ -1,7 +1,7 @@
 // src/features/horarios-saas/CadastroEscolaHorariosPage.jsx
 // ============================================================================
-// EDUCA HORÁRIOS — Auto-Cadastro Self-Service de Escolas (Concorrência Direta Urânia)
-// - Exibição transparente dos Planos Anuais por Faixa de Turmas
+// EDUCA HORÁRIOS — Auto-Cadastro Self-Service de Escolas (Onboarding Risco Zero)
+// - Foco 100% em Segurança e Velocidade do Teste Grátis (Zero tabela de preços ao lado do form)
 // - Criação de Conta com Verificação OTP de 6 dígitos (Sem precisar de pré-cadastro do CEO)
 // - Autentica automaticamente no Setup Rápido BNCC (/horarios/setup)
 // ============================================================================
@@ -15,13 +15,6 @@ import {
 } from "./horariosAntiAbuseGuard.js";
 import { buildHorariosWhatsAppUrl } from "./HorariosLandingPage.jsx";
 
-function formatBRL(v) {
-  return Number(v || 0).toLocaleString("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  });
-}
-
 const UFS = [
   "AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG",
   "PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO",
@@ -30,12 +23,10 @@ const UFS = [
 export default function CadastroEscolaHorariosPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const planoQuery = String(searchParams.get("plano") || "").toUpperCase();
   const turmasQuery = Number(searchParams.get("turmas") || 0);
   const origemQuery = searchParams.get("origem") === "publica" ? "publica" : "particular";
 
   const [etapa, setEtapa] = useState("formulario"); // "formulario" | "otp"
-  const [precificacao, setPrecificacao] = useState(null);
   const [loading, setLoading] = useState(false);
   const [reenviando, setReenviando] = useState(false);
   const [avisoOtp, setAvisoOtp] = useState("");
@@ -59,10 +50,6 @@ export default function CadastroEscolaHorariosPage() {
   useEffect(() => {
     const prevTitle = document.title;
     document.title = "Criar Ambiente Grátis | Educa Horários";
-    api
-      .get("/api/horarios-public/planos")
-      .then((res) => setPrecificacao(res.data?.precificacao || null))
-      .catch(() => {});
     return () => {
       document.title = prevTitle;
     };
@@ -155,13 +142,6 @@ export default function CadastroEscolaHorariosPage() {
     }
   };
 
-  const planos = precificacao?.planos || [
-    { codigo: "FAIXA_P", nome_plano: "Até 12 Turmas", valor_ancora: 1190, valor_anual: 590 },
-    { codigo: "FAIXA_M", nome_plano: "13 a 30 Turmas", valor_ancora: 1890, valor_anual: 990, destaque: true },
-    { codigo: "FAIXA_G", nome_plano: "31 a 60 Turmas", valor_ancora: 2690, valor_anual: 1590 },
-    { codigo: "FAIXA_REDE", nome_plano: "61 a 200 Turmas", valor_ancora: 3890, valor_anual: 2490 },
-  ];
-
   return (
     <div className="min-h-screen w-full max-w-[100vw] overflow-x-hidden bg-gradient-to-br from-slate-950 via-blue-950 to-indigo-950 text-white py-6 sm:py-8 px-4">
       <div className="max-w-6xl mx-auto mb-5 sm:mb-6 flex flex-wrap items-center justify-between gap-2.5">
@@ -183,76 +163,70 @@ export default function CadastroEscolaHorariosPage() {
         </a>
       </div>
       <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-8 items-start">
-        {/* Coluna Esquerda: Proposta de Valor + Faixas de Preço (no mobile vai para baixo do formulário!) */}
+        {/* Coluna Esquerda: Segurança Risco Zero & O que acontece nos próximos 2 minutos */}
         <div className="min-w-0 order-2 lg:order-1 lg:col-span-5 space-y-6">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 text-xs font-extrabold uppercase tracking-wider">
-            🕒 {precificacao?.lote_fundador_badge || "SAFRA 2027 • GERADOR INTELIGENTE DE HORÁRIOS"}
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-xs font-extrabold uppercase tracking-wider">
+            ✓ AMBIENTE 100% GRATUITO • SEM COMPROMISSO
+            {turmasQuery > 0 ? ` • ~${turmasQuery} TURMAS` : ""}
           </div>
 
           <h1 className="text-3xl sm:text-4xl font-extrabold leading-tight">
-            Monte o horário completo da sua escola em{" "}
+            Monte o horário real da sua escola em{" "}
             <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-300 to-emerald-300">
-              minutos, sem janelas e sem instalar nada.
+              2 minutos e comprove na tela.
             </span>
           </h1>
 
           <p className="text-blue-100/85 text-sm leading-relaxed">
-            Comprove gratuitamente na tela com as turmas e professores da sua escola (inclusive usando vagas genéricas como <strong>Prof_1, Prof_5</strong> sem precisar de CPF). Quando aprovar a qualidade matemática da grade gerada, ative a Licença Anual para desbloquear todas as turmas e baixar os PDFs A4 e Excel.
+            Ideal para <strong>Diretores, Vice-Diretores e Coordenadores Pedagógicos</strong> validarem a grade de 2027 na prática — inclusive usando vagas genéricas (<strong>Prof_MAT_1, Prof_PORT_1</strong>) antes mesmo de ter os CPFs definitivos.
           </p>
 
           <div className="space-y-3">
-            <h3 className="text-xs font-extrabold uppercase tracking-widest text-indigo-300">
-              Licença Anual por Faixa de Turmas (Escolas Particulares &amp; Públicas)
+            <h3 className="text-xs font-extrabold uppercase tracking-widest text-amber-300">
+              Garantia Total de Degustação Sem Risco
             </h3>
             <div className="grid gap-3">
-              {planos.map((p) => {
-                const selecionadoSimulador = planoQuery && p.codigo === planoQuery;
-                const destacarCard = selecionadoSimulador || (!planoQuery && p.destaque);
-                return (
+              {[
+                {
+                  icone: "🛡️",
+                  badge: "ZERO COBRANÇA",
+                  titulo: "Nenhum boleto ou fatura é gerado agora",
+                  desc: "O cadastro abre apenas o seu painel gratuito de avaliação. O CNPJ ou CPF serve exclusivamente para proteger o ambiente único da sua escola contra robôs.",
+                },
+                {
+                  icone: "⚡",
+                  badge: "SETUP EM 2 MIN",
+                  titulo: "Estrutura BNCC pronta automaticamente",
+                  desc: "Informe o turno e quantas turmas há em cada série: o sistema já monta turmas, cargas horárias e vagas docentes para você rodar o horário em segundos.",
+                },
+                {
+                  icone: "✅",
+                  badge: "DECISÃO LIVRE",
+                  titulo: "Aprove o resultado 100% fechado primeiro",
+                  desc: "Teste travas de recreio, janelas zero e diagnóstico de conflitos à vontade. Você só contrata depois, caso a direção aprove o horário gerado.",
+                },
+              ].map((item) => (
                 <div
-                  key={p.codigo}
-                  className={`p-4 rounded-2xl border flex items-center justify-between ${
-                    destacarCard
-                      ? "bg-indigo-600/25 border-amber-400/70 shadow-lg"
-                      : "bg-white/5 border-white/15"
-                  }`}
+                  key={item.titulo}
+                  className="p-4 rounded-2xl bg-white/6 border border-white/15 space-y-1.5"
                 >
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-extrabold text-sm text-white">{p.nome_plano}</span>
-                      {selecionadoSimulador ? (
-                        <span className="text-[10px] font-extrabold bg-emerald-400 text-slate-950 px-2 py-0.5 rounded-full">
-                          SEU PORTE{turmasQuery > 0 ? ` (${turmasQuery} TURMAS)` : ""}
-                        </span>
-                      ) : p.destaque ? (
-                        <span className="text-[10px] font-extrabold bg-amber-400 text-slate-950 px-2 py-0.5 rounded-full">
-                          MAIS ESCOLHIDO
-                        </span>
-                      ) : null}
-                    </div>
-                    <span className="text-xs text-blue-200/75">
-                      Gerações ilimitadas • Cenários A/B/C • PDFs Vetoriais & Excel
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-extrabold text-sm text-white flex items-center gap-1.5">
+                      <span>{item.icone}</span>
+                      <span>{item.titulo}</span>
+                    </span>
+                    <span className="shrink-0 text-[10px] font-extrabold bg-emerald-400/20 text-emerald-300 border border-emerald-400/35 px-2 py-0.5 rounded-full">
+                      {item.badge}
                     </span>
                   </div>
-                  <div className="text-right">
-                    {p.valor_ancora > p.valor_anual && (
-                      <div className="text-xs text-slate-400 line-through">
-                        {formatBRL(p.valor_ancora)}
-                      </div>
-                    )}
-                    <div className="text-lg font-extrabold text-emerald-300">
-                      {formatBRL(p.valor_anual)}
-                      <span className="text-[11px] font-medium text-blue-200">/ano</span>
-                    </div>
-                  </div>
+                  <p className="text-xs text-blue-100/80 leading-relaxed">{item.desc}</p>
                 </div>
-                );
-              })}
+              ))}
             </div>
           </div>
 
-          <div className="text-xs text-blue-200/80 pt-2">
-            Já possui conta no Educa.Melhor?{" "}
+          <div className="text-xs text-blue-200/80 pt-1">
+            Já criou o ambiente da sua escola?{" "}
             <Link to="/login" className="text-emerald-300 font-bold underline">
               Entrar no Portal da Escola →
             </Link>
@@ -333,7 +307,7 @@ export default function CadastroEscolaHorariosPage() {
 
                 <div>
                   <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
-                    {form.origem === "publica" ? "CNPJ da Instituição ou CPF do Responsável *" : "CNPJ da Escola ou CPF *"}
+                    {form.origem === "publica" ? "CNPJ da Instituição ou CPF do Gestor *" : "CNPJ da Escola ou CPF *"}
                   </label>
                   <input
                     type="text"
@@ -343,6 +317,9 @@ export default function CadastroEscolaHorariosPage() {
                     onChange={(e) => setForm({ ...form, cpf_cnpj: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-indigo-600 outline-none"
                   />
+                  <p className="text-[10.5px] text-emerald-700 font-semibold mt-1">
+                    🔒 Proteção anti-robô do ambiente gratuito — zero cobrança gerada.
+                  </p>
                 </div>
 
                 <div>

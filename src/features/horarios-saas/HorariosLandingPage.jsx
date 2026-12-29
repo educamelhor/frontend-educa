@@ -628,14 +628,14 @@ export default function HorariosLandingPage() {
               resolve em 1 clique e já gera o Mosaico Oficial A4 (10 professores/folha).
             </p>
 
-            {/* Seletor Rápido Interativo no Topo (Personalização em 1 Toque no Celular!) */}
+            {/* Seletor Rápido Interativo no Topo (Personalização em 1 Toque no Celular, sem choque de anuidade cheia!) */}
             <div className="p-3.5 rounded-2xl bg-slate-900/90 border border-indigo-400/30 space-y-2.5">
               <div className="flex items-center justify-between gap-2 text-[11px]">
                 <span className="font-extrabold text-indigo-200 uppercase tracking-wider">
-                  🎯 Personalize para o porte da sua escola:
+                  🎯 Simule o porte da sua escola:
                 </span>
                 <span className="font-extrabold text-emerald-300 whitespace-nowrap">
-                  {formatBRL(planoRecomendado?.valor_anual)}/ano
+                  ✓ Teste 100% Grátis
                 </span>
               </div>
               <div className="grid grid-cols-4 gap-1.5">
@@ -673,9 +673,9 @@ export default function HorariosLandingPage() {
                   );
                 })}
               </div>
-              <div className="flex items-center justify-between text-[11px] text-slate-300 pt-0.5">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300 pt-0.5">
                 <span>
-                  Equivale a{" "}
+                  Investimento após aprovar:{" "}
                   <strong className="text-amber-300">
                     {formatBRLDecimais(custoPorTurmaMes)}/turma por mês
                   </strong>
@@ -685,7 +685,7 @@ export default function HorariosLandingPage() {
                   onClick={() =>
                     setNaturezaSimulada((prev) => (prev === "particular" ? "publica" : "particular"))
                   }
-                  className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-white/10 text-blue-200 border border-white/15 cursor-pointer"
+                  className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-white/10 text-blue-200 border border-white/15 cursor-pointer shrink-0"
                 >
                   {naturezaSimulada === "publica" ? "🏛️ Rede Pública (trocar)" : "🏫 Particular (trocar)"}
                 </button>
@@ -1500,6 +1500,31 @@ export default function HorariosLandingPage() {
               Licença anual completa (365 dias) com <strong>gerações ilimitadas</strong>, substituição docente o ano inteiro,
               cenários A/B/C e todos os relatórios A4 + Excel liberados.
             </p>
+          </div>
+
+          {/* Faixa de Ancoragem Real de Mercado (Educa quem nunca pediu orçamento em sistemas .exe tradicionais) */}
+          <div className="max-w-4xl mx-auto p-5 sm:p-6 rounded-3xl bg-gradient-to-r from-amber-500/12 via-indigo-950/70 to-emerald-500/12 border border-amber-400/35 shadow-xl">
+            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+              <div className="space-y-1.5">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
+                  📊 Comparativo Real de Mercado (Safra 2027)
+                </div>
+                <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
+                  Softwares tradicionais de horário instalados no Windows (<code className="text-amber-200 font-bold">.exe</code>) operam com preço fechado sob orçamento telefônico cobrando entre{" "}
+                  <strong className="text-rose-300 line-through">R$ 3.200,00 e R$ 4.500,00/ano</strong> para uma escola de ~40 turmas. No{" "}
+                  <strong className="text-white">Educa Horários</strong>, você testa grátis sem compromisso e economiza{" "}
+                  <strong className="text-emerald-300">mais de 60%</strong> com tabela pública transparente, Proposta Oficial A4 e Nota Fiscal.
+                </p>
+              </div>
+              <div className="shrink-0 px-4 py-2.5 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 text-center self-stretch md:self-center flex flex-col justify-center">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-200">
+                  Economia Real
+                </span>
+                <span className="text-lg sm:text-xl font-black text-emerald-300">
+                  Até -62% / ano
+                </span>
+              </div>
+            </div>
           </div>
 
           {/* Calculadora Interativa de Porte da Escola */}

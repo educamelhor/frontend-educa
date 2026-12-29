@@ -109,6 +109,15 @@ export default function PlataformaFaturamentoHorariosTab() {
   const [badgeEdit, setBadgeEdit] = useState("");
   const [salvando, setSalvando] = useState(false);
   const [verFeedFunil, setVerFeedFunil] = useState(false);
+  const [mostrarGeradorVip, setMostrarGeradorVip] = useState(false);
+  const [vipForm, setVipForm] = useState({
+    escola: "",
+    gestor: "",
+    turmas: 24,
+    origem: "particular",
+    telefone: "",
+    roteiro: "particular_diretor",
+  });
 
   const notificar = useCallback((texto, tipo = "ok") => {
     setMsg({ tipo, texto });
@@ -353,6 +362,52 @@ export default function PlataformaFaturamentoHorariosTab() {
     });
   }, [todasEscolas, filtroRadar, busca]);
 
+  const linkVipGerado = useMemo(() => {
+    const params = new URLSearchParams();
+    if (String(vipForm.escola || "").trim()) params.set("escola", String(vipForm.escola).trim());
+    if (String(vipForm.gestor || "").trim()) params.set("gestor", String(vipForm.gestor).trim());
+    const t = Math.max(4, Math.min(200, Number(vipForm.turmas || 24)));
+    params.set("turmas", String(t));
+    params.set("origem", vipForm.origem === "publica" ? "publica" : "particular");
+    params.set("utm_source", "whatsapp_vip");
+    return `https://sistemaeducamelhor.com.br/horarios?${params.toString()}`;
+  }, [vipForm]);
+
+  const textoOutboundGerado = useMemo(() => {
+    const nomeGestor = String(vipForm.gestor || "").trim().split(/\s+/)[0];
+    const saudacao = nomeGestor ? `Olá, ${nomeGestor}! Tudo bem?` : "Olá! Tudo bem?";
+    const escTxt = String(vipForm.escola || "").trim();
+    const flex = flexaoGeneroEscola(escTxt);
+    const refEscola = escTxt ? `${flex.de} ${flex.nome}` : "da sua escola";
+    const t = Math.max(4, Math.min(200, Number(vipForm.turmas || 24)));
+
+    if (vipForm.roteiro === "particular_coordenador") {
+      return (
+        `${saudacao} Sei que janeiro é o mês mais tenso para fechar a grade horária sem janelas e sem choques de professores.\n\n` +
+        `Preparamos uma simulação 100% Web do Educa Horários configurada para o porte ${refEscola} (~${t} turmas): você monta e testa a grade de 2027 em 2 minutos direto no navegador (até sem CPF docente), sem instalar nada no Windows e sem compromisso financeiro.\n\n` +
+        `Veja o vídeo de 2 min e teste gratuitamente aqui:\n${linkVipGerado}`
+      );
+    }
+    if (vipForm.roteiro === "publica_institucional") {
+      return (
+        `${saudacao} Compartilhando uma plataforma 100% Web desenvolvida aqui em Brasília que está ajudando gestores e coordenadores a fechar 100% do horário de 2027 em poucos minutos, zerando janelas e já gerando o Mosaico A4 (10 professores/folha), Quadro Mural e Excel colorido.\n\n` +
+        `Deixei o ambiente gratuito pré-ajustado para o porte ${refEscola} (~${t} turmas), caso a coordenação queira testar sem instalar nada no Windows:\n${linkVipGerado}`
+      );
+    }
+    if (vipForm.roteiro === "followup_48h") {
+      return (
+        `${saudacao} Passando rápido para saber se vocês já começaram a fechar o horário de 2027 ${refEscola}.\n\n` +
+        `Se quiserem fazer um teste real de 5 minutos com as restrições dos professores de vocês (sem nenhum compromisso), o ambiente gratuito já está pronto neste link:\n${linkVipGerado}`
+      );
+    }
+    // default: particular_diretor
+    return (
+      `${saudacao} Aqui é da equipe do Educa Horários em Brasília/DF.\n\n` +
+      `Enquanto os programas antigos instalados no Windows travam em 96% e cobram mais de R$ 3.500/ano, criamos uma plataforma 100% Web que fecha 100% da grade em segundos, elimina janelas docentes e entrega Mosaico A4 (10 por folha) + Excel colorido por menos de um terço desse custo.\n\n` +
+      `Preparei uma vitrine e ambiente gratuito de teste para o porte ${refEscola} (~${t} turmas) — assista ao vídeo de 2 min:\n${linkVipGerado}`
+    );
+  }, [vipForm, linkVipGerado]);
+
   if (loading) {
     return (
       <div className="p-8 text-center text-slate-500 font-semibold">
@@ -419,7 +474,18 @@ export default function PlataformaFaturamentoHorariosTab() {
             Monitore em tempo real quem abriu o link <strong>/horarios</strong>, quem iniciou teste grátis, quem já rodou o gerador e quem pagou via PIX.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setMostrarGeradorVip((v) => !v)}
+            className={`px-3.5 py-2.5 rounded-xl border text-xs font-extrabold shadow-sm cursor-pointer transition ${
+              mostrarGeradorVip
+                ? "bg-amber-400 text-slate-950 border-amber-500"
+                : "bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700"
+            }`}
+          >
+            🎯 {mostrarGeradorVip ? "Fechar Gerador VIP" : "Gerar Convite VIP (Prospecção DF)"}
+          </button>
           <button
             type="button"
             onClick={carregar}
@@ -436,6 +502,151 @@ export default function PlataformaFaturamentoHorariosTab() {
           </button>
         </div>
       </div>
+
+      {/* Gerador 1-Clique de Convites VIP & Scripts Outbound Brasília/DF */}
+      {mostrarGeradorVip && (
+        <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white p-5 rounded-2xl border border-amber-400/40 shadow-lg space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
+                🎯 Máquina de Prospecção Ativa Brasília/DF • Links VIP Rastreados
+              </span>
+              <h3 className="text-sm sm:text-base font-extrabold text-white">
+                Gere o link personalizado da escola-alvo e monitore na hora quando o diretor abrir ou assistir ao vídeo
+              </h3>
+            </div>
+          </div>
+
+          <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+            <div className="lg:col-span-2">
+              <label className="block text-[10px] font-bold uppercase text-slate-300 mb-1">
+                Nome da Escola Alvo
+              </label>
+              <input
+                type="text"
+                placeholder="Ex: Colégio Biângulo / Colégio Visão"
+                value={vipForm.escola}
+                onChange={(e) => setVipForm({ ...vipForm, escola: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white text-xs outline-none focus:border-amber-400"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-slate-300 mb-1">
+                Nome do Gestor (Opcional)
+              </label>
+              <input
+                type="text"
+                placeholder="Ex: Carlos / Profa. Ana"
+                value={vipForm.gestor}
+                onChange={(e) => setVipForm({ ...vipForm, gestor: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white text-xs outline-none focus:border-amber-400"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-slate-300 mb-1">
+                Turmas Estimadas &amp; Rede
+              </label>
+              <div className="flex gap-1.5">
+                <CleanIntInput
+                  min={4}
+                  max={200}
+                  fallback={24}
+                  value={vipForm.turmas}
+                  onChange={(val) => setVipForm({ ...vipForm, turmas: val })}
+                  className="w-20 px-2.5 py-2 rounded-xl bg-slate-950 border border-white/15 text-white text-xs text-center font-bold outline-none focus:border-amber-400"
+                />
+                <select
+                  value={vipForm.origem}
+                  onChange={(e) =>
+                    setVipForm({
+                      ...vipForm,
+                      origem: e.target.value,
+                      roteiro:
+                        e.target.value === "publica" ? "publica_institucional" : "particular_diretor",
+                    })
+                  }
+                  className="flex-1 px-2 py-2 rounded-xl bg-slate-950 border border-white/15 text-white text-xs font-bold outline-none focus:border-amber-400"
+                >
+                  <option value="particular">Particular</option>
+                  <option value="publica">Pública</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-slate-300 mb-1">
+                WhatsApp Alvo (Opcional)
+              </label>
+              <input
+                type="text"
+                placeholder="(61) 99999-0000"
+                value={vipForm.telefone}
+                onChange={(e) => setVipForm({ ...vipForm, telefone: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-white text-xs outline-none focus:border-amber-400"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {[
+              { id: "particular_diretor", rot: "1. Particular (Diretor / Mantenedor)" },
+              { id: "particular_coordenador", rot: "2. Coordenador Pedagógico (Quem monta)" },
+              { id: "publica_institucional", rot: "3. Rede Pública DF (Institucional Blindado)" },
+              { id: "followup_48h", rot: "4. Follow-up Rápido (48h)" },
+            ].map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => setVipForm({ ...vipForm, roteiro: r.id })}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold border cursor-pointer transition ${
+                  vipForm.roteiro === r.id
+                    ? "bg-amber-400 text-slate-950 border-amber-300"
+                    : "bg-white/5 text-slate-300 border-white/15 hover:bg-white/10"
+                }`}
+              >
+                {r.rot}
+              </button>
+            ))}
+          </div>
+
+          <div className="bg-slate-950/90 border border-white/10 rounded-xl p-3 space-y-2">
+            <div className="text-[11px] font-mono text-emerald-300 break-all">
+              {linkVipGerado}
+            </div>
+            <pre className="text-xs text-slate-200 whitespace-pre-wrap font-sans leading-relaxed border-t border-white/10 pt-2">
+              {textoOutboundGerado}
+            </pre>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => copiarTexto(linkVipGerado, "Link VIP copiado")}
+              className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white text-xs font-extrabold cursor-pointer"
+            >
+              🔗 Copiar Só o Link VIP
+            </button>
+            <button
+              type="button"
+              onClick={() => copiarTexto(textoOutboundGerado, "Mensagem completa copiada")}
+              className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold shadow cursor-pointer"
+            >
+              📋 Copiar Mensagem + Link VIP
+            </button>
+            {normalizarTelefoneE164BR(vipForm.telefone) && (
+              <a
+                href={`https://wa.me/${normalizarTelefoneE164BR(vipForm.telefone)}?text=${encodeURIComponent(
+                  textoOutboundGerado
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2 rounded-xl bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 text-xs font-extrabold shadow"
+              >
+                💬 Abrir Conversa no WhatsApp
+              </a>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Telemetria em Tempo Real de Acessos ao Link /horarios */}
       <div className="bg-slate-900 text-white p-4 rounded-2xl border border-slate-800 shadow-sm space-y-3">

@@ -19,7 +19,6 @@ import React, { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
-import * as XLSX from "xlsx";
 import api from "../../../services/api";
 import { resolverVigenciaFrontend } from "./BadgeVigenciaHorario";
 import {
@@ -82,6 +81,87 @@ function corPorChave(idNum, colorido = true) {
   }
   const idx = Math.abs(Number(idNum) || 0) % PALETA_PRINT.length;
   return PALETA_PRINT[idx];
+}
+
+/**
+ * Paleta executiva ARGB para exportação Excel (.xlsx) alinhada à vitrine oficial.
+ */
+function corExcelDisciplina(dSigla, discId, colorido = true) {
+  if (!colorido) {
+    return {
+      bgArgb: "FFFFFFFF",
+      textArgb: "FF0F172A",
+      subTextArgb: "FF334155",
+      borderArgb: "FF94A3B8",
+    };
+  }
+
+  const sig = sansAccent(String(dSigla || ""))
+    .toUpperCase()
+    .replace(/[^A-Z0-9.]/g, "");
+  const sigLimpa = sig.replace(/\./g, "");
+
+  if (["PORT", "POR", "LP", "RED", "LPORT"].includes(sigLimpa)) {
+    return { bgArgb: "FFDBEAFE", textArgb: "FF1E40AF", subTextArgb: "FF334155", borderArgb: "FFCBD5E1" };
+  }
+  if (["MAT", "MATE"].includes(sigLimpa)) {
+    return { bgArgb: "FFFCE7F3", textArgb: "FF9D174D", subTextArgb: "FF334155", borderArgb: "FFCBD5E1" };
+  }
+  if (["CIEN", "CIE", "CIN", "BIO", "BIOL", "FIS", "FISI", "QUI", "QUIM"].includes(sigLimpa)) {
+    return { bgArgb: "FFE0E7FF", textArgb: "FF3730A3", subTextArgb: "FF334155", borderArgb: "FFCBD5E1" };
+  }
+  if (["HIST", "HIS", "FIL", "FILO", "SOC", "SOCI"].includes(sigLimpa)) {
+    return { bgArgb: "FFFEF3C7", textArgb: "FF92400E", subTextArgb: "FF334155", borderArgb: "FFCBD5E1" };
+  }
+  if (["GEO", "GEOG"].includes(sigLimpa)) {
+    return { bgArgb: "FFD1FAE5", textArgb: "FF065F46", subTextArgb: "FF334155", borderArgb: "FFCBD5E1" };
+  }
+  if (["ING", "INGL", "ESP", "ESPA", "LEM"].includes(sigLimpa)) {
+    return { bgArgb: "FFE0F2FE", textArgb: "FF0369A1", subTextArgb: "FF334155", borderArgb: "FFCBD5E1" };
+  }
+  if (["ART", "ARTE"].includes(sigLimpa)) {
+    return { bgArgb: "FFFEE2E2", textArgb: "FF991B1B", subTextArgb: "FF334155", borderArgb: "FFCBD5E1" };
+  }
+  if (sig === "ED.F" || ["EDF", "EF", "EDFIS"].includes(sigLimpa)) {
+    return { bgArgb: "FFF3E8FF", textArgb: "FF6B21A8", subTextArgb: "FF334155", borderArgb: "FFCBD5E1" };
+  }
+  if (["PD", "PD1", "PD2", "PD3", "PV", "PL", "PM", "PI", "PCA", "PEE", "PEE1", "PEE2"].includes(sigLimpa)) {
+    return { bgArgb: "FFECFDF5", textArgb: "FF047857", subTextArgb: "FF334155", borderArgb: "FFCBD5E1" };
+  }
+
+  const fb = PALETA_PRINT[Math.abs(Number(discId) || 0) % PALETA_PRINT.length];
+  return {
+    bgArgb: `FF${fb.bg.replace("#", "").toUpperCase()}`,
+    textArgb: `FF${fb.text.replace("#", "").toUpperCase()}`,
+    subTextArgb: "FF475569",
+    borderArgb: "FFCBD5E1",
+  };
+}
+
+/**
+ * Compacta o nome do docente para caber sem truncamento horizontal em colunas de 14.5 caracteres
+ * na 2ª linha do Quadro Geral Mural (ex.: "PROF_PORT_VES_1" -> "PROF_PORT_1"; "MARIA DA SILVA" -> "MARIA S.").
+ */
+function nomeDocenteCurtoExcel(nomeRaw, maxChars = 14) {
+  const s = String(nomeRaw || "").trim();
+  if (!s) return "";
+  if (/^PROF[_\s-]/i.test(s)) {
+    const semTurno = s
+      .toUpperCase()
+      .replace(/\s+/g, "_")
+      .replace(/_(MATUTINO|VESPERTINO|NOTURNO|INTEGRAL|MAT|VESP|VES|NOT|INT)(?=_|$)/g, "");
+    if (semTurno.length <= maxChars) return semTurno;
+    const partesVaga = semTurno.split("_").filter(Boolean);
+    if (partesVaga.length >= 3) {
+      const meio = partesVaga[1].slice(0, 4);
+      const fim = partesVaga[partesVaga.length - 1];
+      const curto = `${partesVaga[0]}_${meio}_${fim}`;
+      if (curto.length <= maxChars) return curto;
+    }
+    return semTurno.slice(0, maxChars);
+  }
+  const civil = primeiroNomeProf(s);
+  return civil.length <= maxChars ? civil : civil.slice(0, maxChars);
 }
 
 function sansAccent(s) {
@@ -2221,6 +2301,7 @@ export default function ExportarHorarioModal({
   const [temaCores, setTemaCores] = useState("colorido");           // "colorido" | "pb_laser"
   const [apenasComAulas, setApenasComAulas] = useState(true);
   const [bloqueioTrialStandalone, setBloqueioTrialStandalone] = useState(false);
+  const [exportandoXlsx, setExportandoXlsx] = useState(false);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -2287,235 +2368,922 @@ export default function ExportarHorarioModal({
     return Math.max(1, Math.ceil(targetProfIds.length / densidadeProfEfetiva));
   })();
 
-  function handleExportarExcelXlsx() {
-    if (bloqueioTrialStandalone) {
+  async function handleExportarExcelXlsx() {
+    if (bloqueioTrialStandalone || isTrialStandaloneRestrito(config, !bloqueioTrialStandalone)) {
       onFechar?.();
       navigate("/horarios/assinatura");
       return;
     }
-    const wb = XLSX.utils.book_new();
-    const dadosEscola = obterDadosEscola(config);
-    const dataEmissao = new Date().toLocaleDateString("pt-BR");
-    const turnoUpper = String(turno).toUpperCase();
+    if (exportandoXlsx) return;
 
-    const resolverNomeDisc = (discId) => {
-      if (!discId) return "";
-      return extrairNomeDisciplina(
-        nomesDisciplinas?.[discId] ?? nomesDisciplinas?.[String(discId)],
-        String(discId)
-      );
-    };
+    setExportandoXlsx(true);
+    try {
+      const [excelMod, fileSaverMod] = await Promise.all([
+        import("exceljs/dist/exceljs.min.js"),
+        import("file-saver"),
+      ]);
+      const ExcelJS = excelMod.default || excelMod;
+      const saveAs =
+        fileSaverMod.saveAs || fileSaverMod.default?.saveAs || fileSaverMod.default;
 
-    // ════════════════════════════════════════════════════════════════════════
-    // ABA 1: QUADRO GERAL MURAL (Matriz Panorâmica Turmas × Dias/Aulas)
-    // ════════════════════════════════════════════════════════════════════════
-    const totalColsMural = 1 + diasSemana.length * periodosPorDia;
-    const muralRows = [
-      [`${dadosEscola.tituloHeader} — QUADRO GERAL PANORÂMICO (${turnoUpper} · ${temporal.vigenciaLabel})`],
-      [`Emitido em ${dataEmissao} · ${turmasOrdenadas.length} Turma(s) · ${professoresOrdenados.length} Docente(s)`],
-      [],
-    ];
-    const muralHeaderDias = ["TURMA"];
-    const muralHeaderAulas = ["TURMA"];
-    const muralMerges = [
-      { s: { r: 0, c: 0 }, e: { r: 0, c: Math.max(1, totalColsMural - 1) } },
-      { s: { r: 1, c: 0 }, e: { r: 1, c: Math.max(1, totalColsMural - 1) } },
-      { s: { r: 3, c: 0 }, e: { r: 4, c: 0 } },
-    ];
+      const wb = new ExcelJS.Workbook();
+      wb.creator = "Educa.Melhor — Gestão Inteligente de Horários";
+      wb.created = new Date();
+      wb.modified = new Date();
 
-    let colCursor = 1;
-    for (const dia of diasSemana) {
-      const diaLbl = (DIAS_LABEL[dia] || `DIA ${dia}`).toUpperCase();
-      muralMerges.push({
-        s: { r: 3, c: colCursor },
-        e: { r: 3, c: colCursor + periodosPorDia - 1 },
+      const dadosEscola = obterDadosEscola(config);
+      const dataEmissao = new Date().toLocaleDateString("pt-BR");
+      const turnoUpper = String(turno).toUpperCase();
+
+      const resolverNomeDisc = (discId) => {
+        if (!discId) return "";
+        return extrairNomeDisciplina(
+          nomesDisciplinas?.[discId] ?? nomesDisciplinas?.[String(discId)],
+          String(discId)
+        );
+      };
+
+      let totalAulasAlocadasTurno = 0;
+      for (const tId of turmasOrdenadas) {
+        for (const dia of diasSemana) {
+          for (let per = 1; per <= periodosPorDia; per++) {
+            if (resultado?.grade_por_turma?.[tId]?.[dia]?.[per]?.disciplina_id) {
+              totalAulasAlocadasTurno++;
+            }
+          }
+        }
+      }
+
+      const thinSlate = {
+        style: "thin",
+        color: { argb: isColorido ? "FFCBD5E1" : "FF94A3B8" },
+      };
+      const thinLight = {
+        style: "thin",
+        color: { argb: isColorido ? "FFE2E8F0" : "FFCBD5E1" },
+      };
+      const mediumDaySep = {
+        style: "medium",
+        color: { argb: "FF94A3B8" },
+      };
+      const mediumHeaderSep = {
+        style: "medium",
+        color: { argb: "FF475569" },
+      };
+
+      const solidFill = (argb) => ({
+        type: "pattern",
+        pattern: "solid",
+        fgColor: { argb },
       });
-      for (let per = 1; per <= periodosPorDia; per++) {
-        muralHeaderDias.push(per === 1 ? diaLbl : "");
-        const pInfo = temporal.periodos[per - 1];
-        muralHeaderAulas.push(pInfo?.inicio ? `${per}ª (${pInfo.inicio})` : `${per}ª Aula`);
-      }
-      colCursor += periodosPorDia;
-    }
-    muralRows.push(muralHeaderDias, muralHeaderAulas);
 
-    for (const tId of turmasOrdenadas) {
-      const tNome = String(nomesTurmas[tId] || `Turma ${tId}`);
-      const linha = [tNome];
+      // ════════════════════════════════════════════════════════════════════════
+      // ABA 1: QUADRO_GERAL_MURAL (Verde Esmeralda FF107C41)
+      // ════════════════════════════════════════════════════════════════════════
+      const wsMural = wb.addWorksheet("Quadro_Geral_Mural", {
+        properties: { tabColor: { argb: "FF107C41" } },
+        views: [{ state: "frozen", xSplit: 1, ySplit: 4 }],
+        pageSetup: {
+          orientation: "landscape",
+          paperSize: 9,
+          fitToPage: true,
+          fitToWidth: 1,
+          fitToHeight: 1,
+        },
+      });
+
+      const totalColsMural = Math.max(2, 1 + diasSemana.length * periodosPorDia);
+      wsMural.columns = [
+        { width: 16 },
+        ...Array.from({ length: totalColsMural - 1 }, () => ({ width: 14.5 })),
+      ];
+
+      // Linha 1 — Faixa Institucional Superior
+      const rMural1 = wsMural.getRow(1);
+      rMural1.height = 28;
+      rMural1.getCell(1).value = `  ${dadosEscola.tituloHeader} — QUADRO GERAL EDITÁVEL (TURNO ${turnoUpper} • ${temporal.vigenciaLabel})`;
+      wsMural.mergeCells(1, 1, 1, totalColsMural);
+      for (let c = 1; c <= totalColsMural; c++) {
+        const cell = rMural1.getCell(c);
+        cell.fill = solidFill(isColorido ? "FFF0FDF4" : "FFFFFFFF");
+        cell.font = {
+          name: "Segoe UI",
+          size: 13,
+          bold: true,
+          color: { argb: "FF0F172A" },
+        };
+        cell.alignment = { vertical: "middle", horizontal: "left" };
+      }
+
+      // Linha 2 — Subtítulo de Métricas
+      const rMural2 = wsMural.getRow(2);
+      rMural2.height = 20;
+      rMural2.getCell(1).value = `  ${totalAulasAlocadasTurno} Aulas Alocadas • ${turmasOrdenadas.length} Turma(s) • ${professoresOrdenados.length} Professor(es) • Emitido em ${dataEmissao} • Células formatadas com cores e bordas`;
+      wsMural.mergeCells(2, 1, 2, totalColsMural);
+      for (let c = 1; c <= totalColsMural; c++) {
+        const cell = rMural2.getCell(c);
+        cell.fill = solidFill(isColorido ? "FFF0FDF4" : "FFFFFFFF");
+        cell.font = {
+          name: "Segoe UI",
+          size: 9.5,
+          bold: false,
+          color: { argb: "FF475569" },
+        };
+        cell.alignment = { vertical: "middle", horizontal: "left" };
+        cell.border = {
+          bottom: {
+            style: "thin",
+            color: { argb: isColorido ? "FF107C41" : "FF64748B" },
+          },
+        };
+      }
+
+      // Linhas 3 e 4 — Cabeçalho Duplo Escuro (Agrupador de Dias + Colunas de Aulas)
+      const rMural3 = wsMural.getRow(3);
+      const rMural4 = wsMural.getRow(4);
+      rMural3.height = 22;
+      rMural4.height = temporal.possuiHorariosReais ? 27 : 25;
+
+      rMural3.getCell(1).value = "TURMA";
+      wsMural.mergeCells(3, 1, 4, 1);
+      for (const rHdr of [rMural3, rMural4]) {
+        const cTurmaHdr = rHdr.getCell(1);
+        cTurmaHdr.fill = solidFill(isColorido ? "FF0F172A" : "FFE2E8F0");
+        cTurmaHdr.font = {
+          name: "Segoe UI",
+          size: 9.5,
+          bold: true,
+          color: { argb: isColorido ? "FFFFFFFF" : "FF0F172A" },
+        };
+        cTurmaHdr.alignment = { vertical: "middle", horizontal: "center" };
+        cTurmaHdr.border = {
+          top: { style: "thin", color: { argb: "FF334155" } },
+          bottom: { style: "thin", color: { argb: "FF334155" } },
+          left: { style: "thin", color: { argb: "FF334155" } },
+          right: mediumHeaderSep,
+        };
+      }
+
+      let colIdxMural = 2;
       for (const dia of diasSemana) {
-        for (let per = 1; per <= periodosPorDia; per++) {
-          const cell = resultado?.grade_por_turma?.[tId]?.[dia]?.[per];
-          if (cell?.disciplina_id) {
-            const dSigla = siglaSlotDisciplina(cell, nomesDisciplinas, siglasDisciplinas);
-            const pNome = cell?.professor_id
-              ? primeiroNomeProf(nomesProfessores[cell.professor_id] || cell.professor_id)
-              : "";
-            linha.push(pNome ? `${dSigla} (${pNome})` : dSigla);
-          } else {
-            linha.push("—");
-          }
+        const diaLbl = (DIAS_LABEL[dia] || `DIA ${dia}`).toUpperCase();
+        const diaCurto = DIAS_UPPER[dia] || String(DIAS_CURTO[dia] || dia).toUpperCase();
+        const colStart = colIdxMural;
+        const colEnd = colStart + periodosPorDia - 1;
+
+        rMural3.getCell(colStart).value = diaLbl;
+        if (colEnd > colStart) {
+          wsMural.mergeCells(3, colStart, 3, colEnd);
         }
+
+        for (let per = 1; per <= periodosPorDia; per++) {
+          const cCol = colStart + per - 1;
+          const isFimDia = per === periodosPorDia;
+
+          const cDiaTop = rMural3.getCell(cCol);
+          cDiaTop.fill = solidFill(isColorido ? "FF1E293B" : "FFE2E8F0");
+          cDiaTop.font = {
+            name: "Segoe UI",
+            size: 9.5,
+            bold: true,
+            color: { argb: isColorido ? "FFFFFFFF" : "FF0F172A" },
+          };
+          cDiaTop.alignment = { vertical: "middle", horizontal: "center" };
+          cDiaTop.border = {
+            top: { style: "thin", color: { argb: "FF334155" } },
+            bottom: { style: "thin", color: { argb: "FF334155" } },
+            left: { style: "thin", color: { argb: "FF334155" } },
+            right: isFimDia ? mediumHeaderSep : { style: "thin", color: { argb: "FF334155" } },
+          };
+
+          const pInfo = temporal.periodos[per - 1];
+          const rotuloCol =
+            temporal.possuiHorariosReais && pInfo?.inicio
+              ? `${diaCurto} ${per}ª\n${pInfo.inicio}`
+              : `${diaCurto} ${per}ª`;
+
+          const cPerHdr = rMural4.getCell(cCol);
+          cPerHdr.value = rotuloCol;
+          cPerHdr.fill = solidFill(isColorido ? "FF0F172A" : "FFF1F5F9");
+          cPerHdr.font = {
+            name: "Segoe UI",
+            size: 9.5,
+            bold: true,
+            color: { argb: isColorido ? "FFFFFFFF" : "FF0F172A" },
+          };
+          cPerHdr.alignment = {
+            vertical: "middle",
+            horizontal: "center",
+            wrapText: true,
+          };
+          cPerHdr.border = {
+            top: { style: "thin", color: { argb: "FF334155" } },
+            bottom: { style: "thin", color: { argb: "FF334155" } },
+            left: { style: "thin", color: { argb: "FF334155" } },
+            right: isFimDia ? mediumHeaderSep : { style: "thin", color: { argb: "FF334155" } },
+          };
+        }
+        colIdxMural = colEnd + 1;
       }
-      muralRows.push(linha);
-    }
 
-    const wsMural = XLSX.utils.aoa_to_sheet(muralRows);
-    wsMural["!merges"] = muralMerges;
-    wsMural["!cols"] = [
-      { wch: 15 },
-      ...Array.from({ length: diasSemana.length * periodosPorDia }, () => ({ wch: 18 })),
-    ];
-    XLSX.utils.book_append_sheet(wb, wsMural, "Quadro_Geral_Mural");
+      // Linhas 5+ — Turmas × Aulas em 2 linhas (RichText sem truncamento)
+      let rowCursorMural = 5;
+      for (const tId of turmasOrdenadas) {
+        const tNome = String(nomesTurmas[tId] || `Turma ${tId}`);
+        const row = wsMural.getRow(rowCursorMural);
+        row.height = 34;
 
-    // ════════════════════════════════════════════════════════════════════════
-    // ABA 2: GRADES VISUAIS POR TURMA (Blocos Seg–Sex prontos p/ Secretaria)
-    // ════════════════════════════════════════════════════════════════════════
-    const colsGrade5Dias = [
-      { wch: 19 },
-      ...diasSemana.map(() => ({ wch: 27 })),
-    ];
-    const headerDiasGrade = [
-      "AULA / HORÁRIO",
-      ...diasSemana.map((d) => (DIAS_LABEL[d] || `Dia ${d}`).toUpperCase()),
-    ];
-    const rowsGradesTurmas = [
-      [`${dadosEscola.tituloHeader} — CADERNO DE HORÁRIOS POR TURMA (${turnoUpper} · ${temporal.vigenciaLabel})`],
-      [],
-    ];
-    const mergesTurmas = [
-      { s: { r: 0, c: 0 }, e: { r: 0, c: diasSemana.length } },
-    ];
+        const cNomeTurma = row.getCell(1);
+        cNomeTurma.value = tNome;
+        cNomeTurma.fill = solidFill("FFF8FAFC");
+        cNomeTurma.font = {
+          name: "Segoe UI",
+          size: 10,
+          bold: true,
+          color: { argb: "FF0F172A" },
+        };
+        cNomeTurma.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
+        cNomeTurma.border = {
+          top: thinSlate,
+          bottom: thinSlate,
+          left: thinSlate,
+          right: mediumDaySep,
+        };
 
-    for (const tId of turmasOrdenadas) {
-      const tNome = String(nomesTurmas[tId] || `Turma ${tId}`);
-      const rTitulo = rowsGradesTurmas.length;
-      rowsGradesTurmas.push([`TURMA: ${tNome} — TURNO ${turnoUpper}`]);
-      mergesTurmas.push({ s: { r: rTitulo, c: 0 }, e: { r: rTitulo, c: diasSemana.length } });
-      rowsGradesTurmas.push(headerDiasGrade);
-
-      for (let per = 1; per <= periodosPorDia; per++) {
-        const pInfo = temporal.periodos[per - 1];
-        const rotAula = pInfo?.inicio && pInfo?.fim ? `${per}ª Aula (${pInfo.inicio}–${pInfo.fim})` : `${per}ª Aula`;
-        const linha = [rotAula];
+        let cCursor = 2;
         for (const dia of diasSemana) {
-          const cell = resultado?.grade_por_turma?.[tId]?.[dia]?.[per];
-          if (cell?.disciplina_id) {
-            const dNome = resolverNomeDisc(cell.disciplina_id);
-            const pNome = cell?.professor_id ? String(nomesProfessores[cell.professor_id] || "") : "";
-            linha.push(pNome ? `${dNome} — ${pNome}` : dNome);
-          } else {
-            linha.push("—");
+          for (let per = 1; per <= periodosPorDia; per++) {
+            const isFimDia = per === periodosPorDia;
+            const slot = resultado?.grade_por_turma?.[tId]?.[dia]?.[per];
+            const xlCell = row.getCell(cCursor);
+
+            if (slot?.disciplina_id) {
+              const dSigla = siglaSlotDisciplina(slot, nomesDisciplinas, siglasDisciplinas);
+              const cor = corExcelDisciplina(dSigla, slot.disciplina_id, isColorido);
+              const nomeCurto = slot?.professor_id
+                ? nomeDocenteCurtoExcel(
+                    nomesProfessores[slot.professor_id] || slot.professor_id,
+                    14
+                  )
+                : "";
+
+              xlCell.fill = solidFill(cor.bgArgb);
+              xlCell.value = nomeCurto
+                ? {
+                    richText: [
+                      {
+                        text: `${dSigla}\n`,
+                        font: {
+                          name: "Segoe UI",
+                          size: 10,
+                          bold: true,
+                          color: { argb: cor.textArgb },
+                        },
+                      },
+                      {
+                        text: nomeCurto,
+                        font: {
+                          name: "Segoe UI",
+                          size: 8.5,
+                          bold: false,
+                          color: { argb: "FF475569" },
+                        },
+                      },
+                    ],
+                  }
+                : {
+                    richText: [
+                      {
+                        text: dSigla,
+                        font: {
+                          name: "Segoe UI",
+                          size: 10,
+                          bold: true,
+                          color: { argb: cor.textArgb },
+                        },
+                      },
+                    ],
+                  };
+            } else {
+              xlCell.value = "—";
+              xlCell.fill = solidFill("FFFFFFFF");
+              xlCell.font = {
+                name: "Segoe UI",
+                size: 9.5,
+                bold: false,
+                color: { argb: "FF94A3B8" },
+              };
+            }
+
+            xlCell.alignment = {
+              vertical: "middle",
+              horizontal: "center",
+              wrapText: true,
+            };
+            xlCell.border = {
+              top: thinSlate,
+              bottom: thinSlate,
+              left: thinSlate,
+              right: isFimDia ? mediumDaySep : thinSlate,
+            };
+            cCursor++;
           }
         }
-        rowsGradesTurmas.push(linha);
-
-        if (temporal.intervaloApos > 0 && per === temporal.intervaloApos && per < periodosPorDia) {
-          const rInt = rowsGradesTurmas.length;
-          rowsGradesTurmas.push([temporal.labelIntervalo]);
-          mergesTurmas.push({ s: { r: rInt, c: 0 }, e: { r: rInt, c: diasSemana.length } });
-        }
+        rowCursorMural++;
       }
-      rowsGradesTurmas.push([]);
-    }
-    const wsGradesTurmas = XLSX.utils.aoa_to_sheet(rowsGradesTurmas);
-    wsGradesTurmas["!merges"] = mergesTurmas;
-    wsGradesTurmas["!cols"] = colsGrade5Dias;
-    XLSX.utils.book_append_sheet(wb, wsGradesTurmas, "Grades_Por_Turma");
 
-    // ════════════════════════════════════════════════════════════════════════
-    // ABA 3: AGENDAS VISUAIS POR PROFESSOR (Blocos Seg–Sex + Total Semanal)
-    // ════════════════════════════════════════════════════════════════════════
-    const rowsProfs = [
-      [`${dadosEscola.tituloHeader} — AGENDAS INDIVIDUAIS DOCENTES (${turnoUpper} · ${temporal.vigenciaLabel})`],
-      [],
-    ];
-    const mergesProfs = [
-      { s: { r: 0, c: 0 }, e: { r: 0, c: diasSemana.length } },
-    ];
+      // ════════════════════════════════════════════════════════════════════════
+      // ABA 2: GRADES_POR_TURMA (Azul Royal FF2563EB)
+      // ════════════════════════════════════════════════════════════════════════
+      const totalColsGrade = Math.max(2, 1 + diasSemana.length);
+      const wsTurmas = wb.addWorksheet("Grades_Por_Turma", {
+        properties: { tabColor: { argb: "FF2563EB" } },
+        pageSetup: {
+          orientation: "landscape",
+          paperSize: 9,
+          fitToPage: true,
+          fitToWidth: 1,
+          fitToHeight: 0,
+        },
+      });
+      wsTurmas.columns = [
+        { width: 20 },
+        ...diasSemana.map(() => ({ width: 26 })),
+      ];
 
-    for (const pId of professoresOrdenados) {
-      let totalAulasDocente = 0;
-      for (const dia of diasSemana) {
+      const rBanTurma = wsTurmas.getRow(1);
+      rBanTurma.height = 28;
+      rBanTurma.getCell(1).value = `  ${dadosEscola.tituloHeader} — CADERNO DE HORÁRIOS POR TURMA (TURNO ${turnoUpper} • ${temporal.vigenciaLabel})`;
+      wsTurmas.mergeCells(1, 1, 1, totalColsGrade);
+      for (let c = 1; c <= totalColsGrade; c++) {
+        const cell = rBanTurma.getCell(c);
+        cell.fill = solidFill(isColorido ? "FFF0F9FF" : "FFFFFFFF");
+        cell.font = {
+          name: "Segoe UI",
+          size: 12.5,
+          bold: true,
+          color: { argb: "FF0F172A" },
+        };
+        cell.alignment = { vertical: "middle", horizontal: "left" };
+        cell.border = {
+          bottom: {
+            style: "thin",
+            color: { argb: isColorido ? "FF2563EB" : "FF64748B" },
+          },
+        };
+      }
+      wsTurmas.getRow(2).height = 10;
+
+      let rCursorTurmas = 3;
+      for (const tId of turmasOrdenadas) {
+        const tNome = String(nomesTurmas[tId] || `Turma ${tId}`);
+
+        // Faixa título da turma
+        const rTit = wsTurmas.getRow(rCursorTurmas);
+        rTit.height = 24;
+        rTit.getCell(1).value = `  TURMA: ${tNome} — TURNO ${turnoUpper}`;
+        wsTurmas.mergeCells(rCursorTurmas, 1, rCursorTurmas, totalColsGrade);
+        for (let c = 1; c <= totalColsGrade; c++) {
+          const cell = rTit.getCell(c);
+          cell.fill = solidFill(isColorido ? "FF0F172A" : "FFE2E8F0");
+          cell.font = {
+            name: "Segoe UI",
+            size: 10.5,
+            bold: true,
+            color: { argb: isColorido ? "FFFFFFFF" : "FF0F172A" },
+          };
+          cell.alignment = { vertical: "middle", horizontal: "left" };
+        }
+        rCursorTurmas++;
+
+        // Cabeçalho dos dias
+        const rDias = wsTurmas.getRow(rCursorTurmas);
+        rDias.height = 22;
+        const titulosColsDias = [
+          "AULA / HORÁRIO",
+          ...diasSemana.map((d) => (DIAS_LABEL[d] || `DIA ${d}`).toUpperCase()),
+        ];
+        for (let idxC = 0; idxC < titulosColsDias.length; idxC++) {
+          const cell = rDias.getCell(idxC + 1);
+          cell.value = titulosColsDias[idxC];
+          cell.fill = solidFill(isColorido ? "FF1E293B" : "FFF1F5F9");
+          cell.font = {
+            name: "Segoe UI",
+            size: 9.5,
+            bold: true,
+            color: { argb: isColorido ? "FFFFFFFF" : "FF0F172A" },
+          };
+          cell.alignment = { vertical: "middle", horizontal: "center" };
+          cell.border = {
+            top: thinSlate,
+            bottom: thinSlate,
+            left: thinSlate,
+            right: thinSlate,
+          };
+        }
+        rCursorTurmas++;
+
+        // Linhas de aula da turma
         for (let per = 1; per <= periodosPorDia; per++) {
-          if (resultado?.grade_por_professor?.[pId]?.[dia]?.[per]?.turma_id) {
-            totalAulasDocente++;
+          const rAula = wsTurmas.getRow(rCursorTurmas);
+          rAula.height = 33;
+
+          const pInfo = temporal.periodos[per - 1];
+          const rotAula =
+            pInfo?.inicio && pInfo?.fim
+              ? `${per}ª Aula\n${pInfo.inicio} – ${pInfo.fim}`
+              : `${per}ª Aula`;
+
+          const cRot = rAula.getCell(1);
+          cRot.value = rotAula;
+          cRot.fill = solidFill("FFF8FAFC");
+          cRot.font = {
+            name: "Segoe UI",
+            size: 9.5,
+            bold: true,
+            color: { argb: "FF0F172A" },
+          };
+          cRot.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+          cRot.border = {
+            top: thinSlate,
+            bottom: thinSlate,
+            left: thinSlate,
+            right: thinSlate,
+          };
+
+          for (let idxD = 0; idxD < diasSemana.length; idxD++) {
+            const dia = diasSemana[idxD];
+            const slot = resultado?.grade_por_turma?.[tId]?.[dia]?.[per];
+            const xlCell = rAula.getCell(idxD + 2);
+
+            if (slot?.disciplina_id) {
+              const dSigla = siglaSlotDisciplina(slot, nomesDisciplinas, siglasDisciplinas);
+              const dNome = resolverNomeDisc(slot.disciplina_id);
+              const pNome = slot?.professor_id
+                ? nomeProfCompactoTopo(
+                    nomesProfessores[slot.professor_id] || slot.professor_id,
+                    24
+                  )
+                : "";
+              const cor = corExcelDisciplina(dSigla, slot.disciplina_id, isColorido);
+
+              xlCell.fill = solidFill(cor.bgArgb);
+              xlCell.value = pNome
+                ? {
+                    richText: [
+                      {
+                        text: `${dNome}\n`,
+                        font: {
+                          name: "Segoe UI",
+                          size: 9.5,
+                          bold: true,
+                          color: { argb: cor.textArgb },
+                        },
+                      },
+                      {
+                        text: pNome,
+                        font: {
+                          name: "Segoe UI",
+                          size: 8.5,
+                          bold: false,
+                          color: { argb: "FF475569" },
+                        },
+                      },
+                    ],
+                  }
+                : {
+                    richText: [
+                      {
+                        text: dNome,
+                        font: {
+                          name: "Segoe UI",
+                          size: 9.5,
+                          bold: true,
+                          color: { argb: cor.textArgb },
+                        },
+                      },
+                    ],
+                  };
+            } else {
+              xlCell.value = "—";
+              xlCell.fill = solidFill("FFFFFFFF");
+              xlCell.font = {
+                name: "Segoe UI",
+                size: 9.5,
+                bold: false,
+                color: { argb: "FF94A3B8" },
+              };
+            }
+
+            xlCell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+            xlCell.border = {
+              top: thinSlate,
+              bottom: thinSlate,
+              left: thinSlate,
+              right: thinSlate,
+            };
+          }
+          rCursorTurmas++;
+
+          if (
+            temporal.intervaloApos > 0 &&
+            per === temporal.intervaloApos &&
+            per < periodosPorDia
+          ) {
+            const rInt = wsTurmas.getRow(rCursorTurmas);
+            rInt.height = 18;
+            rInt.getCell(1).value = temporal.labelIntervalo;
+            wsTurmas.mergeCells(rCursorTurmas, 1, rCursorTurmas, totalColsGrade);
+            for (let c = 1; c <= totalColsGrade; c++) {
+              const cInt = rInt.getCell(c);
+              cInt.fill = solidFill("FFE2E8F0");
+              cInt.font = {
+                name: "Segoe UI",
+                size: 8.5,
+                bold: true,
+                color: { argb: "FF334155" },
+              };
+              cInt.alignment = { vertical: "middle", horizontal: "center" };
+              cInt.border = {
+                top: thinSlate,
+                bottom: thinSlate,
+                left: thinSlate,
+                right: thinSlate,
+              };
+            }
+            rCursorTurmas++;
           }
         }
+
+        wsTurmas.getRow(rCursorTurmas).height = 12;
+        rCursorTurmas++;
       }
-      if (apenasComAulas && totalAulasDocente === 0) continue;
 
-      const pNome = String(nomesProfessores[pId] || `Professor ${pId}`);
-      const rTitP = rowsProfs.length;
-      rowsProfs.push([`DOCENTE: ${pNome} — ${totalAulasDocente} aula(s)/semana · TURNO ${turnoUpper}`]);
-      mergesProfs.push({ s: { r: rTitP, c: 0 }, e: { r: rTitP, c: diasSemana.length } });
-      rowsProfs.push(headerDiasGrade);
+      // ════════════════════════════════════════════════════════════════════════
+      // ABA 3: GRADES_POR_PROFESSOR (Violeta FF7C3AED)
+      // ════════════════════════════════════════════════════════════════════════
+      const wsProfs = wb.addWorksheet("Grades_Por_Professor", {
+        properties: { tabColor: { argb: "FF7C3AED" } },
+        pageSetup: {
+          orientation: "landscape",
+          paperSize: 9,
+          fitToPage: true,
+          fitToWidth: 1,
+          fitToHeight: 0,
+        },
+      });
+      wsProfs.columns = [
+        { width: 20 },
+        ...diasSemana.map(() => ({ width: 26 })),
+      ];
 
-      for (let per = 1; per <= periodosPorDia; per++) {
-        const pInfo = temporal.periodos[per - 1];
-        const rotAula = pInfo?.inicio && pInfo?.fim ? `${per}ª Aula (${pInfo.inicio}–${pInfo.fim})` : `${per}ª Aula`;
-        const linha = [rotAula];
+      const rBanProf = wsProfs.getRow(1);
+      rBanProf.height = 28;
+      rBanProf.getCell(1).value = `  ${dadosEscola.tituloHeader} — AGENDAS INDIVIDUAIS DOCENTES (TURNO ${turnoUpper} • ${temporal.vigenciaLabel})`;
+      wsProfs.mergeCells(1, 1, 1, totalColsGrade);
+      for (let c = 1; c <= totalColsGrade; c++) {
+        const cell = rBanProf.getCell(c);
+        cell.fill = solidFill(isColorido ? "FFF5F3FF" : "FFFFFFFF");
+        cell.font = {
+          name: "Segoe UI",
+          size: 12.5,
+          bold: true,
+          color: { argb: "FF0F172A" },
+        };
+        cell.alignment = { vertical: "middle", horizontal: "left" };
+        cell.border = {
+          bottom: {
+            style: "thin",
+            color: { argb: isColorido ? "FF7C3AED" : "FF64748B" },
+          },
+        };
+      }
+      wsProfs.getRow(2).height = 10;
+
+      let rCursorProfs = 3;
+      for (const pId of professoresOrdenados) {
+        let totalAulasDocente = 0;
         for (const dia of diasSemana) {
-          const cell = resultado?.grade_por_professor?.[pId]?.[dia]?.[per];
-          if (cell?.turma_id) {
-            const tNome = String(nomesTurmas[cell.turma_id] || cell.turma_id);
-            const dSigla = siglaSlotDisciplina(cell, nomesDisciplinas, siglasDisciplinas);
-            linha.push(`${tNome} (${dSigla})`);
-          } else {
-            linha.push("");
+          for (let per = 1; per <= periodosPorDia; per++) {
+            if (resultado?.grade_por_professor?.[pId]?.[dia]?.[per]?.turma_id) {
+              totalAulasDocente++;
+            }
           }
         }
-        rowsProfs.push(linha);
+        if (apenasComAulas && totalAulasDocente === 0) continue;
 
-        if (temporal.intervaloApos > 0 && per === temporal.intervaloApos && per < periodosPorDia) {
-          const rIntP = rowsProfs.length;
-          rowsProfs.push([temporal.labelIntervalo]);
-          mergesProfs.push({ s: { r: rIntP, c: 0 }, e: { r: rIntP, c: diasSemana.length } });
+        const pNome = String(nomesProfessores[pId] || `Professor ${pId}`);
+
+        // Faixa título do docente
+        const rTitP = wsProfs.getRow(rCursorProfs);
+        rTitP.height = 24;
+        rTitP.getCell(1).value = `  DOCENTE: ${pNome} — ${totalAulasDocente} aula(s)/semana • TURNO ${turnoUpper}`;
+        wsProfs.mergeCells(rCursorProfs, 1, rCursorProfs, totalColsGrade);
+        for (let c = 1; c <= totalColsGrade; c++) {
+          const cell = rTitP.getCell(c);
+          cell.fill = solidFill(isColorido ? "FF1E1B4B" : "FFE2E8F0");
+          cell.font = {
+            name: "Segoe UI",
+            size: 10.5,
+            bold: true,
+            color: { argb: isColorido ? "FFFFFFFF" : "FF0F172A" },
+          };
+          cell.alignment = { vertical: "middle", horizontal: "left" };
         }
-      }
-      rowsProfs.push([]);
-    }
-    const wsProfs = XLSX.utils.aoa_to_sheet(rowsProfs);
-    wsProfs["!merges"] = mergesProfs;
-    wsProfs["!cols"] = colsGrade5Dias;
-    XLSX.utils.book_append_sheet(wb, wsProfs, "Grades_Por_Professor");
+        rCursorProfs++;
 
-    // ════════════════════════════════════════════════════════════════════════
-    // ABA 4: BASE TABULAR COM AUTO-FILTRO (Para Filtros / Tabela Dinâmica)
-    // ════════════════════════════════════════════════════════════════════════
-    const rowsLista = [
-      [`${dadosEscola.tituloHeader} — BASE TABULAR DE HORÁRIOS (${turnoUpper})`],
-      [],
-      ["TURMA", "DIA DA SEMANA", "AULA", "SIGLA", "DISCIPLINA", "PROFESSOR"],
-    ];
-    for (const tId of turmasOrdenadas) {
-      const tNome = String(nomesTurmas[tId] || `Turma ${tId}`);
-      for (const dia of diasSemana) {
-        const diaNome = DIAS_LABEL[dia] || `Dia ${dia}`;
+        // Cabeçalho dos dias
+        const rDiasP = wsProfs.getRow(rCursorProfs);
+        rDiasP.height = 22;
+        const titulosColsProf = [
+          "AULA / HORÁRIO",
+          ...diasSemana.map((d) => (DIAS_LABEL[d] || `DIA ${d}`).toUpperCase()),
+        ];
+        for (let idxC = 0; idxC < titulosColsProf.length; idxC++) {
+          const cell = rDiasP.getCell(idxC + 1);
+          cell.value = titulosColsProf[idxC];
+          cell.fill = solidFill(isColorido ? "FF1E293B" : "FFF1F5F9");
+          cell.font = {
+            name: "Segoe UI",
+            size: 9.5,
+            bold: true,
+            color: { argb: isColorido ? "FFFFFFFF" : "FF0F172A" },
+          };
+          cell.alignment = { vertical: "middle", horizontal: "center" };
+          cell.border = {
+            top: thinSlate,
+            bottom: thinSlate,
+            left: thinSlate,
+            right: thinSlate,
+          };
+        }
+        rCursorProfs++;
+
+        // Linhas de aula do docente
         for (let per = 1; per <= periodosPorDia; per++) {
-          const cell = resultado?.grade_por_turma?.[tId]?.[dia]?.[per];
-          const dSigla = cell?.disciplina_id
-            ? siglaSlotDisciplina(cell, nomesDisciplinas, siglasDisciplinas)
-            : "—";
-          const dNome = cell?.disciplina_id ? resolverNomeDisc(cell.disciplina_id) : "—";
-          const pNome = cell?.professor_id ? String(nomesProfessores[cell.professor_id] || cell.professor_id) : "—";
-          rowsLista.push([tNome, diaNome, `${per}ª Aula`, dSigla, dNome, pNome]);
+          const rAulaP = wsProfs.getRow(rCursorProfs);
+          rAulaP.height = 33;
+
+          const pInfo = temporal.periodos[per - 1];
+          const rotAula =
+            pInfo?.inicio && pInfo?.fim
+              ? `${per}ª Aula\n${pInfo.inicio} – ${pInfo.fim}`
+              : `${per}ª Aula`;
+
+          const cRotP = rAulaP.getCell(1);
+          cRotP.value = rotAula;
+          cRotP.fill = solidFill("FFF8FAFC");
+          cRotP.font = {
+            name: "Segoe UI",
+            size: 9.5,
+            bold: true,
+            color: { argb: "FF0F172A" },
+          };
+          cRotP.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+          cRotP.border = {
+            top: thinSlate,
+            bottom: thinSlate,
+            left: thinSlate,
+            right: thinSlate,
+          };
+
+          for (let idxD = 0; idxD < diasSemana.length; idxD++) {
+            const dia = diasSemana[idxD];
+            const slot = resultado?.grade_por_professor?.[pId]?.[dia]?.[per];
+            const xlCell = rAulaP.getCell(idxD + 2);
+
+            if (slot?.turma_id) {
+              const tNome = String(nomesTurmas[slot.turma_id] || slot.turma_id);
+              const dSigla = siglaSlotDisciplina(slot, nomesDisciplinas, siglasDisciplinas);
+              const cor = corExcelDisciplina(dSigla, slot.disciplina_id, isColorido);
+
+              xlCell.fill = solidFill(cor.bgArgb);
+              xlCell.value = {
+                richText: [
+                  {
+                    text: `${tNome}\n`,
+                    font: {
+                      name: "Segoe UI",
+                      size: 10,
+                      bold: true,
+                      color: { argb: cor.textArgb },
+                    },
+                  },
+                  {
+                    text: dSigla,
+                    font: {
+                      name: "Segoe UI",
+                      size: 8.5,
+                      bold: false,
+                      color: { argb: "FF475569" },
+                    },
+                  },
+                ],
+              };
+              xlCell.border = {
+                top: thinSlate,
+                bottom: thinSlate,
+                left: thinSlate,
+                right: thinSlate,
+              };
+            } else {
+              xlCell.value = "· · ·";
+              xlCell.fill = solidFill("FFF8FAFC");
+              xlCell.font = {
+                name: "Segoe UI",
+                size: 9,
+                bold: false,
+                color: { argb: "FFCBD5E1" },
+              };
+              xlCell.border = {
+                top: thinLight,
+                bottom: thinLight,
+                left: thinLight,
+                right: thinLight,
+              };
+            }
+
+            xlCell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+          }
+          rCursorProfs++;
+
+          if (
+            temporal.intervaloApos > 0 &&
+            per === temporal.intervaloApos &&
+            per < periodosPorDia
+          ) {
+            const rIntP = wsProfs.getRow(rCursorProfs);
+            rIntP.height = 18;
+            rIntP.getCell(1).value = temporal.labelIntervalo;
+            wsProfs.mergeCells(rCursorProfs, 1, rCursorProfs, totalColsGrade);
+            for (let c = 1; c <= totalColsGrade; c++) {
+              const cInt = rIntP.getCell(c);
+              cInt.fill = solidFill("FFE2E8F0");
+              cInt.font = {
+                name: "Segoe UI",
+                size: 8.5,
+                bold: true,
+                color: { argb: "FF334155" },
+              };
+              cInt.alignment = { vertical: "middle", horizontal: "center" };
+              cInt.border = {
+                top: thinSlate,
+                bottom: thinSlate,
+                left: thinSlate,
+                right: thinSlate,
+              };
+            }
+            rCursorProfs++;
+          }
+        }
+
+        wsProfs.getRow(rCursorProfs).height = 12;
+        rCursorProfs++;
+      }
+
+      // ════════════════════════════════════════════════════════════════════════
+      // ABA 4: BASE_DADOS_FILTRO (Âmbar Dourado FFD97706)
+      // ════════════════════════════════════════════════════════════════════════
+      const wsLista = wb.addWorksheet("Base_Dados_Filtro", {
+        properties: { tabColor: { argb: "FFD97706" } },
+        views: [{ state: "frozen", xSplit: 0, ySplit: 3 }],
+      });
+      wsLista.columns = [
+        { width: 16 },
+        { width: 18 },
+        { width: 12 },
+        { width: 12 },
+        { width: 26 },
+        { width: 28 },
+      ];
+
+      const rBanLista = wsLista.getRow(1);
+      rBanLista.height = 26;
+      rBanLista.getCell(1).value = `  ${dadosEscola.tituloHeader} — BASE TABULAR DE HORÁRIOS (TURNO ${turnoUpper} • ${temporal.vigenciaLabel})`;
+      wsLista.mergeCells(1, 1, 1, 6);
+      for (let c = 1; c <= 6; c++) {
+        const cell = rBanLista.getCell(c);
+        cell.fill = solidFill(isColorido ? "FFFFFBEB" : "FFFFFFFF");
+        cell.font = {
+          name: "Segoe UI",
+          size: 12,
+          bold: true,
+          color: { argb: "FF0F172A" },
+        };
+        cell.alignment = { vertical: "middle", horizontal: "left" };
+        cell.border = {
+          bottom: {
+            style: "thin",
+            color: { argb: isColorido ? "FFD97706" : "FF64748B" },
+          },
+        };
+      }
+      wsLista.getRow(2).height = 8;
+
+      const rHdrLista = wsLista.getRow(3);
+      rHdrLista.height = 24;
+      const cabecalhosLista = [
+        "TURMA",
+        "DIA DA SEMANA",
+        "AULA",
+        "SIGLA",
+        "DISCIPLINA",
+        "PROFESSOR",
+      ];
+      for (let idxH = 0; idxH < cabecalhosLista.length; idxH++) {
+        const cell = rHdrLista.getCell(idxH + 1);
+        cell.value = cabecalhosLista[idxH];
+        cell.fill = solidFill(isColorido ? "FF0F172A" : "FFE2E8F0");
+        cell.font = {
+          name: "Segoe UI",
+          size: 10,
+          bold: true,
+          color: { argb: isColorido ? "FFFFFFFF" : "FF0F172A" },
+        };
+        cell.alignment = { vertical: "middle", horizontal: "center" };
+        cell.border = {
+          top: thinSlate,
+          bottom: thinSlate,
+          left: thinSlate,
+          right: thinSlate,
+        };
+      }
+
+      let rCursorLista = 4;
+      for (const tId of turmasOrdenadas) {
+        const tNome = String(nomesTurmas[tId] || `Turma ${tId}`);
+        for (const dia of diasSemana) {
+          const diaNome = DIAS_LABEL[dia] || `Dia ${dia}`;
+          for (let per = 1; per <= periodosPorDia; per++) {
+            const slot = resultado?.grade_por_turma?.[tId]?.[dia]?.[per];
+            const temAula = Boolean(slot?.disciplina_id);
+            const dSigla = temAula
+              ? siglaSlotDisciplina(slot, nomesDisciplinas, siglasDisciplinas)
+              : "—";
+            const dNome = temAula ? resolverNomeDisc(slot.disciplina_id) : "—";
+            const pNome = slot?.professor_id
+              ? String(nomesProfessores[slot.professor_id] || slot.professor_id)
+              : "—";
+
+            const rItem = wsLista.getRow(rCursorLista);
+            rItem.height = 22;
+            const zebraBg = rCursorLista % 2 === 0 ? "FFFFFFFF" : "FFF8FAFC";
+            const valoresLinha = [tNome, diaNome, `${per}ª Aula`, dSigla, dNome, pNome];
+
+            for (let colN = 1; colN <= 6; colN++) {
+              const xlCell = rItem.getCell(colN);
+              xlCell.value = valoresLinha[colN - 1];
+
+              if (colN === 4 && temAula) {
+                const cor = corExcelDisciplina(dSigla, slot.disciplina_id, isColorido);
+                xlCell.fill = solidFill(cor.bgArgb);
+                xlCell.font = {
+                  name: "Segoe UI",
+                  size: 9.5,
+                  bold: true,
+                  color: { argb: cor.textArgb },
+                };
+                xlCell.alignment = { vertical: "middle", horizontal: "center" };
+              } else {
+                xlCell.fill = solidFill(zebraBg);
+                xlCell.font = {
+                  name: "Segoe UI",
+                  size: 9.5,
+                  bold: colN === 1,
+                  color: { argb: !temAula && colN >= 4 ? "FF94A3B8" : "FF0F172A" },
+                };
+                xlCell.alignment =
+                  colN === 3 || colN === 4
+                    ? { vertical: "middle", horizontal: "center" }
+                    : { vertical: "middle", horizontal: "left", indent: 1 };
+              }
+
+              xlCell.border = {
+                top: thinLight,
+                bottom: thinLight,
+                left: thinLight,
+                right: thinLight,
+              };
+            }
+            rCursorLista++;
+          }
         }
       }
-    }
-    const wsLista = XLSX.utils.aoa_to_sheet(rowsLista);
-    wsLista["!merges"] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 5 } }];
-    wsLista["!cols"] = [
-      { wch: 16 },
-      { wch: 16 },
-      { wch: 11 },
-      { wch: 10 },
-      { wch: 24 },
-      { wch: 24 },
-    ];
-    wsLista["!autofilter"] = { ref: `A3:F${Math.max(4, rowsLista.length)}` };
-    XLSX.utils.book_append_sheet(wb, wsLista, "Base_Dados_Filtro");
 
-    XLSX.writeFile(wb, `Horario_${turnoUpper}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      const ultimaLinhaLista = Math.max(4, rCursorLista - 1);
+      wsLista.autoFilter = { from: "A3", to: `F${ultimaLinhaLista}` };
+
+      const buffer = await wb.xlsx.writeBuffer();
+      const blob = new Blob([buffer], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      saveAs(blob, `Horario_${turnoUpper}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    } catch (err) {
+      console.error("[ExportarHorarioModal] Erro ao gerar Excel .xlsx:", err);
+      window.alert("Não foi possível gerar a planilha Excel (.xlsx). Tente novamente.");
+    } finally {
+      setExportandoXlsx(false);
+    }
   }
 
   function handleVisualizarImprimir() {
@@ -3132,6 +3900,7 @@ export default function ExportarHorarioModal({
                 <button
                   type="button"
                   onClick={handleExportarExcelXlsx}
+                  disabled={exportandoXlsx}
                   style={{
                     padding: "9px 15px",
                     borderRadius: 8,
@@ -3140,13 +3909,14 @@ export default function ExportarHorarioModal({
                     color: "#065f46",
                     fontWeight: 700,
                     fontSize: 12.5,
-                    cursor: "pointer",
+                    cursor: exportandoXlsx ? "wait" : "pointer",
+                    opacity: exportandoXlsx ? 0.65 : 1,
                     display: "flex",
                     alignItems: "center",
                     gap: 6,
                   }}
                 >
-                  📊 Planilha Excel (.xlsx)
+                  {exportandoXlsx ? "⏳ Gerando Excel..." : "📊 Planilha Excel (.xlsx)"}
                 </button>
 
                 <button

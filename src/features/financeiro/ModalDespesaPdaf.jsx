@@ -292,6 +292,7 @@ export default function ModalDespesaPdaf({
   trimestre = 1,
   dadosTrimestre = null,
   todosTrimestres = null,
+  comprometimentoAnosFuturos = null,
   onMudarTrimestreExercicio = null,
   onAbrirDespesaExistente = null,
   despesaEdicao = null,
@@ -408,6 +409,13 @@ export default function ModalDespesaPdaf({
       let triLimitadorCust = null;
       let triLimitadorCap = null;
 
+      let minCustRascunhoCents = brutoTriAlvoCustCents;
+      let minCapRascunhoCents = brutoTriAlvoCapCents;
+      let refRascunhoCust = null;
+      let refRascunhoCap = null;
+      let fimAnoCustCents = brutoTriAlvoCustCents;
+      let fimAnoCapCents = brutoTriAlvoCapCents;
+
       if (todosTrimestres && typeof todosTrimestres === "object") {
         for (let t = triAlvo + 1; t <= 4; t++) {
           const tData = todosTrimestres[t];
@@ -446,14 +454,66 @@ export default function ModalDespesaPdaf({
             const brutoFutCapCents =
               Math.round((liqFutCap || 0) * 100) + propFut.capCents;
 
-            if (brutoFutCustCents < minCustCents) {
-              minCustCents = brutoFutCustCents;
-              triLimitadorCust = t;
+            fimAnoCustCents = brutoFutCustCents;
+            fimAnoCapCents = brutoFutCapCents;
+
+            const stTriFut = String(
+              tData?.status || "EM_ELABORACAO"
+            ).toUpperCase();
+            const futuroJaEnviadoUniag =
+              stTriFut !== "EM_ELABORACAO" && stTriFut !== "EM_DILIGENCIA";
+
+            if (futuroJaEnviadoUniag) {
+              if (brutoFutCustCents < minCustCents) {
+                minCustCents = brutoFutCustCents;
+                triLimitadorCust = t;
+              }
+              if (brutoFutCapCents < minCapCents) {
+                minCapCents = brutoFutCapCents;
+                triLimitadorCap = t;
+              }
+            } else {
+              if (brutoFutCustCents < minCustRascunhoCents) {
+                minCustRascunhoCents = brutoFutCustCents;
+                refRascunhoCust = `${t}º Tri/${exercicio}`;
+              }
+              if (brutoFutCapCents < minCapRascunhoCents) {
+                minCapRascunhoCents = brutoFutCapCents;
+                refRascunhoCap = `${t}º Tri/${exercicio}`;
+              }
             }
-            if (brutoFutCapCents < minCapCents) {
-              minCapCents = brutoFutCapCents;
-              triLimitadorCap = t;
-            }
+          }
+        }
+      }
+
+      // Comprometimento em rascunhos de exercícios futuros (ex.: despesas lançadas em 2026 antes de fechar 2025)
+      const infoFutAnos =
+        fonteKey === "RENDIMENTO"
+          ? comprometimentoAnosFuturos?.rendimento || null
+          : portariaId
+          ? comprometimentoAnosFuturos?.portarias?.[String(portariaId)] || null
+          : null;
+      if (infoFutAnos) {
+        const gastoAnosFutCustCents = Math.round(
+          Number(infoFutAnos.custeio || 0) * 100
+        );
+        const gastoAnosFutCapCents = Math.round(
+          Number(infoFutAnos.capital || 0) * 100
+        );
+        if (gastoAnosFutCustCents > 0) {
+          const projCustFut = fimAnoCustCents - gastoAnosFutCustCents;
+          if (projCustFut < minCustRascunhoCents) {
+            minCustRascunhoCents = projCustFut;
+            refRascunhoCust =
+              infoFutAnos.referencia || `Exercício ${Number(exercicio) + 1}`;
+          }
+        }
+        if (gastoAnosFutCapCents > 0) {
+          const projCapFut = fimAnoCapCents - gastoAnosFutCapCents;
+          if (projCapFut < minCapRascunhoCents) {
+            minCapRascunhoCents = projCapFut;
+            refRascunhoCap =
+              infoFutAnos.referencia || `Exercício ${Number(exercicio) + 1}`;
           }
         }
       }
@@ -463,6 +523,10 @@ export default function ModalDespesaPdaf({
         saldo_capital: Math.max(0, minCapCents) / 100,
         tri_limitador_custeio: triLimitadorCust,
         tri_limitador_capital: triLimitadorCap,
+        livre_pos_rascunho_custeio: minCustRascunhoCents / 100,
+        livre_pos_rascunho_capital: minCapRascunhoCents / 100,
+        ref_rascunho_custeio: refRascunhoCust,
+        ref_rascunho_capital: refRascunhoCap,
       };
     };
 
@@ -511,6 +575,10 @@ export default function ModalDespesaPdaf({
         saldo_capital: tetos.saldo_capital,
         tri_limitador_custeio: tetos.tri_limitador_custeio,
         tri_limitador_capital: tetos.tri_limitador_capital,
+        livre_pos_rascunho_custeio: tetos.livre_pos_rascunho_custeio,
+        livre_pos_rascunho_capital: tetos.livre_pos_rascunho_capital,
+        ref_rascunho_custeio: tetos.ref_rascunho_custeio,
+        ref_rascunho_capital: tetos.ref_rascunho_capital,
         data_pagamento_credito: cred.data_pagamento_credito,
         data_credito_efetiva: cred.data_credito_efetiva,
         credito_confirmado: cred.credito_confirmado,
@@ -544,6 +612,10 @@ export default function ModalDespesaPdaf({
         saldo_capital: tetos.saldo_capital,
         tri_limitador_custeio: tetos.tri_limitador_custeio,
         tri_limitador_capital: tetos.tri_limitador_capital,
+        livre_pos_rascunho_custeio: tetos.livre_pos_rascunho_custeio,
+        livre_pos_rascunho_capital: tetos.livre_pos_rascunho_capital,
+        ref_rascunho_custeio: tetos.ref_rascunho_custeio,
+        ref_rascunho_capital: tetos.ref_rascunho_capital,
         data_pagamento_credito: cred.data_pagamento_credito,
         data_credito_efetiva: cred.data_credito_efetiva,
         credito_confirmado: cred.credito_confirmado,
@@ -576,9 +648,20 @@ export default function ModalDespesaPdaf({
       saldo_capital: tetosRend.saldo_capital,
       tri_limitador_custeio: tetosRend.tri_limitador_custeio,
       tri_limitador_capital: tetosRend.tri_limitador_capital,
+      livre_pos_rascunho_custeio: tetosRend.livre_pos_rascunho_custeio,
+      livre_pos_rascunho_capital: tetosRend.livre_pos_rascunho_capital,
+      ref_rascunho_custeio: tetosRend.ref_rascunho_custeio,
+      ref_rascunho_capital: tetosRend.ref_rascunho_capital,
     });
     return lista;
-  }, [dadosTrimestre, todosTrimestres, exercicio, trimestre, linhasPropriasEdicao]);
+  }, [
+    dadosTrimestre,
+    todosTrimestres,
+    comprometimentoAnosFuturos,
+    exercicio,
+    trimestre,
+    linhasPropriasEdicao,
+  ]);
 
   // ── Motor de Elegibilidade Cronológica (Data Pagto × Crédito em Conta × Saldo) ──
   // A lista de portarias só é liberada após uma Data de Pagamento válida e exibe apenas
@@ -2847,6 +2930,60 @@ export default function ModalDespesaPdaf({
                   </div>
                 );
               })}
+
+              {/* Aviso informativo (não-bloqueante) quando há saldo real na data da compra,
+                  porém rascunhos posteriores em elaboração (ex.: 2026) já usaram a mesma portaria */}
+              {(() => {
+                const mapaOpt = new Map(opcoesFonte.map((o) => [o.key, o]));
+                const avisosFut = [];
+                parcelas.forEach((p, idxP) => {
+                  const opt = mapaOpt.get(p.fonteKey);
+                  if (!opt) return;
+                  const vc = parseMoedaInput(p.custeioStr);
+                  const vk = parseMoedaInput(p.capitalStr);
+                  if (
+                    vc > 0 &&
+                    vc <= Number(opt.saldo_custeio || 0) &&
+                    opt.ref_rascunho_custeio &&
+                    vc > Number(opt.livre_pos_rascunho_custeio ?? opt.saldo_custeio)
+                  ) {
+                    avisosFut.push({
+                      key: `${idxP}_C`,
+                      nome: opt.nome_curto,
+                      natureza: "Custeio",
+                      ref: opt.ref_rascunho_custeio,
+                    });
+                  }
+                  if (
+                    vk > 0 &&
+                    vk <= Number(opt.saldo_capital || 0) &&
+                    opt.ref_rascunho_capital &&
+                    vk > Number(opt.livre_pos_rascunho_capital ?? opt.saldo_capital)
+                  ) {
+                    avisosFut.push({
+                      key: `${idxP}_K`,
+                      nome: opt.nome_curto,
+                      natureza: "Capital",
+                      ref: opt.ref_rascunho_capital,
+                    });
+                  }
+                });
+                if (avisosFut.length === 0) return null;
+                return (
+                  <div className="rounded-xl bg-amber-50/90 border border-amber-300 px-3.5 py-2.5 text-xs text-amber-950 leading-relaxed">
+                    <strong>Prioridade Cronológica ({trimestre}º Tri/{exercicio}):</strong>{" "}
+                    há saldo real disponível nesta data para{" "}
+                    <strong>
+                      {avisosFut.map((a) => `${a.nome} (${a.natureza})`).join(", ")}
+                    </strong>
+                    , porém existem despesas posteriores ainda em elaboração (
+                    <strong>
+                      {Array.from(new Set(avisosFut.map((a) => a.ref))).join(", ")}
+                    </strong>
+                    ) usando esta mesma portaria. O lançamento atual será salvo normalmente; revise depois a portaria das despesas futuras antes de enviá-las à UNIAG.
+                  </div>
+                );
+              })()}
             </div>
             )}
           </div>

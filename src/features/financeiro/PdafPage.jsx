@@ -2792,6 +2792,7 @@ export default function PdafPage() {
         trimestre={trimestreSelecionado || 1}
         dadosTrimestre={dadosTri}
         todosTrimestres={dados?.trimestres || null}
+        comprometimentoAnosFuturos={dados?.comprometimento_anos_futuros || null}
         onMudarTrimestreExercicio={(novoAno, novoTri) => {
           if (Number(novoAno) && Number(novoAno) !== Number(exercicio)) {
             setExercicio(Number(novoAno));

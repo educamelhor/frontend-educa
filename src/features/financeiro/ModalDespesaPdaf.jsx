@@ -7,7 +7,7 @@
 // - Fallback seguro manual e suporte nativo a Rateio (2+ Portarias/Fontes)
 // ============================================================================
 
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   XMarkIcon,
   PlusIcon,
@@ -297,6 +297,7 @@ export default function ModalDespesaPdaf({
   onAbrirDespesaExistente = null,
   despesaEdicao = null,
   despesasExistentes = [],
+  recursosProprios = [],
   modoRateioInicial = false,
   onSalvo,
 }) {
@@ -335,6 +336,9 @@ export default function ModalDespesaPdaf({
   // Modal Prêmium de Saldo Insuficiente & Rateio Inteligente em Cascata (2ª, 3ª, Nª portarias)
   const [modalRateioSaldo, setModalRateioSaldo] = useState(null);
   const [checarEstouroPosExtracao, setChecarEstouroPosExtracao] = useState(false);
+
+  // Modal Prêmium de Alerta Cronológico ao Ratear/Zerar Portaria com Despesa Posterior (ou Pós-Rateio)
+  const [modalConflitoCronoRateio, setModalConflitoCronoRateio] = useState(null);
 
   // Mini-Modal Prêmium de Mensagens, Alertas e Confirmações (zero toast/alert padrão de navegador)
   const [modalMensagemPremium, setModalMensagemPremium] = useState(null);
@@ -752,6 +756,7 @@ export default function ModalDespesaPdaf({
       setModalDivergenciaTri(null);
       setModalDuplicidade(null);
       setModalRateioSaldo(null);
+      setModalConflitoCronoRateio(null);
       setModalMensagemPremium(null);
       setModalConflitoCredito(null);
       ultimoConflitoAvisadoRef.current = "";
@@ -788,6 +793,7 @@ export default function ModalDespesaPdaf({
     setModalDivergenciaTri(null);
     setModalDuplicidade(null);
     setModalRateioSaldo(null);
+    setModalConflitoCronoRateio(null);
     setModalMensagemPremium(null);
     setModalConflitoCredito(null);
     ultimoConflitoAvisadoRef.current = "";
@@ -1064,6 +1070,356 @@ export default function ModalDespesaPdaf({
         camposComplementares.filter((c) => c.abatidoCents > 0).length,
     };
   }, [modalRateioSaldo, opcoesFonteElegiveis, parcelas]);
+
+  // ── Motor de Detecção de Incoerência Cronológica (Rateio / Saldo Zerado × Despesa Posterior) ──
+  // Índice consolidado das demais compras do exercício + exercícios futuros (excluindo a compra em edição)
+  const comprasOutrasIndexadas = useMemo(() => {
+    const idsProprios = new Set(
+      (linhasPropriasEdicao || []).map((d) => Number(d.id)).filter(Boolean)
+    );
+    const grupoProprio = despesaEdicao?.grupo_rateio_uid || null;
+    const brutas = [
+      ...(Array.isArray(despesasExistentes) ? despesasExistentes : []),
+      ...(Array.isArray(comprometimentoAnosFuturos?.lancamentos)
+        ? comprometimentoAnosFuturos.lancamentos
+        : []),
+    ];
+
+    const vistosId = new Set();
+    const gruposMap = new Map();
+    const brutasOrdenadas = [...brutas].sort(
+      (a, b) => Number(a?.id || 0) - Number(b?.id || 0)
+    );
+
+    for (const d of brutasOrdenadas) {
+      if (!d) continue;
+      const idNum = Number(d.id || 0);
+      if (idNum > 0) {
+        if (idsProprios.has(idNum) || vistosId.has(idNum)) continue;
+        vistosId.add(idNum);
+      }
+      if (grupoProprio && d.grupo_rateio_uid && d.grupo_rateio_uid === grupoProprio) {
+        continue;
+      }
+
+      const dataIso = String(d.data_pagamento || "").trim().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dataIso)) continue;
+
+      const chave = d.grupo_rateio_uid ? `G_${d.grupo_rateio_uid}` : `D_${idNum || dataIso}`;
+      let g = gruposMap.get(chave);
+      if (!g) {
+        g = {
+          chave,
+          despesa_id: idNum,
+          compra: String(d.compra || "").trim() || "—",
+          fornecedor: String(d.fornecedor || "").trim() || "Fornecedor",
+          exercicio: Number(d.exercicio || exercicio),
+          trimestre: Number(d.trimestre || 1),
+          dataIso,
+          fontesDistintas: new Set(),
+          ordemFontesPorNatureza: { CUSTEIO: [], CAPITAL: [] },
+          portariasEsgotadasRateio: new Set(), // `${pid}|${natureza}`
+          usoPortariaNatureza: new Map(), // `${pid}|${natureza}` -> cents
+        };
+        gruposMap.set(chave, g);
+      } else {
+        if (idNum > 0 && (g.despesa_id === 0 || idNum < g.despesa_id)) {
+          g.despesa_id = idNum;
+        }
+        if (dataIso < g.dataIso) g.dataIso = dataIso;
+      }
+
+      const custCents = Math.max(0, Math.round(Number(d.valor_custeio || 0) * 100));
+      const capCents = Math.max(0, Math.round(Number(d.valor_capital || 0) * 100));
+      if (custCents + capCents <= 0) continue;
+
+      const ehRend = String(d.fonte_recurso || "").toUpperCase() === "RENDIMENTO";
+      const pid = !ehRend && d.portaria_id ? Number(d.portaria_id) : 0;
+      const fk = ehRend ? "RENDIMENTO" : pid > 0 ? `PORT_${pid}` : `F_${d.fonte_recurso || ""}`;
+      g.fontesDistintas.add(fk);
+
+      if (custCents > 0 && !g.ordemFontesPorNatureza.CUSTEIO.includes(fk)) {
+        g.ordemFontesPorNatureza.CUSTEIO.push(fk);
+      }
+      if (capCents > 0 && !g.ordemFontesPorNatureza.CAPITAL.includes(fk)) {
+        g.ordemFontesPorNatureza.CAPITAL.push(fk);
+      }
+
+      if (pid > 0) {
+        if (custCents > 0) {
+          const kC = `${pid}|CUSTEIO`;
+          g.usoPortariaNatureza.set(kC, (g.usoPortariaNatureza.get(kC) || 0) + custCents);
+        }
+        if (capCents > 0) {
+          const kK = `${pid}|CAPITAL`;
+          g.usoPortariaNatureza.set(kK, (g.usoPortariaNatureza.get(kK) || 0) + capCents);
+        }
+      }
+    }
+
+    for (const g of gruposMap.values()) {
+      for (const nat of ["CUSTEIO", "CAPITAL"]) {
+        const seq = g.ordemFontesPorNatureza[nat];
+        if (seq.length < 2) continue;
+        for (let idxSeq = 0; idxSeq < seq.length - 1; idxSeq++) {
+          const fk = seq[idxSeq];
+          if (fk.startsWith("PORT_")) {
+            const pidEsg = Number(fk.slice(5));
+            if (pidEsg > 0) g.portariasEsgotadasRateio.add(`${pidEsg}|${nat}`);
+          }
+        }
+      }
+    }
+
+    return Array.from(gruposMap.values()).sort((a, b) => {
+      if (a.dataIso !== b.dataIso) return a.dataIso.localeCompare(b.dataIso);
+      if (a.exercicio !== b.exercicio) return a.exercicio - b.exercicio;
+      if (a.trimestre !== b.trimestre) return a.trimestre - b.trimestre;
+      return a.despesa_id - b.despesa_id;
+    });
+  }, [
+    despesasExistentes,
+    comprometimentoAnosFuturos,
+    linhasPropriasEdicao,
+    despesaEdicao,
+    exercicio,
+  ]);
+
+  const rpsPortariasValidas = useMemo(() => {
+    return (Array.isArray(recursosProprios) ? recursosProprios : [])
+      .map((rp) => {
+        const destTipo = String(rp?.destino_tipo || "PORTARIA").toUpperCase().trim();
+        const pidRp = destTipo !== "RENDIMENTO" && rp?.portaria_id ? Number(rp.portaria_id) : 0;
+        const valCents = Math.max(0, Math.round(Number(rp?.valor || 0) * 100));
+        const dataDep = String(rp?.data_deposito || "").trim().slice(0, 10);
+        const natRp =
+          String(rp?.natureza || "CUSTEIO").toUpperCase().trim() === "CAPITAL"
+            ? "CAPITAL"
+            : "CUSTEIO";
+        return { pidRp, natRp, valCents, dataDep };
+      })
+      .filter((rp) => rp.pidRp > 0 && rp.valCents > 0 && /^\d{4}-\d{2}-\d{2}$/.test(rp.dataDep));
+  }, [recursosProprios]);
+
+  const avaliarConflitosCronologicosPortaria = useCallback(
+    (listaParcelasAlvo = parcelas, { forcarModoRateio = false } = {}) => {
+      if (!dataTemValorValido || !/^\d{4}-\d{2}-\d{2}$/.test(String(dataPagamento || ""))) {
+        return [];
+      }
+      const mapaOpt = new Map(opcoesFonte.map((o) => [o.key, o]));
+      const indicesAtivosPorNatureza = { CUSTEIO: [], CAPITAL: [] };
+      (listaParcelasAlvo || []).forEach((p, idxP) => {
+        if (!p?.fonteKey) return;
+        if (Math.round(parseMoedaInput(p.custeioStr) * 100) > 0) {
+          indicesAtivosPorNatureza.CUSTEIO.push(idxP);
+        }
+        if (Math.round(parseMoedaInput(p.capitalStr) * 100) > 0) {
+          indicesAtivosPorNatureza.CAPITAL.push(idxP);
+        }
+      });
+
+      const houveRecomposicaoEntre = (pid, nat, dIni, dFim) =>
+        rpsPortariasValidas.some(
+          (rp) =>
+            rp.pidRp === pid &&
+            rp.natRp === nat &&
+            rp.dataDep > dIni &&
+            rp.dataDep <= dFim
+        );
+
+      const conflitos = [];
+      const chavesEmitidas = new Set();
+
+      (listaParcelasAlvo || []).forEach((parc, idx) => {
+        const fKey = String(parc?.fonteKey || "");
+        if (!fKey.startsWith("PORT_")) return;
+        const pid = Number(fKey.replace("PORT_", ""));
+        const opt = mapaOpt.get(fKey);
+        if (!pid || !opt) return;
+
+        for (const natureza of ["CUSTEIO", "CAPITAL"]) {
+          const ehCap = natureza === "CAPITAL";
+          const informadoCents = Math.round(
+            parseMoedaInput(ehCap ? parc.capitalStr : parc.custeioStr) * 100
+          );
+          if (informadoCents <= 0) continue;
+
+          const disponivelCents = Math.round(
+            Number((ehCap ? opt.saldo_capital : opt.saldo_custeio) || 0) * 100
+          );
+          const livrePosRascunhoCents = Math.round(
+            Number(
+              (ehCap
+                ? opt.livre_pos_rascunho_capital ?? opt.saldo_capital
+                : opt.livre_pos_rascunho_custeio ?? opt.saldo_custeio) || 0
+            ) * 100
+          );
+
+          const vaiZerarOuEstourar =
+            (disponivelCents > 0 && informadoCents >= disponivelCents) ||
+            informadoCents > livrePosRascunhoCents ||
+            disponivelCents <= 0;
+
+          const indicesNat = indicesAtivosPorNatureza[natureza];
+          const ultimoIdxNat =
+            indicesNat.length > 0 ? indicesNat[indicesNat.length - 1] : -1;
+          const ehFonteEsgotadaNoRateioAtual =
+            (indicesNat.length >= 2 && idx !== ultimoIdxNat) ||
+            (Boolean(forcarModoRateio) && indicesNat.length === 1 && idx === indicesNat[0]);
+
+          const chavePortNat = `${pid}|${natureza}`;
+
+          // Direção A: Ratear (como fonte esgotada) ou Zerar portaria em D1 quando já existe compra posterior D2 > D1 usando a mesma portaria/natureza
+          if (vaiZerarOuEstourar || ehFonteEsgotadaNoRateioAtual) {
+            const posteriores = comprasOutrasIndexadas.filter(
+              (g) =>
+                g.dataIso > dataPagamento &&
+                (g.usoPortariaNatureza.get(chavePortNat) || 0) > 0 &&
+                !houveRecomposicaoEntre(pid, natureza, dataPagamento, g.dataIso)
+            );
+
+            if (posteriores.length > 0) {
+              const chaveDedup = `POST|${chavePortNat}`;
+              if (!chavesEmitidas.has(chaveDedup)) {
+                chavesEmitidas.add(chaveDedup);
+                const somaPosterioresCents = posteriores.reduce(
+                  (acc, g) => acc + (g.usoPortariaNatureza.get(chavePortNat) || 0),
+                  0
+                );
+                const somaPosterioresMesmoTriCents = posteriores
+                  .filter(
+                    (g) =>
+                      Number(g.exercicio) === Number(exercicio) &&
+                      Number(g.trimestre) === Number(trimestre)
+                  )
+                  .reduce(
+                    (acc, g) => acc + (g.usoPortariaNatureza.get(chavePortNat) || 0),
+                    0
+                  );
+
+                conflitos.push({
+                  key: chaveDedup,
+                  tipo: "USO_POSTERIOR_AO_ZERAR_OU_RATEAR",
+                  idxParcela: idx,
+                  fonteKey: fKey,
+                  portariaId: pid,
+                  nomeFonte: opt.nome_curto || opt.label,
+                  numeroPortaria: opt.numero_portaria || String(pid),
+                  natureza,
+                  naturezaLabel: ehCap ? "Capital" : "Custeio",
+                  estaRateando: ehFonteEsgotadaNoRateioAtual || Boolean(forcarModoRateio),
+                  vaiZerar: vaiZerarOuEstourar,
+                  disponivelReais: disponivelCents / 100,
+                  somaPosterioresReais: somaPosterioresCents / 100,
+                  saldoRealNaDataReais:
+                    somaPosterioresMesmoTriCents > 0
+                      ? (disponivelCents + somaPosterioresMesmoTriCents) / 100
+                      : null,
+                  comprasConflitantes: posteriores.map((g) => ({
+                    despesa_id: g.despesa_id,
+                    compra: g.compra,
+                    exercicio: g.exercicio,
+                    trimestre: g.trimestre,
+                    data_pagamento: g.dataIso,
+                    fornecedor: g.fornecedor,
+                    valor: (g.usoPortariaNatureza.get(chavePortNat) || 0) / 100,
+                  })),
+                });
+              }
+            }
+          }
+
+          // Direção B: Lançar compra em D2 usando portaria que já foi ESGOTADA em rateio anterior D1 < D2
+          // (exclui a última portaria complementar do rateio anterior que apenas cobriu o saldo restante e manteve saldo)
+          const rateiosAnteriores = comprasOutrasIndexadas.filter(
+            (g) =>
+              g.portariasEsgotadasRateio.has(chavePortNat) &&
+              g.dataIso < dataPagamento &&
+              (g.usoPortariaNatureza.get(chavePortNat) || 0) > 0 &&
+              !houveRecomposicaoEntre(pid, natureza, g.dataIso, dataPagamento)
+          );
+
+          if (rateiosAnteriores.length > 0) {
+            const chaveDedupAnt = `ANT|${chavePortNat}`;
+            if (!chavesEmitidas.has(chaveDedupAnt)) {
+              chavesEmitidas.add(chaveDedupAnt);
+              conflitos.push({
+                key: chaveDedupAnt,
+                tipo: "PORTARIA_JA_RATEADA_ANTES",
+                idxParcela: idx,
+                fonteKey: fKey,
+                portariaId: pid,
+                nomeFonte: opt.nome_curto || opt.label,
+                numeroPortaria: opt.numero_portaria || String(pid),
+                natureza,
+                naturezaLabel: ehCap ? "Capital" : "Custeio",
+                comprasConflitantes: rateiosAnteriores.map((g) => ({
+                  despesa_id: g.despesa_id,
+                  compra: g.compra,
+                  exercicio: g.exercicio,
+                  trimestre: g.trimestre,
+                  data_pagamento: g.dataIso,
+                  fornecedor: g.fornecedor,
+                  valor: (g.usoPortariaNatureza.get(chavePortNat) || 0) / 100,
+                })),
+              });
+            }
+          }
+        }
+      });
+
+      return conflitos;
+    },
+    [
+      parcelas,
+      dataTemValorValido,
+      dataPagamento,
+      opcoesFonte,
+      comprasOutrasIndexadas,
+      rpsPortariasValidas,
+      exercicio,
+      trimestre,
+    ]
+  );
+
+  const conflitosCronologicosForm = useMemo(
+    () => avaliarConflitosCronologicosPortaria(parcelas, { forcarModoRateio: false }),
+    [avaliarConflitosCronologicosPortaria, parcelas]
+  );
+
+  const conflitosNoModalRateio = useMemo(() => {
+    if (!modalRateioSaldo?.aberto || !resumoCascataModal) return [];
+    const ehCap = modalRateioSaldo.natureza === "CAPITAL";
+    const simuladas = [
+      {
+        fonteKey: resumoCascataModal.fonte1.fonteKey,
+        custeioStr: ehCap
+          ? ""
+          : numberToMoedaInput(
+              Math.max(
+                resumoCascataModal.fonte1.abatidoCents,
+                resumoCascataModal.valorTotalCents
+              ) / 100
+            ),
+        capitalStr: ehCap
+          ? numberToMoedaInput(
+              Math.max(
+                resumoCascataModal.fonte1.abatidoCents,
+                resumoCascataModal.valorTotalCents
+              ) / 100
+            )
+          : "",
+      },
+      ...resumoCascataModal.camposComplementares
+        .filter((c) => c.keySelecionada && c.abatidoCents > 0)
+        .map((c) => ({
+          fonteKey: c.keySelecionada,
+          custeioStr: ehCap ? "" : numberToMoedaInput(c.abatidoCents / 100),
+          capitalStr: ehCap ? numberToMoedaInput(c.abatidoCents / 100) : "",
+        })),
+    ];
+    return avaliarConflitosCronologicosPortaria(simuladas, { forcarModoRateio: true });
+  }, [modalRateioSaldo, resumoCascataModal, avaliarConflitosCronologicosPortaria]);
 
   const competenciaDataAtual = useMemo(
     () => extrairCompetenciaDeDataIso(dataPagamento),
@@ -1809,7 +2165,10 @@ export default function ModalDespesaPdaf({
   const totalNota = somaCusteio + somaCapital;
   const totalNovosArquivos = osFiles.length + nfFiles.length + cpFiles.length;
 
-  async function executarPersistenciaDespesa(listaParcelasAlvo = parcelas) {
+  async function executarPersistenciaDespesa(
+    listaParcelasAlvo = parcelas,
+    { ignorarConflitoCronoRateio = false } = {}
+  ) {
     const compData = extrairCompetenciaDeDataIso(dataPagamento);
     if (!compData) {
       setDestacarCampoData(true);
@@ -1955,6 +2314,22 @@ export default function ModalDespesaPdaf({
           valor_custeio: vc,
           valor_capital: vk,
         });
+      }
+    }
+
+    // Alerta Prêmium de Incoerência Cronológica (ratear/zerar portaria com despesa posterior ou usar portaria já rateada antes)
+    if (!ignorarConflitoCronoRateio) {
+      const conflitosSalvar = avaliarConflitosCronologicosPortaria(
+        listaParcelasAlvo,
+        { forcarModoRateio: listaParcelasAlvo.length >= 2 }
+      );
+      if (conflitosSalvar.length > 0) {
+        setModalConflitoCronoRateio({
+          aberto: true,
+          conflitos: conflitosSalvar,
+          parcelasPendentes: listaParcelasAlvo.map((p) => ({ ...p })),
+        });
+        return false;
       }
     }
 
@@ -2927,6 +3302,96 @@ export default function ModalDespesaPdaf({
                           </button>
                         </div>
                       ))}
+
+                    {/* Alerta Prêmium inline: ratear/zerar portaria com despesa posterior OU usar portaria já rateada antes */}
+                    {conflitosCronologicosForm
+                      .filter((c) => c.idxParcela === idx)
+                      .map((conf) => (
+                        <div
+                          key={conf.key}
+                          className="rounded-xl bg-amber-50/95 border-2 border-amber-400 p-3 space-y-2"
+                        >
+                          <div className="flex items-start gap-2 text-xs text-amber-950 leading-relaxed">
+                            <ExclamationTriangleIcon className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                            <div className="space-y-1 flex-1">
+                              {conf.tipo === "USO_POSTERIOR_AO_ZERAR_OU_RATEAR" ? (
+                                <p>
+                                  <strong>
+                                    Alerta Cronológico ({conf.nomeFonte} • {conf.naturezaLabel}):
+                                  </strong>{" "}
+                                  você está prestes a{" "}
+                                  <strong>
+                                    {conf.estaRateando && conf.vaiZerar
+                                      ? "ratear e zerar o saldo"
+                                      : conf.estaRateando
+                                      ? "ratear"
+                                      : "zerar o saldo"}
+                                  </strong>{" "}
+                                  desta portaria em{" "}
+                                  <strong>{formatDataBR(dataPagamento)}</strong>, porém já{" "}
+                                  {conf.comprasConflitantes.length > 1
+                                    ? "existem despesas com datas posteriores"
+                                    : "existe uma despesa com data posterior"}{" "}
+                                  utilizando esta mesma portaria
+                                  {conf.saldoRealNaDataReais !== null
+                                    ? ` (sem o consumo posterior de ${formatBRL(
+                                        conf.somaPosterioresReais
+                                      )}, o saldo nesta data seria ${formatBRL(
+                                        conf.saldoRealNaDataReais
+                                      )})`
+                                    : ""}
+                                  :
+                                </p>
+                              ) : (
+                                <p>
+                                  <strong>
+                                    Alerta Cronológico ({conf.nomeFonte} • {conf.naturezaLabel}):
+                                  </strong>{" "}
+                                  esta portaria já foi{" "}
+                                  <strong>rateada com outra fonte em data anterior</strong>{" "}
+                                  (indicando que o saldo já havia sido esgotado antes de{" "}
+                                  <strong>{formatDataBR(dataPagamento)}</strong>):
+                                </p>
+                              )}
+
+                              <div className="space-y-1 pt-0.5">
+                                {conf.comprasConflitantes.map((cc) => (
+                                  <div
+                                    key={`${conf.key}_${cc.despesa_id}_${cc.compra}`}
+                                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/90 border border-amber-300 px-2.5 py-1.5"
+                                  >
+                                    <span className="text-[11px] font-bold text-slate-800">
+                                      Compra {cc.compra} • {formatDataBR(cc.data_pagamento)}
+                                      {Number(cc.exercicio) !== Number(exercicio) ||
+                                      Number(cc.trimestre) !== Number(trimestre)
+                                        ? ` (${cc.trimestre}º Tri/${cc.exercicio})`
+                                        : ""}{" "}
+                                      — {cc.fornecedor} ({formatBRL(cc.valor)})
+                                    </span>
+                                    {onAbrirDespesaExistente && cc.despesa_id > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onAbrirDespesaExistente({
+                                            despesa_id: cc.despesa_id,
+                                            exercicio: cc.exercicio,
+                                            trimestre: cc.trimestre,
+                                            compra: cc.compra,
+                                          })
+                                        }
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-extrabold text-amber-950 bg-amber-200 hover:bg-amber-300 border border-amber-400 transition cursor-pointer"
+                                      >
+                                        <PencilSquareIcon className="w-3.5 h-3.5" />
+                                        Abrir Compra {cc.compra}
+                                      </button>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
                   </div>
                 );
               })}
@@ -3457,6 +3922,89 @@ export default function ModalDespesaPdaf({
 
               {/* Corpo Rolável do Assistente em Cascata */}
               <div className="p-5 space-y-4 overflow-y-auto">
+                {/* Alerta Prêmium de Conflito Cronológico dentro do Modal de Rateio */}
+                {conflitosNoModalRateio.length > 0 && (
+                  <div className="rounded-xl bg-rose-50 border-2 border-rose-400 p-3.5 space-y-2.5 shadow-sm">
+                    {conflitosNoModalRateio.map((conf) => (
+                      <div key={`modal_${conf.key}`} className="space-y-2">
+                        <div className="flex items-start gap-2 text-xs text-rose-950 leading-relaxed">
+                          <ShieldExclamationIcon className="w-5 h-5 text-rose-700 shrink-0 mt-0.5" />
+                          <div className="space-y-1 flex-1">
+                            <div className="text-[11px] font-extrabold uppercase tracking-wider text-rose-800">
+                              Incoerência Cronológica Detectada • {conf.nomeFonte} ({conf.naturezaLabel})
+                            </div>
+                            {conf.tipo === "USO_POSTERIOR_AO_ZERAR_OU_RATEAR" ? (
+                              <p>
+                                Não faz sentido ratear e zerar o saldo desta portaria em{" "}
+                                <strong>{formatDataBR(dataPagamento)}</strong> enquanto existir
+                                despesa com <strong>data posterior</strong> utilizando esta mesma
+                                portaria
+                                {conf.saldoRealNaDataReais !== null ? (
+                                  <>
+                                    {" "}
+                                    (sem o lançamento posterior de{" "}
+                                    <strong>{formatBRL(conf.somaPosterioresReais)}</strong>, o
+                                    saldo disponível em {formatDataBR(dataPagamento)} seria{" "}
+                                    <strong>{formatBRL(conf.saldoRealNaDataReais)}</strong>)
+                                  </>
+                                ) : null}
+                                :
+                              </p>
+                            ) : (
+                              <p>
+                                Esta portaria já foi{" "}
+                                <strong>rateada com outra fonte em data anterior</strong> a{" "}
+                                <strong>{formatDataBR(dataPagamento)}</strong>:
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5 pl-0 sm:pl-7">
+                          {conf.comprasConflitantes.map((cc) => (
+                            <div
+                              key={`mrat_${conf.key}_${cc.despesa_id}_${cc.compra}`}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white border border-rose-200 px-3 py-2"
+                            >
+                              <div className="text-xs text-slate-800">
+                                <strong className="text-rose-950">
+                                  Compra {cc.compra} • {formatDataBR(cc.data_pagamento)}
+                                </strong>
+                                {Number(cc.exercicio) !== Number(exercicio) ||
+                                Number(cc.trimestre) !== Number(trimestre)
+                                  ? ` (${cc.trimestre}º Tri/${cc.exercicio})`
+                                  : ""}{" "}
+                                — {cc.fornecedor}{" "}
+                                <strong className="text-rose-800">
+                                  ({formatBRL(cc.valor)})
+                                </strong>
+                              </div>
+                              {onAbrirDespesaExistente && cc.despesa_id > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setModalRateioSaldo(null);
+                                    onAbrirDespesaExistente({
+                                      despesa_id: cc.despesa_id,
+                                      exercicio: cc.exercicio,
+                                      trimestre: cc.trimestre,
+                                      compra: cc.compra,
+                                    });
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-extrabold text-white bg-rose-600 hover:bg-rose-700 shadow-sm transition cursor-pointer"
+                                >
+                                  <PencilSquareIcon className="w-3.5 h-3.5" />
+                                  Abrir Compra {cc.compra} p/ Ajustar
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {/* Mensagem Executiva de Bloqueio Preventivo */}
                 <div className="rounded-xl bg-amber-50/80 border border-amber-200 p-3.5 text-xs text-amber-950 leading-relaxed">
                   O lançamento de{" "}
@@ -3854,6 +4402,162 @@ export default function ModalDespesaPdaf({
             </div>
           );
         })()}
+
+        {/* ══════════════════════════════════════════════════════════════════════
+            MODAL PRÊMIUM — CONFIRMAÇÃO DE CONFLITO CRONOLÓGICO DE RATEIO / SALDO ZERADO
+            Intercepta o salvamento quando a portaria é rateada/zerada antes de uma
+            despesa posterior que também a utiliza, ou após um rateio anterior.
+           ══════════════════════════════════════════════════════════════════════ */}
+        {modalConflitoCronoRateio?.aberto && (
+          <div className="fixed inset-0 z-[76] flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
+            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden">
+              <div className="px-5 py-4 bg-gradient-to-r from-rose-800 via-rose-700 to-amber-600 text-white flex items-center justify-between shrink-0">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center shrink-0">
+                    <ShieldExclamationIcon className="w-6 h-6 text-white" />
+                  </div>
+                  <div>
+                    <span className="block text-[10px] font-extrabold uppercase tracking-wider text-rose-100">
+                      Auditoria Cronológica de Portarias • {formatDataBR(dataPagamento)}
+                    </span>
+                    <h3 className="text-base font-extrabold leading-tight">
+                      Incoerência Cronológica no Rateio / Saldo da Portaria
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={salvando}
+                  onClick={() => setModalConflitoCronoRateio(null)}
+                  className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                  title="Fechar"
+                >
+                  <XMarkIcon className="w-4 h-4 text-white" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 overflow-y-auto">
+                {modalConflitoCronoRateio.conflitos.map((conf) => (
+                  <div
+                    key={`gate_${conf.key}`}
+                    className="rounded-xl bg-amber-50/90 border border-amber-300 p-3.5 space-y-2.5"
+                  >
+                    <div className="text-xs sm:text-sm text-slate-800 leading-relaxed">
+                      {conf.tipo === "USO_POSTERIOR_AO_ZERAR_OU_RATEAR" ? (
+                        <>
+                          Você está{" "}
+                          <strong className="text-rose-800">
+                            {conf.estaRateando && conf.vaiZerar
+                              ? "rateando e zerando o saldo"
+                              : conf.estaRateando
+                              ? "rateando"
+                              : "zerando o saldo"}
+                          </strong>{" "}
+                          de <strong>{conf.nomeFonte}</strong> ({conf.naturezaLabel}) em{" "}
+                          <strong>{formatDataBR(dataPagamento)}</strong>, porém existe
+                          lançamento com <strong>data posterior</strong> utilizando esta
+                          mesma portaria
+                          {conf.saldoRealNaDataReais !== null ? (
+                            <>
+                              {" "}
+                              (sem esse consumo posterior de{" "}
+                              <strong>{formatBRL(conf.somaPosterioresReais)}</strong>, o
+                              saldo real em {formatDataBR(dataPagamento)} seria{" "}
+                              <strong>{formatBRL(conf.saldoRealNaDataReais)}</strong>)
+                            </>
+                          ) : null}
+                          :
+                        </>
+                      ) : (
+                        <>
+                          Você selecionou <strong>{conf.nomeFonte}</strong> (
+                          {conf.naturezaLabel}) em{" "}
+                          <strong>{formatDataBR(dataPagamento)}</strong>, porém esta
+                          portaria já foi{" "}
+                          <strong className="text-rose-800">
+                            rateada com outra fonte em data anterior
+                          </strong>{" "}
+                          (indicando esgotamento prévio do saldo):
+                        </>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {conf.comprasConflitantes.map((cc) => (
+                        <div
+                          key={`gate_cc_${conf.key}_${cc.despesa_id}_${cc.compra}`}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white border border-amber-300 px-3 py-2"
+                        >
+                          <div className="text-xs text-slate-800">
+                            <strong className="text-slate-950">
+                              Compra {cc.compra} • {formatDataBR(cc.data_pagamento)}
+                            </strong>
+                            {Number(cc.exercicio) !== Number(exercicio) ||
+                            Number(cc.trimestre) !== Number(trimestre)
+                              ? ` (${cc.trimestre}º Tri/${cc.exercicio})`
+                              : ""}{" "}
+                            — {cc.fornecedor}{" "}
+                            <strong className="text-rose-700">
+                              ({formatBRL(cc.valor)})
+                            </strong>
+                          </div>
+                          {onAbrirDespesaExistente && cc.despesa_id > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setModalConflitoCronoRateio(null);
+                                onAbrirDespesaExistente({
+                                  despesa_id: cc.despesa_id,
+                                  exercicio: cc.exercicio,
+                                  trimestre: cc.trimestre,
+                                  compra: cc.compra,
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-extrabold text-white bg-blue-800 hover:bg-blue-900 shadow-sm transition cursor-pointer"
+                            >
+                              <PencilSquareIcon className="w-3.5 h-3.5" />
+                              Abrir Compra {cc.compra} p/ Corrigir
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Recomendação contábil: altere a portaria da despesa posterior (ou escolha outra portaria com saldo integral para esta compra) para não manter uma portaria rateada/esgotada antes de outro pagamento que a utiliza.
+                </p>
+              </div>
+
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={salvando}
+                  onClick={() => setModalConflitoCronoRateio(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-extrabold text-slate-800 bg-white hover:bg-slate-100 border border-slate-300 transition cursor-pointer"
+                >
+                  Voltar e Revisar Portaria
+                </button>
+
+                <button
+                  type="button"
+                  disabled={salvando}
+                  onClick={async () => {
+                    const pendentes = modalConflitoCronoRateio.parcelasPendentes;
+                    setModalConflitoCronoRateio(null);
+                    await executarPersistenciaDespesa(pendentes, {
+                      ignorarConflitoCronoRateio: true,
+                    });
+                  }}
+                  className="px-4 py-2 rounded-xl text-xs font-extrabold text-amber-950 bg-amber-100 hover:bg-amber-200 border border-amber-400 transition cursor-pointer"
+                >
+                  Registrar Mesmo Assim (Revisar Depois)
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* ══════════════════════════════════════════════════════════════════════
             MINI-MODAL PRÊMIUM — MENSAGENS, ALERTAS E CONFIRMAÇÕES DO MÓDULO

@@ -2287,6 +2287,74 @@ export default function PdafPage() {
                 </div>
               </div>
 
+              {(() => {
+                const alertasCronoRateio = (dadosTri?.pendencias || []).filter(
+                  (p) => p.codigo === "RATEIO_PORTARIA_COM_USO_POSTERIOR"
+                );
+                if (alertasCronoRateio.length === 0) return null;
+                return (
+                  <div className="rounded-xl bg-amber-50/95 border-2 border-amber-400 p-3.5 space-y-2.5">
+                    {alertasCronoRateio.map((al, idxAl) => (
+                      <div
+                        key={`crono_tri_${idxAl}_${al.portaria_id || ""}_${al.compra || ""}`}
+                        className="flex flex-wrap items-start justify-between gap-3"
+                      >
+                        <div className="flex items-start gap-2.5 text-xs text-amber-950 leading-relaxed flex-1 min-w-[260px]">
+                          <ExclamationTriangleIcon className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                          <div>
+                            <span className="block text-[10px] font-extrabold uppercase tracking-wider text-amber-800">
+                              Alerta Contábil • Rateio / Esgotamento Antes de Despesa Posterior
+                            </span>
+                            <span>{al.mensagem}</span>
+                          </div>
+                        </div>
+
+                        {!bloqueado && (
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            {al.despesa_rateada_id > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleAbrirDespesaExistente({
+                                    despesa_id: al.despesa_rateada_id,
+                                    exercicio: al.exercicio_rateio || exercicio,
+                                    trimestre: al.trimestre_rateio || trimestreSelecionado,
+                                    compra: al.compra_rateada,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold text-slate-800 bg-white hover:bg-slate-100 border border-amber-400 transition cursor-pointer"
+                              >
+                                <PencilSquareIcon className="w-3.5 h-3.5" />
+                                Editar Compra {al.compra_rateada}
+                              </button>
+                            )}
+                            {Array.isArray(al.compras_posteriores) &&
+                              al.compras_posteriores.map((cp) => (
+                                <button
+                                  key={`btn_cp_${cp.despesa_id}`}
+                                  type="button"
+                                  onClick={() =>
+                                    handleAbrirDespesaExistente({
+                                      despesa_id: cp.despesa_id,
+                                      exercicio: cp.exercicio || exercicio,
+                                      trimestre: cp.trimestre || trimestreSelecionado,
+                                      compra: cp.compra,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold text-white bg-amber-700 hover:bg-amber-800 shadow-sm transition cursor-pointer"
+                                >
+                                  <PencilSquareIcon className="w-3.5 h-3.5" />
+                                  Editar Compra {cp.compra}
+                                </button>
+                              ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse min-w-[980px] text-xs sm:text-sm">
                   <thead>
@@ -2853,6 +2921,7 @@ export default function PdafPage() {
         onAbrirDespesaExistente={handleAbrirDespesaExistente}
         despesaEdicao={modalDespesa.item}
         despesasExistentes={dados?.despesas || []}
+        recursosProprios={dados?.recursos_proprios || []}
         modoRateioInicial={modalDespesa.rateio}
         onSalvo={(anoAlvo) => carregarPdaf(anoAlvo || exercicio)}
       />

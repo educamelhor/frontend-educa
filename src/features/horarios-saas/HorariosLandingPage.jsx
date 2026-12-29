@@ -31,9 +31,9 @@ import {
 } from "@heroicons/react/24/outline";
 import api from "../../services/api";
 
-// Quando gravar o vídeo de demonstração de 2 min no YouTube, basta preencher a URL embed abaixo
-// Ex.: "https://www.youtube.com/embed/SEU_VIDEO_ID"
-const YOUTUBE_DEMO_EMBED_URL = "";
+// Vídeo oficial de demonstração (2m09s Full HD 1080p — Canal Oficial Educa.Melhor @sistemaeducamelhor)
+const YOUTUBE_VIDEO_ID = "l9Z1Wy7AYsc";
+const YOUTUBE_DEMO_EMBED_URL = `https://www.youtube.com/embed/${YOUTUBE_VIDEO_ID}?rel=0`;
 
 const WHATSAPP_COMERCIAL_E164 = "5561999351166";
 const WHATSAPP_COMERCIAL_DISPLAY = "(61) 99935-1166";
@@ -357,6 +357,8 @@ export default function HorariosLandingPage() {
   const [mostrarWhatsAppFlutuante, setMostrarWhatsAppFlutuante] = useState(false);
   const [faqAberta, setFaqAberta] = useState(0);
   const [videoAberto, setVideoAberto] = useState(false);
+  const [videoInlineAtivo, setVideoInlineAtivo] = useState(false);
+  const [thumbVideoFallback, setThumbVideoFallback] = useState(false);
 
   useEffect(() => {
     const prevTitle = document.title;
@@ -474,6 +476,23 @@ export default function HorariosLandingPage() {
     if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
+  const abrirVideoDemoInline = (origem = "Vitrine Vídeo") => {
+    registrarBeaconFunil(
+      "CLICK_VIDEO_DEMO",
+      `${origem} • ~${turmasSimuladas}t${escolaPersonalizada ? ` • ${escolaPersonalizada}` : ""}`
+    );
+    setVideoInlineAtivo(true);
+    scrollToSection("demonstracao-video");
+  };
+
+  const abrirVideoDemoModal = (origem = "Modal Simulador") => {
+    registrarBeaconFunil(
+      "CLICK_VIDEO_DEMO",
+      `${origem} • ~${turmasSimuladas}t${escolaPersonalizada ? ` • ${escolaPersonalizada}` : ""}`
+    );
+    setVideoAberto(true);
+  };
+
   return (
     <div className="min-h-screen w-full max-w-[100vw] overflow-x-hidden bg-slate-950 text-white selection:bg-amber-400 selection:text-slate-950">
       {/* =====================================================================
@@ -496,6 +515,14 @@ export default function HorariosLandingPage() {
           </Link>
 
           <nav className="hidden lg:flex items-center gap-6 text-xs font-bold text-slate-300">
+            <button
+              type="button"
+              onClick={() => scrollToSection("demonstracao-video")}
+              className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-200 transition cursor-pointer"
+            >
+              <PlayCircleIcon className="h-4 w-4" />
+              Vídeo na Prática (2 min)
+            </button>
             <button
               type="button"
               onClick={() => scrollToSection("comparativo")}
@@ -712,6 +739,19 @@ export default function HorariosLandingPage() {
               </a>
             </div>
 
+            {YOUTUBE_DEMO_EMBED_URL && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => abrirVideoDemoInline("Hero CTA Vídeo")}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/8 hover:bg-white/15 border border-amber-400/35 text-amber-200 hover:text-white font-extrabold text-xs sm:text-sm transition cursor-pointer"
+                >
+                  <PlayCircleIcon className="h-5 w-5 text-amber-300 shrink-0" />
+                  <span>Assistir Demonstração Oficial na Prática (2 min)</span>
+                </button>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-blue-200/75">
               <span>✓ Sem cartão no teste</span>
               <span>✓ Orçamento PDF em 1 clique</span>
@@ -735,7 +775,7 @@ export default function HorariosLandingPage() {
                 {YOUTUBE_DEMO_EMBED_URL ? (
                   <button
                     type="button"
-                    onClick={() => setVideoAberto(true)}
+                    onClick={() => abrirVideoDemoModal("Topo Simulador")}
                     className="inline-flex items-center gap-1 text-[11px] font-extrabold text-amber-300 hover:text-amber-200 shrink-0 cursor-pointer"
                   >
                     <PlayCircleIcon className="h-4 w-4" />
@@ -1085,15 +1125,122 @@ export default function HorariosLandingPage() {
             </div>
             <div className="aspect-video w-full bg-black">
               <iframe
-                src={YOUTUBE_DEMO_EMBED_URL}
+                src={`${YOUTUBE_DEMO_EMBED_URL}&autoplay=1`}
                 title="Demonstração Educa Horários"
                 className="w-full h-full"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 allowFullScreen
               />
             </div>
           </div>
         </div>
+      )}
+
+      {/* =====================================================================
+          VITRINE EM VÍDEO FULL HD (2 MINUTOS — CARREGAMENTO INSTANTÂNEO 0ms)
+         ===================================================================== */}
+      {YOUTUBE_DEMO_EMBED_URL && (
+        <section
+          id="demonstracao-video"
+          className="py-12 sm:py-16 bg-gradient-to-b from-slate-950 via-indigo-950/25 to-slate-950 border-b border-white/10"
+        >
+          <div className="max-w-5xl mx-auto px-4 sm:px-6 space-y-6">
+            <div className="text-center space-y-2 max-w-3xl mx-auto">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/15 border border-amber-400/35 text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
+                <PlayCircleIcon className="h-4 w-4" />
+                Demonstração Real • 2 Minutos • Full HD
+              </span>
+              <h2 className="text-xl sm:text-3xl font-extrabold text-white">
+                Veja 600 aulas em 20 turmas fechando em 100% — do Setup Rápido aos PDFs A4 e Excel
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-300">
+                Sem cortes mágicos: telas reais do sistema rodando direto no navegador, sem instalar nada no Windows.
+              </p>
+            </div>
+
+            <div className="rounded-3xl bg-slate-900/95 border border-amber-400/30 shadow-2xl shadow-indigo-950/70 overflow-hidden">
+              <div className="px-4 py-2.5 bg-slate-950/90 border-b border-white/10 flex items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="h-2.5 w-2.5 rounded-full bg-rose-500/80 shrink-0" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-amber-400/80 shrink-0" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/80 shrink-0" />
+                  <span className="ml-1.5 font-bold text-slate-300 truncate">
+                    Educa Horários 2027 • Demonstração Oficial Completa
+                  </span>
+                </div>
+                <span className="shrink-0 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 font-extrabold text-[10px]">
+                  2:09 • 1080p
+                </span>
+              </div>
+
+              <div className="relative aspect-video w-full bg-slate-950">
+                {videoInlineAtivo ? (
+                  <iframe
+                    src={`${YOUTUBE_DEMO_EMBED_URL}&autoplay=1`}
+                    title="Educa Horários 2027: Como Fechar 100% do Horário Escolar em Minutos"
+                    className="w-full h-full"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    allowFullScreen
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      registrarBeaconFunil(
+                        "CLICK_VIDEO_DEMO",
+                        `Player Principal • ~${turmasSimuladas}t${
+                          escolaPersonalizada ? ` • ${escolaPersonalizada}` : ""
+                        }`
+                      );
+                      setVideoInlineAtivo(true);
+                    }}
+                    aria-label="Reproduzir vídeo de demonstração do Educa Horários"
+                    className="group relative w-full h-full block text-left cursor-pointer overflow-hidden"
+                  >
+                    <img
+                      src={
+                        thumbVideoFallback
+                          ? `https://i.ytimg.com/vi/${YOUTUBE_VIDEO_ID}/hqdefault.jpg`
+                          : `https://i.ytimg.com/vi/${YOUTUBE_VIDEO_ID}/maxresdefault.jpg`
+                      }
+                      onError={() => setThumbVideoFallback(true)}
+                      alt="Demonstração Oficial Educa Horários 2027"
+                      loading="lazy"
+                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/20 to-transparent flex flex-col items-center justify-center p-4">
+                      <div className="h-16 w-16 sm:h-20 sm:w-20 rounded-full bg-amber-400 group-hover:bg-amber-300 text-slate-950 flex items-center justify-center shadow-2xl shadow-amber-500/50 ring-8 ring-amber-400/25 transition-transform duration-200 group-hover:scale-110">
+                        <svg viewBox="0 0 24 24" fill="currentColor" className="h-8 w-8 sm:h-10 sm:w-10 ml-1">
+                          <path d="M8 5.14v14l11-7-11-7z" />
+                        </svg>
+                      </div>
+                      <span className="mt-3 px-3.5 py-1.5 rounded-full bg-slate-950/90 border border-amber-400/50 text-xs sm:text-sm font-extrabold text-white shadow-lg">
+                        ▶ Toque para assistir na prática (2m09s)
+                      </span>
+                    </div>
+                  </button>
+                )}
+              </div>
+
+              <div className="p-3.5 sm:p-4 bg-slate-950/85 border-t border-white/10 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] sm:text-[11px] font-bold text-slate-300">
+                  <span className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10">00:23 Setup BNCC s/ CPF</span>
+                  <span className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10">00:39 600 Aulas 100%</span>
+                  <span className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10">01:13 Mosaico A4 &amp; Mural</span>
+                  <span className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10">01:38 Excel 4 Abas</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => irParaCriarConta()}
+                  className="shrink-0 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-slate-950 font-extrabold text-xs shadow-lg transition cursor-pointer"
+                >
+                  <span>Testar Grátis na Minha Escola</span>
+                  <ArrowRightIcon className="h-4 w-4 stroke-[2.5]" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
       )}
 
       {/* =====================================================================

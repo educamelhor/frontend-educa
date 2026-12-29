@@ -377,6 +377,8 @@ export default function PlataformaFaturamentoHorariosTab() {
         return { txt: "⚡ Clicou Criar Conta", cls: "bg-indigo-100 text-indigo-800 border-indigo-300" };
       case "CLICK_WHATSAPP":
         return { txt: "💬 Clicou WhatsApp", cls: "bg-emerald-100 text-emerald-800 border-emerald-300" };
+      case "CLICK_VIDEO_DEMO":
+        return { txt: "🎬 Assistiu Vídeo Demo", cls: "bg-rose-100 text-rose-900 border-rose-300" };
       case "SOLICITOU_OTP":
         return { txt: "📩 Solicitou Código E-mail", cls: "bg-blue-100 text-blue-800 border-blue-300" };
       case "CONFIRMOU_TRIAL":

@@ -12,24 +12,24 @@ import React, { useState, useEffect, useCallback } from "react";
 import api from "../../../services/api";
 
 const round2 = (v) => Math.round((Number(v) + Number.EPSILON) * 100) / 100;
+const fmtPt = (v) => Number(v || 0).toFixed(1).replace(".", ",");
 
-// ── Cor da célula de média anual ─────────────────────────────────────────────
-function corCelulaMedia(media) {
+// ── Cor da célula de média anual parametrizada pela política da escola ───────
+function corCelulaMedia(media, mediaAprovacao = 5.0, mediaDestaque = 7.0) {
   if (media === null || media === undefined || Number.isNaN(Number(media))) return { bg: "#f8fafc", text: "#94a3b8", border: "#e2e8f0" };
   const m = round2(media);
-  if (m >= 7)  return { bg: "#dcfce7", text: "#15803d", border: "#86efac" }; // verde (destaque)
-  if (m < 5)   return { bg: "#fee2e2", text: "#b91c1c", border: "#fca5a5" }; // vermelho (atenção)
-  return { bg: "#f8fafc", text: "#374151", border: "#e2e8f0" }; // neutro (5.00 a 6.99)
+  if (m >= mediaDestaque) return { bg: "#dcfce7", text: "#15803d", border: "#86efac" };
+  if (m < mediaAprovacao) return { bg: "#fee2e2", text: "#b91c1c", border: "#fca5a5" };
+  return { bg: "#f8fafc", text: "#374151", border: "#e2e8f0" };
 }
 
-// ── Cálculo e cor de pontos faltantes para atingir média 5,00 ────────────────
-// Meta anual = 20,00 pontos acumulados (média arredondada em 2 casas >= 5,00)
-function calcularPontosFaltantes(media, soma) {
+// ── Cálculo e cor de pontos faltantes parametrizado pela política avaliativa ─
+function calcularPontosFaltantes(media, soma, mediaAprovacao = 5.0, qtdPeriodos = 4, metaPontos = 20.0) {
   if (media === null || media === undefined || Number.isNaN(Number(media))) return null;
   const mediaR = round2(media);
-  if (mediaR >= 5.0) return 0; // Meta anual atingida
-  const somaAtual = soma !== undefined && soma !== null ? Number(soma) : (mediaR * 4);
-  return round2(Math.max(0.01, 20.0 - somaAtual));
+  if (mediaR >= mediaAprovacao) return 0;
+  const somaAtual = soma !== undefined && soma !== null ? Number(soma) : (mediaR * qtdPeriodos);
+  return round2(Math.max(0.01, metaPontos - somaAtual));
 }
 
 function corCelulaPontos(pontosFaltantes, media) {
@@ -49,6 +49,7 @@ export default function ModalMediaAnualPedagogico({ turma, anoLetivo, onClose })
   const [disciplinas, setDisciplinas]                 = useState([]);
   const [medias, setMedias]                           = useState({});
   const [somas, setSomas]                             = useState({});
+  const [politica, setPolitica]                       = useState(null);
   const [erro, setErro]                               = useState(null);
 
   const carregar = useCallback(async () => {
@@ -64,6 +65,7 @@ export default function ModalMediaAnualPedagogico({ turma, anoLetivo, onClose })
         setDisciplinas(data.disciplinas || []);
         setMedias(data.medias || {});
         setSomas(data.somas || {});
+        setPolitica(data.politica_avaliativa || null);
       } else {
         setErro("Não foi possível carregar a média anual.");
       }
@@ -78,6 +80,13 @@ export default function ModalMediaAnualPedagogico({ turma, anoLetivo, onClose })
   useEffect(() => { carregar(); }, [carregar]);
 
   const turmaNome = turma?.nome || turma?.turma || "";
+  const mediaApr = Number(politica?.media_aprovacao ?? 5.0);
+  const mediaDest = Number(politica?.media_destaque ?? 7.0);
+  const qtdPer = Number(politica?.quantidade_periodos ?? 4);
+  const metaPts = Number(politica?.meta_pontos_anual ?? round2(mediaApr * qtdPer));
+  const rotPl = String(politica?.rotulos_periodo?.plural || "bimestres").toLowerCase();
+  const mAprStr = fmtPt(mediaApr);
+  const mDestStr = fmtPt(mediaDest);
 
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
@@ -122,15 +131,15 @@ export default function ModalMediaAnualPedagogico({ turma, anoLetivo, onClose })
           }}>
             <div>
               <div style={{ fontSize: "0.7rem", fontWeight: 700, color: "#bfdbfe", textTransform: "uppercase", letterSpacing: "0.08em" }}>
-                {modoPontosFaltantes ? "Pontos Faltantes (Meta 5,0)" : "Média Anual"}
+                {modoPontosFaltantes ? `Pontos Faltantes (Meta ${mAprStr})` : "Média Anual"}
               </div>
               <h2 style={{ margin: 0, color: "#fff", fontSize: "1.35rem", fontWeight: 800 }}>
                 Turma {turmaNome}
               </h2>
               <div style={{ fontSize: "0.78rem", color: "#93c5fd", marginTop: 2 }}>
                 {modoPontosFaltantes
-                  ? `Pontos faltantes para média 5,0 (Meta anual: 20 pontos) · Ano Letivo ${anoLetivo}`
-                  : `Média acumulada (Soma dos bimestres ÷ 4) · Ano Letivo ${anoLetivo}`}
+                  ? `Pontos faltantes para média ${mAprStr} (Meta anual: ${fmtPt(metaPts)} pontos) · Ano Letivo ${anoLetivo}`
+                  : `Média acumulada (Soma dos ${rotPl} ÷ ${qtdPer}) · Ano Letivo ${anoLetivo}`}
               </div>
             </div>
 
@@ -216,9 +225,9 @@ export default function ModalMediaAnualPedagogico({ turma, anoLetivo, onClose })
           }}>
             {modoPontosFaltantes ? (
               [
-                { cor: "#dcfce7", borda: "#86efac", texto: "#15803d", label: "✓ Meta atingida (Média ≥ 5,0)" },
-                { cor: "#fee2e2", borda: "#fca5a5", texto: "#b91c1c", label: "Pontos faltantes para média 5,0" },
-              ].map(({ cor, borda, texto, label }) => (
+                { cor: "#dcfce7", borda: "#86efac", texto: "#15803d", label: `✓ Meta atingida (Média ≥ ${mAprStr})` },
+                { cor: "#fee2e2", borda: "#fca5a5", texto: "#b91c1c", label: `Pontos faltantes para média ${mAprStr}` },
+              ].map(({ cor, borda, label }) => (
                 <div key={label} style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <span style={{
                     display: "inline-block", width: 16, height: 16, borderRadius: 4,
@@ -229,10 +238,10 @@ export default function ModalMediaAnualPedagogico({ turma, anoLetivo, onClose })
               ))
             ) : (
               [
-                { cor: "#dcfce7", borda: "#86efac", texto: "#15803d", label: "Média ≥ 7,0 — destaque" },
-                { cor: "#fee2e2", borda: "#fca5a5", texto: "#b91c1c", label: "Média < 5,0 — atenção" },
-                { cor: "#f8fafc", borda: "#e2e8f0", texto: "#374151", label: "5,0 ≤ Média < 7,0 — regular" },
-              ].map(({ cor, borda, texto, label }) => (
+                { cor: "#dcfce7", borda: "#86efac", texto: "#15803d", label: `Média ≥ ${mDestStr} — destaque` },
+                { cor: "#fee2e2", borda: "#fca5a5", texto: "#b91c1c", label: `Média < ${mAprStr} — atenção` },
+                { cor: "#f8fafc", borda: "#e2e8f0", texto: "#374151", label: `${mAprStr} ≤ Média < ${mDestStr} — regular` },
+              ].map(({ cor, borda, label }) => (
                 <div key={label} style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <span style={{
                     display: "inline-block", width: 16, height: 16, borderRadius: 4,
@@ -244,8 +253,8 @@ export default function ModalMediaAnualPedagogico({ turma, anoLetivo, onClose })
             )}
             <span style={{ fontSize: "0.68rem", color: "#94a3b8", marginLeft: "auto", fontStyle: "italic" }}>
               {modoPontosFaltantes
-                ? "🎯 Meta anual: 20 pontos acumulados (5,0 × 4 bimestres)"
-                : "📈 Disciplinas anuais · Cálculo contínuo (Soma das notas lançadas ÷ 4)"}
+                ? `🎯 Meta anual: ${fmtPt(metaPts)} pontos acumulados (${mAprStr} × ${qtdPer} ${rotPl})`
+                : `📈 Cálculo contínuo (Soma das notas lançadas ÷ ${qtdPer} ${rotPl})`}
             </span>
           </div>
 
@@ -324,7 +333,7 @@ export default function ModalMediaAnualPedagogico({ turma, anoLetivo, onClose })
                       .map(d => medias[`${aluno.id}_${d.id}`])
                       .filter(m => m !== undefined && m !== null);
 
-                    const isDestaque = mediasDoAluno.length > 0 && mediasDoAluno.every(m => m >= 7);
+                    const isDestaque = mediasDoAluno.length > 0 && mediasDoAluno.every(m => m >= mediaDest);
                     const rowBg = rowIdx % 2 === 0 ? "#fff" : "#f8fafc";
 
                     return (
@@ -368,11 +377,11 @@ export default function ModalMediaAnualPedagogico({ turma, anoLetivo, onClose })
                           const key = `${aluno.id}_${disc.id}`;
                           const media = medias[key];
                           const soma = somas[key];
-                          const pontosFaltantes = calcularPontosFaltantes(media, soma);
+                          const pontosFaltantes = calcularPontosFaltantes(media, soma, mediaApr, qtdPer, metaPts);
 
                           const cor = modoPontosFaltantes
                             ? corCelulaPontos(pontosFaltantes, media)
-                            : corCelulaMedia(media);
+                            : corCelulaMedia(media, mediaApr, mediaDest);
 
                           let title = "Sem notas lançadas";
                           if (media !== undefined && media !== null) {
@@ -380,7 +389,7 @@ export default function ModalMediaAnualPedagogico({ turma, anoLetivo, onClose })
                             if (modoPontosFaltantes) {
                               title = pontosFaltantes === 0
                                 ? `Meta atingida! Média atual: ${mFmt}`
-                                : `Faltam ${pontosFaltantes.toFixed(2).replace(".", ",")} pontos para atingir média 5,00 (Média atual: ${mFmt})`;
+                                : `Faltam ${pontosFaltantes.toFixed(2).replace(".", ",")} pontos para atingir média ${mAprStr} (Média atual: ${mFmt})`;
                             } else {
                               title = `Média Anual: ${mFmt}`;
                             }

@@ -6,6 +6,7 @@ import ModalZoomFoto from "./ModalZoomFoto";
 import ModalRegistroConselhoPedagogico from "./ModalRegistroConselhoPedagogico";
 import ModalMapaNotaPedagogico from "./ModalMapaNota";
 import ModalMediaAnualPedagogico from "./ModalMediaAnual";
+import ModalDeliberacaoConselho, { obterEstiloDeliberacao } from "./ModalDeliberacaoConselho";
 import {
   EyeIcon,
   DocumentTextIcon,
@@ -67,6 +68,34 @@ export default function ConselhoClasse() {
 
   // Média Anual
   const [modalMediaAnualOpen, setModalMediaAnualOpen] = useState(false);
+
+  // Deliberação Soberana & Ata do Conselho (Res. nº 2/2023–CEDF)
+  const [modalDeliberacaoOpen, setModalDeliberacaoOpen] = useState(false);
+  const [alunoDeliberacaoFocoId, setAlunoDeliberacaoFocoId] = useState(null);
+  const [deliberacoesPorAlunoId, setDeliberacoesPorAlunoId] = useState({});
+  const [ataFechadaTurma, setAtaFechadaTurma] = useState(false);
+
+  const carregarDeliberacoesTurma = async (turmaIdAlvo, anoAlvo) => {
+    if (!turmaIdAlvo) return;
+    try {
+      const { data } = await api.get("/api/conselho/deliberacoes", {
+        params: { turma_id: turmaIdAlvo, ano_letivo: anoAlvo, periodo: "FINAL" },
+      });
+      if (data?.ok) {
+        const mapa = {};
+        for (const al of data.alunos || []) {
+          if (al.deliberacao) {
+            mapa[al.aluno_id] = al.deliberacao;
+          }
+        }
+        setDeliberacoesPorAlunoId(mapa);
+        setAtaFechadaTurma(Boolean(data.ata?.fechada));
+      }
+    } catch {
+      setDeliberacoesPorAlunoId({});
+      setAtaFechadaTurma(false);
+    }
+  };
 
   function abrirModalBoletim(codigo) {
     setCodigoAlunoBoletim(codigo);
@@ -132,12 +161,15 @@ export default function ConselhoClasse() {
     setTurmaSelecionada(turma);
     setLoadingAlunos(true);
     setAlunosTurma([]);
+    setDeliberacoesPorAlunoId({});
+    setAtaFechadaTurma(false);
     try {
       const escola_id = localStorage.getItem("escola_id") || 1;
       const { data } = await api.get(`/api/alunos`, {
         params: { turma_id: turma.id, ano_letivo: anoLetivo, contexto: "conselho" },
       });
       setAlunosTurma(data?.alunos || data || []);
+      carregarDeliberacoesTurma(turma.id, anoLetivo);
     } catch (err) {
       console.error("Erro ao buscar alunos da turma:", err);
     } finally {
@@ -277,6 +309,29 @@ export default function ConselhoClasse() {
             >
               📈 MÉDIA ANUAL
             </button>
+            <button
+              onClick={() => {
+                setAlunoDeliberacaoFocoId(null);
+                setModalDeliberacaoOpen(true);
+              }}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                padding: "6px 14px",
+                borderRadius: "8px",
+                fontWeight: 700,
+                fontSize: "0.8rem",
+                cursor: "pointer",
+                border: ataFechadaTurma ? "2px solid #059669" : "2px solid #7c3aed",
+                backgroundColor: ataFechadaTurma ? "#ecfdf5" : "#f5f3ff",
+                color: ataFechadaTurma ? "#047857" : "#6d28d9",
+                transition: "all 0.15s",
+                boxShadow: "0 2px 6px rgba(124,58,237,0.15)",
+              }}
+            >
+              {ataFechadaTurma ? "🔒 ATA ASSINADA" : "⚖️ DELIBERAÇÃO FINAL / ATA"}
+            </button>
           </div>
 
           {loadingAlunos ? (
@@ -316,9 +371,31 @@ export default function ConselhoClasse() {
                         />
                       </td>
 
-                      {/* Nome */}
+                      {/* Nome + Badge de Deliberação Final */}
                       <td className="py-2 px-2 text-left font-medium">
-                        {aluno.estudante}
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span>{aluno.estudante}</span>
+                          {deliberacoesPorAlunoId[aluno.id] && (() => {
+                            const st = obterEstiloDeliberacao(
+                              deliberacoesPorAlunoId[aluno.id].deliberacao_status
+                            );
+                            return (
+                              <span
+                                style={{
+                                  backgroundColor: st.bg,
+                                  color: st.text,
+                                  border: `1px solid ${st.border}`,
+                                  borderRadius: 999,
+                                  padding: "1px 8px",
+                                  fontSize: "0.7rem",
+                                  fontWeight: 700,
+                                }}
+                              >
+                                {st.label}
+                              </span>
+                            );
+                          })()}
+                        </div>
                       </td>
 
                       {/* Ações */}
@@ -345,7 +422,13 @@ export default function ConselhoClasse() {
                             <IdentificationIcon className="h-6 w-6 text-gray-600 hover:text-purple-600" />
                           </button>
 
-                          <button>
+                          <button
+                            onClick={() => {
+                              setAlunoDeliberacaoFocoId(aluno.id);
+                              setModalDeliberacaoOpen(true);
+                            }}
+                            title="Deliberação Final do Conselho de Classe"
+                          >
                             <PencilIcon className="h-6 w-6 text-gray-600 hover:text-yellow-600" />
                           </button>
                         </div>
@@ -392,7 +475,19 @@ export default function ConselhoClasse() {
           open={modalRegistroOpen}
           aluno={alunoRegistro}
           turmaId={turmaSelecionada?.id ?? null}
+          anoLetivo={anoLetivo}
           onClose={() => setModalRegistroOpen(false)}
+        />
+      )}
+
+      {modalDeliberacaoOpen && turmaSelecionada && (
+        <ModalDeliberacaoConselho
+          open={modalDeliberacaoOpen}
+          turma={turmaSelecionada}
+          anoLetivo={anoLetivo}
+          alunoFocoId={alunoDeliberacaoFocoId}
+          onClose={() => setModalDeliberacaoOpen(false)}
+          onSaved={() => carregarDeliberacoesTurma(turmaSelecionada.id, anoLetivo)}
         />
       )}
 

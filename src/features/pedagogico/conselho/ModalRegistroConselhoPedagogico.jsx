@@ -41,8 +41,9 @@ function formatarData(iso) {
 
 export default function ModalRegistroConselhoPedagogico({
   open,
-  aluno,        // { codigo, estudante }
+  aluno,        // { codigo, estudante, id }
   turmaId,      // turma_id atual
+  anoLetivo = null,
   onClose,
 }) {
   const [registros, setRegistros] = useState([]);
@@ -51,6 +52,7 @@ export default function ModalRegistroConselhoPedagogico({
 
   // Novo registro
   const [novoTexto, setNovoTexto] = useState("");
+  const [periodoNumero, setPeriodoNumero] = useState("");
   const [salvando, setSalvando] = useState(false);
   const [sucessoMsg, setSucessoMsg] = useState(null);
   const [erroSalvar, setErroSalvar] = useState(null);
@@ -81,6 +83,7 @@ export default function ModalRegistroConselhoPedagogico({
 
     const params = { aluno_codigo: aluno.codigo };
     if (turmaId) params.turma_id = turmaId;
+    if (anoLetivo) params.ano_letivo = anoLetivo;
 
     api
       .get("/api/conselho/registros", { params })
@@ -109,7 +112,10 @@ export default function ModalRegistroConselhoPedagogico({
     try {
       await api.post("/api/conselho/registros", {
         aluno_codigo: aluno.codigo,
+        aluno_id: aluno.id || null,
         turma_id: turmaId,
+        ano_letivo: anoLetivo || undefined,
+        periodo_numero: periodoNumero ? Number(periodoNumero) : null,
         texto: novoTexto.trim(),
         usuario_perfil: "pedagogico",
       });
@@ -255,6 +261,14 @@ export default function ModalRegistroConselhoPedagogico({
                     <span className="text-white font-semibold text-sm flex-1 min-w-0">
                       {reg.usuario_nome || "Usuário"}
                     </span>
+                    {!reg.excluido && reg.periodo_numero && (
+                      <span
+                        className="px-2 py-0.5 rounded-full text-xs font-semibold flex-shrink-0"
+                        style={{ background: "rgba(16,185,129,0.18)", color: "#6ee7b7" }}
+                      >
+                        {reg.periodo_numero}º Período
+                      </span>
+                    )}
                     {!reg.excluido && reg.usuario_perfil && (
                       <span
                         className="px-2 py-0.5 rounded-full text-xs font-medium flex-shrink-0"

@@ -7,6 +7,7 @@
 // ============================================================================
 import React, { useState, useMemo } from "react";
 import HorarioAulasSection from "./HorarioAulasSection.jsx";
+import PoliticaAvaliativaSection from "./PoliticaAvaliativaSection.jsx";
 
 const MESES_NOMES = [
   "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
@@ -189,6 +190,28 @@ export default function AnoLetivoGovernanca({
     for (let s = 1; s <= 2; s++) {
       const p = (periodos || []).find((x) => x.tipo === "semestre" && Number(x.numero) === s);
       const excs = (excecoes || []).filter((e) => e.tipo === "semestre" && Number(e.numero) === s);
+      if (p?.data_inicio && p?.data_fim) {
+        const st = calcularEstatisticasPeriodo(p.data_inicio, p.data_fim, excs);
+        if (st.configurado) {
+          configurados++;
+          totalDias += st.totalDiasLetivos;
+          totalSabados += st.sabadosLetivos;
+          totalDesmarcados += st.diasUteisDesmarcados;
+        }
+      }
+    }
+    return { totalDias, configurados, totalSabados, totalDesmarcados };
+  }, [periodos, excecoes]);
+
+  // Cálculo acumulado dos 3 Trimestres
+  const resumoTrimestres = useMemo(() => {
+    let totalDias = 0;
+    let configurados = 0;
+    let totalSabados = 0;
+    let totalDesmarcados = 0;
+    for (let t = 1; t <= 3; t++) {
+      const p = (periodos || []).find((x) => x.tipo === "trimestre" && Number(x.numero) === t);
+      const excs = (excecoes || []).filter((e) => e.tipo === "trimestre" && Number(e.numero) === t);
       if (p?.data_inicio && p?.data_fim) {
         const st = calcularEstatisticasPeriodo(p.data_inicio, p.data_fim, excs);
         if (st.configurado) {
@@ -607,6 +630,118 @@ export default function AnoLetivoGovernanca({
           })}
         </div>
       </div>
+
+      {/* =====================================================================
+          CONTAINER 2.1: ORGANIZAÇÃO POR TRIMESTRES (3 BADGES — REGIME TRIMESTRAL)
+      ===================================================================== */}
+      <div style={{
+        margin: "0 20px 20px",
+        padding: "20px",
+        borderRadius: "14px",
+        background: "linear-gradient(135deg, #f8fafc 0%, #fffbeb 100%)",
+        border: "1.5px solid #fde68a",
+        boxShadow: "0 4px 14px rgba(217, 119, 6, 0.08)",
+      }}>
+        <div style={{
+          display: "flex",
+          alignItems: "flex-start",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 12,
+          marginBottom: 14,
+        }}>
+          <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
+            <div style={{
+              width: 42,
+              height: 42,
+              borderRadius: 12,
+              background: "linear-gradient(135deg, #d97706 0%, #b45309 100%)",
+              color: "#fff",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              fontSize: 20,
+              flexShrink: 0,
+            }}>
+              📐
+            </div>
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ fontWeight: 800, fontSize: 16, color: "#78350f" }}>
+                  Organização por Trimestres (Regime Trimestral)
+                </span>
+                <span style={{
+                  fontSize: 10.5,
+                  fontWeight: 800,
+                  textTransform: "uppercase",
+                  letterSpacing: 0.6,
+                  padding: "3px 9px",
+                  borderRadius: 20,
+                  background: "#fef3c7",
+                  color: "#92400e",
+                }}>
+                  3 Trimestres
+                </span>
+              </div>
+              <div style={{ fontSize: 12.5, color: "#475569", marginTop: 3, lineHeight: 1.4 }}>
+                Calendário dedicado para etapas ou instituições organizadas em 3 trimestres letivos ({resumoTrimestres.totalDias} / 200 dias letivos configurados).
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(235px, 1fr))",
+          gap: 14,
+        }}>
+          {[1, 2, 3].map((tri) => {
+            const pObj = getPeriodoObj("trimestre", tri);
+            const excs = getExcecoesPeriodo("trimestre", tri);
+            const stats = calcularEstatisticasPeriodo(pObj?.data_inicio, pObj?.data_fim, excs);
+
+            return (
+              <PeriodoBadgeCard
+                key={`tri-${tri}`}
+                titulo={`${tri}º Trimestre`}
+                subtitulo={`Trimestre ${tri} de ${anoLetivo}`}
+                corTema="#d97706"
+                corBgAtivo="linear-gradient(135deg, #ffffff 0%, #fffbeb 100%)"
+                periodo={pObj}
+                stats={stats}
+                onOpenEdit={() =>
+                  setModalEditarPeriodo({
+                    tipo: "trimestre",
+                    numero: tri,
+                    titulo: `${tri}º Trimestre (${anoLetivo})`,
+                    data_inicio: pObj?.data_inicio || "",
+                    data_fim: pObj?.data_fim || "",
+                  })
+                }
+                onOpenCalendar={() =>
+                  setModalCalendario({
+                    tipo: "trimestre",
+                    numero: tri,
+                    titulo: `${tri}º Trimestre — Ano Letivo ${anoLetivo}`,
+                  })
+                }
+              />
+            );
+          })}
+        </div>
+      </div>
+
+      {/* =====================================================================
+          CONTAINER 2.2: POLÍTICA AVALIATIVA & PROGRESSÃO (Res. nº 2/2023–CEDF)
+      ===================================================================== */}
+      <PoliticaAvaliativaSection
+        apiBase={apiBase}
+        escolaId={escolaId}
+        token={token}
+        perfil={perfil}
+        anoLetivo={anoLetivo}
+        showToast={showToast}
+      />
 
       {/* =====================================================================
           CONTAINER 3: HORÁRIO DAS AULAS (GRADE DE TEMPOS POR TURNO)

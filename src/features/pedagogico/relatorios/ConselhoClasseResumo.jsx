@@ -14,6 +14,7 @@ import React, { useEffect, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../../../services/api";
 import { getFotoURL } from "../../../utils/foto";
+import { obterEstiloDeliberacao } from "../conselho/ModalDeliberacaoConselho";
 
 // ─── Utilitários ─────────────────────────────────────────────────────────────
 function anoLetivoPadrao() {
@@ -194,10 +195,28 @@ function AlunoCard({ aluno, stamp, numero }) {
         {/* Foto */}
         <FotoAluno aluno={aluno} stamp={stamp} />
 
-        {/* Nome */}
+        {/* Nome + Deliberação Final */}
         <div style={{ flex: 1 }}>
-          <div style={{ color: "#fff", fontWeight: 800, fontSize: "1rem", letterSpacing: "-0.2px" }}>
-            {aluno.nome}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <div style={{ color: "#fff", fontWeight: 800, fontSize: "1rem", letterSpacing: "-0.2px" }}>
+              {aluno.nome}
+            </div>
+            {aluno.deliberacao?.deliberacao_status && (() => {
+              const st = obterEstiloDeliberacao(aluno.deliberacao.deliberacao_status);
+              return (
+                <span style={{
+                  background: st.bg,
+                  color: st.text,
+                  border: `1px solid ${st.border}`,
+                  borderRadius: 999,
+                  padding: "2px 9px",
+                  fontSize: "0.68rem",
+                  fontWeight: 800,
+                }}>
+                  {st.label}
+                </span>
+              );
+            })()}
           </div>
           <div style={{ color: "rgba(255,255,255,0.55)", fontSize: "0.75rem", marginTop: 2 }}>
             {nRegs === 0 ? "Nenhuma observação registrada" : `${nRegs} observaç${nRegs === 1 ? "ão" : "ões"} registrada${nRegs === 1 ? "" : "s"}`}

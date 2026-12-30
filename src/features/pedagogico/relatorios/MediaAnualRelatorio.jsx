@@ -25,22 +25,23 @@ function normalizaTexto(str) {
 }
 
 const round2 = (v) => Math.round((Number(v) + Number.EPSILON) * 100) / 100;
+const fmtPt = (v) => Number(v || 0).toFixed(1).replace(".", ",");
 
-function calcularPontosFaltantes(media, soma) {
+function calcularPontosFaltantes(media, soma, mediaAprovacao = 5.0, qtdPeriodos = 4, metaPontos = 20.0) {
   if (media === null || media === undefined || isNaN(media)) return null;
   const mediaR = round2(media);
-  if (mediaR >= 5.0) return 0;
-  const somaAtual = soma !== undefined && soma !== null ? Number(soma) : (mediaR * 4);
-  return round2(Math.max(0.01, 20.0 - somaAtual));
+  if (mediaR >= mediaAprovacao) return 0;
+  const somaAtual = soma !== undefined && soma !== null ? Number(soma) : (mediaR * qtdPeriodos);
+  return round2(Math.max(0.01, metaPontos - somaAtual));
 }
 
-function corCelulaMedia(media) {
+function corCelulaMedia(media, mediaAprovacao = 5.0, mediaDestaque = 7.0) {
   if (media === null || media === undefined || isNaN(media)) {
     return { bg: "#f8fafc", text: "#94a3b8", border: "#e2e8f0" };
   }
   const m = round2(media);
-  if (m >= 7) return { bg: "#dcfce7", text: "#15803d", border: "#86efac" };
-  if (m < 5)  return { bg: "#fee2e2", text: "#b91c1c", border: "#fca5a5" };
+  if (m >= mediaDestaque) return { bg: "#dcfce7", text: "#15803d", border: "#86efac" };
+  if (m < mediaAprovacao) return { bg: "#fee2e2", text: "#b91c1c", border: "#fca5a5" };
   return { bg: "#f8fafc", text: "#374151", border: "#e2e8f0" };
 }
 
@@ -77,6 +78,7 @@ export default function MediaAnualRelatorio() {
   const [disciplinas, setDisciplinas] = useState([]);
   const [medias, setMedias] = useState({});
   const [somas, setSomas] = useState({});
+  const [politica, setPolitica] = useState(null);
   const [erroMedia, setErroMedia] = useState(null);
 
   // Estado de geração de PDF
@@ -139,6 +141,7 @@ export default function MediaAnualRelatorio() {
         setDisciplinas(data.disciplinas || []);
         setMedias(data.medias || {});
         setSomas(data.somas || {});
+        setPolitica(data.politica_avaliativa || null);
       } else {
         setErroMedia("Não foi possível carregar a média anual desta turma.");
       }
@@ -205,6 +208,14 @@ export default function MediaAnualRelatorio() {
   };
 
   const turmaNome = turmaSelecionada?.turma || turmaSelecionada?.nome || "";
+  const mediaApr = Number(politica?.media_aprovacao ?? 5.0);
+  const mediaDest = Number(politica?.media_destaque ?? 7.0);
+  const qtdPer = Number(politica?.quantidade_periodos ?? 4);
+  const metaPts = Number(politica?.meta_pontos_anual ?? round2(mediaApr * qtdPer));
+  const rotPl = String(politica?.rotulos_periodo?.plural || "bimestres").toLowerCase();
+  const mAprStr = fmtPt(mediaApr);
+  const mDestStr = fmtPt(mediaDest);
+  const ehPublicaSeedf = !politica || politica.tipo_rede === "PUBLICA_SEEDF";
 
   return (
     <>
@@ -588,22 +599,23 @@ export default function MediaAnualRelatorio() {
                     />
                   </div>
 
-                  {/* Textos Centrais Institucionais */}
+                  {/* Textos Centrais Institucionais (White-Label para PRIVADA) */}
                   <div style={{ textAlign: "center", flex: 1, lineHeight: 1.25, padding: "0 8px" }}>
-                    <div style={{ fontSize: "0.78rem", fontWeight: 800, color: "#1e3a5f", letterSpacing: "0.6px" }}>
-                      GOVERNO DO DISTRITO FEDERAL
-                    </div>
-                    <div style={{ fontSize: "0.82rem", fontWeight: 800, color: "#1e3a5f", letterSpacing: "0.3px" }}>
-                      SECRETARIA DE ESTADO DE EDUCAÇÃO DO DISTRITO FEDERAL
-                    </div>
-                    <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "#1e3a5f" }}>
-                      COORDENAÇÃO REGIONAL DE ENSINO DE PLANALTINA
-                    </div>
-                    <div style={{ fontSize: "0.98rem", fontWeight: 900, color: "#1e3a5f", margin: "2px 0 1px", letterSpacing: "-0.2px" }}>
+                    {ehPublicaSeedf && (
+                      <>
+                        <div style={{ fontSize: "0.78rem", fontWeight: 800, color: "#1e3a5f", letterSpacing: "0.6px" }}>
+                          GOVERNO DO DISTRITO FEDERAL
+                        </div>
+                        <div style={{ fontSize: "0.82rem", fontWeight: 800, color: "#1e3a5f", letterSpacing: "0.3px" }}>
+                          SECRETARIA DE ESTADO DE EDUCAÇÃO DO DISTRITO FEDERAL
+                        </div>
+                        <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "#1e3a5f" }}>
+                          COORDENAÇÃO REGIONAL DE ENSINO DE PLANALTINA
+                        </div>
+                      </>
+                    )}
+                    <div style={{ fontSize: ehPublicaSeedf ? "0.98rem" : "1.12rem", fontWeight: 900, color: "#1e3a5f", margin: "2px 0 1px", letterSpacing: "-0.2px" }}>
                       {nomeEscola}
-                    </div>
-                    <div style={{ fontSize: "0.7rem", color: "#555555" }}>
-                      INEP 53006160
                     </div>
                   </div>
 
@@ -639,7 +651,7 @@ export default function MediaAnualRelatorio() {
                 }}>
                   <div>
                     <span style={{ fontWeight: 900, color: "#1e3a8a", fontSize: "0.88rem", letterSpacing: "0.2px" }}>
-                      {modoPontosFaltantes ? "PONTOS FALTANTES — META 5,00" : "MÉDIA ANUAL ACUMULADA"}
+                      {modoPontosFaltantes ? `PONTOS FALTANTES — META ${mAprStr}` : "MÉDIA ANUAL ACUMULADA"}
                     </span>
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: 18, flexWrap: "wrap" }}>
@@ -663,8 +675,8 @@ export default function MediaAnualRelatorio() {
               }}>
                 {modoPontosFaltantes ? (
                   [
-                    { cor: "#dcfce7", borda: "#86efac", texto: "#15803d", label: "✓ Meta atingida (Média ≥ 5,0)" },
-                    { cor: "#fee2e2", borda: "#fca5a5", texto: "#b91c1c", label: "Pontos faltantes para média 5,0" },
+                    { cor: "#dcfce7", borda: "#86efac", texto: "#15803d", label: `✓ Meta atingida (Média ≥ ${mAprStr})` },
+                    { cor: "#fee2e2", borda: "#fca5a5", texto: "#b91c1c", label: `Pontos faltantes para média ${mAprStr}` },
                   ].map(({ cor, borda, label }) => (
                     <div key={label} style={{ display: "flex", alignItems: "center", gap: 6 }}>
                       <span style={{
@@ -676,9 +688,9 @@ export default function MediaAnualRelatorio() {
                   ))
                 ) : (
                   [
-                    { cor: "#dcfce7", borda: "#86efac", texto: "#15803d", label: "Média ≥ 7,0 — destaque" },
-                    { cor: "#fee2e2", borda: "#fca5a5", texto: "#b91c1c", label: "Média < 5,0 — atenção" },
-                    { cor: "#f8fafc", borda: "#e2e8f0", texto: "#374151", label: "5,0 ≤ Média < 7,0 — regular" },
+                    { cor: "#dcfce7", borda: "#86efac", texto: "#15803d", label: `Média ≥ ${mDestStr} — destaque` },
+                    { cor: "#fee2e2", borda: "#fca5a5", texto: "#b91c1c", label: `Média < ${mAprStr} — atenção` },
+                    { cor: "#f8fafc", borda: "#e2e8f0", texto: "#374151", label: `${mAprStr} ≤ Média < ${mDestStr} — regular` },
                   ].map(({ cor, borda, label }) => (
                     <div key={label} style={{ display: "flex", alignItems: "center", gap: 6 }}>
                       <span style={{
@@ -774,8 +786,8 @@ export default function MediaAnualRelatorio() {
                           .filter(m => m !== undefined && m !== null);
 
                         const isDestaque = modoPontosFaltantes
-                          ? mediasAluno.length > 0 && mediasAluno.every(m => m >= 5.0)
-                          : mediasAluno.length > 0 && mediasAluno.every(m => m >= 7.0);
+                          ? mediasAluno.length > 0 && mediasAluno.every(m => m >= mediaApr)
+                          : mediasAluno.length > 0 && mediasAluno.every(m => m >= mediaDest);
 
                         const rowBg = rowIdx % 2 === 0 ? "#fff" : "#f8fafc";
                         const nSeq = String(rowIdx + 1).padStart(2, "0");
@@ -830,11 +842,11 @@ export default function MediaAnualRelatorio() {
                               const key = `${aluno.id}_${disc.id}`;
                               const media = medias[key];
                               const soma = somas[key];
-                              const pontosFaltantes = calcularPontosFaltantes(media, soma);
+                              const pontosFaltantes = calcularPontosFaltantes(media, soma, mediaApr, qtdPer, metaPts);
 
                               const cor = modoPontosFaltantes
                                 ? corCelulaPontos(pontosFaltantes, media)
-                                : corCelulaMedia(media);
+                                : corCelulaMedia(media, mediaApr, mediaDest);
 
                               let cellTitle = "Sem notas lançadas";
                               if (media !== undefined && media !== null) {
@@ -842,7 +854,7 @@ export default function MediaAnualRelatorio() {
                                 cellTitle = modoPontosFaltantes
                                   ? pontosFaltantes === 0
                                     ? `Meta atingida! Média atual: ${mFmt}`
-                                    : `Faltam ${pontosFaltantes.toFixed(2).replace(".", ",")} pontos para atingir média 5,00 (Média atual: ${mFmt})`
+                                    : `Faltam ${pontosFaltantes.toFixed(2).replace(".", ",")} pontos para atingir média ${mAprStr} (Média atual: ${mFmt})`
                                   : `Média Anual: ${mFmt}`;
                               }
 
@@ -897,13 +909,13 @@ export default function MediaAnualRelatorio() {
                             borderRight: "2px solid #fca5a5",
                           }}
                         >
-                          {modoPontosFaltantes ? "TOTAL COM PONTOS FALTANTES (< 5,0):" : "TOTAL ABAIXO DA MÉDIA (< 5,0):"}
+                          {modoPontosFaltantes ? `TOTAL COM PONTOS FALTANTES (< ${mAprStr}):` : `TOTAL ABAIXO DA MÉDIA (< ${mAprStr}):`}
                         </td>
                         {disciplinas.map(disc => {
                           let countAbaixo = 0;
                           for (const a of alunos) {
                             const val = medias[`${a.id}_${disc.id}`];
-                            if (val !== undefined && val !== null && round2(val) < 5.0) {
+                            if (val !== undefined && val !== null && round2(val) < mediaApr) {
                               countAbaixo++;
                             }
                           }
@@ -947,8 +959,8 @@ export default function MediaAnualRelatorio() {
                 </div>
                 <div style={{ fontStyle: "italic" }}>
                   {modoPontosFaltantes
-                    ? "✓ = Aluno atingiu a média mínima de 5,00 · Valores numéricos indicam pontos que faltam somar"
-                    : "Média Anual calculada continuamente com base na soma dos diários exportados dividida por 4"}
+                    ? `✓ = Aluno atingiu a média mínima de ${mAprStr} · Valores numéricos indicam pontos que faltam somar`
+                    : `Média Anual calculada continuamente com base na soma dos diários exportados dividida por ${qtdPer} (${rotPl})`}
                 </div>
               </div>
             </div>

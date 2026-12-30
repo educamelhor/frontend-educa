@@ -200,6 +200,11 @@ export default function ModalClonarEstruturaAno({
                   <strong className="text-lg text-slate-900">
                     {resultadoFinal.relatorio?.cargas_criadas ?? 0}
                   </strong>
+                  {resultadoFinal.relatorio?.cargas_unificadas_de_semestre2 > 0 && (
+                    <span className="text-[11px] text-indigo-700 font-semibold block">
+                      {resultadoFinal.relatorio.cargas_unificadas_de_semestre2} resgatada(s) do 2º sem.
+                    </span>
+                  )}
                 </div>
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
                   <span className="text-slate-500 block">Agrupamentos / Eletivas</span>
@@ -223,6 +228,38 @@ export default function ModalClonarEstruturaAno({
                   </strong>
                 </div>
               </div>
+
+              {Array.isArray(resultadoFinal.relatorio?.turmas_convertidas_anual_revisar_carga_semanal) &&
+                resultadoFinal.relatorio.turmas_convertidas_anual_revisar_carga_semanal.length > 0 && (
+                  <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-2">
+                    <div className="flex items-start gap-2.5">
+                      <ExclamationTriangleIcon className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
+                      <div>
+                        <strong className="block text-amber-950">
+                          Revisão Obrigatória de Carga Semanal ({resultadoFinal.relatorio.turmas_convertidas_anual_revisar_carga_semanal.length} turma(s) Semestral → Anual)
+                        </strong>
+                        <p className="mt-0.5 text-amber-900 leading-relaxed">
+                          Todos os componentes do 1º e 2º semestres foram unificados no regime anual para preservar 100% das áreas da BNCC. Acesse <strong>Secretaria → Cargas Horárias</strong> e ajuste as aulas semanais que estavam dobradas em bloco semestral.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+              {resultadoFinal.relatorio?.validacao_bncc_ensino_medio?.aplicavel &&
+                Array.isArray(resultadoFinal.relatorio.validacao_bncc_ensino_medio.pendencias) &&
+                resultadoFinal.relatorio.validacao_bncc_ensino_medio.pendencias.length > 0 && (
+                  <div className="p-3.5 rounded-2xl bg-indigo-50/80 border border-indigo-200 text-xs text-indigo-950 space-y-1">
+                    <strong className="block">
+                      Diagnóstico Curricular Ensino Médio (Lei nº 14.945/2024 — FGB + IFA):
+                    </strong>
+                    <ul className="list-disc pl-4 space-y-0.5 text-indigo-900">
+                      {resultadoFinal.relatorio.validacao_bncc_ensino_medio.pendencias.map((pend, idx) => (
+                        <li key={idx}>{pend}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
             </div>
           ) : (
             <>
@@ -395,6 +432,21 @@ export default function ModalClonarEstruturaAno({
                   </label>
                 </div>
               )}
+
+              {Array.isArray(preview?.turmas_convertidas_anual_revisar_carga_semanal) &&
+                preview.turmas_convertidas_anual_revisar_carga_semanal.length > 0 && (
+                  <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex items-start gap-2.5">
+                    <ExclamationTriangleIcon className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
+                    <div>
+                      <strong className="block">
+                        Conversão Automática Semestral → Anual ({preview.turmas_convertidas_anual_revisar_carga_semanal.length} turma(s) de Ensino Médio Regular)
+                      </strong>
+                      <p className="mt-0.5 text-amber-900 leading-relaxed">
+                        Conforme política vigente para {anoDestino}, as disciplinas do 1º e 2º semestres serão consolidadas em matriz anual única (EJA permanece semestral). Após clonar, revise em <strong>Cargas Horárias</strong> as aulas semanais que estavam dobradas em bloco.
+                      </p>
+                    </div>
+                  </div>
+                )}
 
               <div className="p-3.5 rounded-xl bg-blue-50/80 border border-blue-200 text-xs text-blue-900 leading-relaxed">
                 <strong>Blindagem Multi-Ano:</strong> Alunos, matrículas, planos de avaliação, diários, notas e a grade horária publicada de <strong>{anoOrigem}</strong> permanecem 100% intocados. Você pode rodar este assistente quantas vezes precisar sem gerar duplicidades.

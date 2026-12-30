@@ -172,8 +172,11 @@ export default function ModalEixoEnsinoMedio({
   onClose,
   onSalvo,
   eixoEditando = null,
+  regimeOfertaPadrao = "SEMESTRAL",
+  anoLetivo = null,
 }) {
   const isEdicao = Boolean(eixoEditando?.codigo);
+  const ehAnualPadrao = String(regimeOfertaPadrao || "").toUpperCase() === "ANUAL";
 
   const [titulo, setTitulo] = useState("");
   const [labelMobile, setLabelMobile] = useState("");
@@ -248,14 +251,20 @@ export default function ModalEixoEnsinoMedio({
         titulo: titulo.trim(),
         sigla: siglaFinal,
         label_mobile: siglaFinal,
+        ano_letivo: anoLetivo || undefined,
+        regime_oferta: ehAnualPadrao ? "ANUAL" : "SEMESTRAL",
         subtitulo:
           subtitulo.trim() ||
           descricaoCurta.trim() ||
-          "Eixo de oferta semestral da unidade escolar",
+          (ehAnualPadrao
+            ? "Eixo de oferta anual da unidade escolar"
+            : "Eixo de oferta semestral da unidade escolar"),
         descricao_curta:
           descricaoCurta.trim() ||
           subtitulo.trim() ||
-          "Projetos semestrais ofertados pela unidade escolar para escolha dos estudantes.",
+          (ehAnualPadrao
+            ? "Projetos anuais ofertados pela unidade escolar para escolha dos estudantes."
+            : "Projetos semestrais ofertados pela unidade escolar para escolha dos estudantes."),
         cor_tema: corTema,
         icone_emoji: iconeEmoji,
         icone_mobile: iconeMobile,
@@ -303,11 +312,18 @@ export default function ModalEixoEnsinoMedio({
               <div>
                 <span className="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-white/20 text-white">
                   {isEdicao
-                    ? "Configurar Eixo de Oferta Semestral"
+                    ? ehAnualPadrao
+                      ? "Configurar Eixo de Oferta Anual"
+                      : "Configurar Eixo de Oferta Semestral"
+                    : ehAnualPadrao
+                    ? "Autonomia da Direção • Novo Eixo Anual"
                     : "Autonomia da Direção • Novo Eixo Semestral"}
                 </span>
                 <h2 className="text-xl font-bold mt-1 leading-tight">
-                  {titulo.trim() || "Novo Eixo de Oferta Semestral"}
+                  {titulo.trim() ||
+                    (ehAnualPadrao
+                      ? "Novo Eixo de Oferta Anual"
+                      : "Novo Eixo de Oferta Semestral")}
                 </h2>
                 <p className="text-xs text-white/85 mt-0.5">
                   Sincronizado com o módulo Projetos no aplicativo Educa Mobile

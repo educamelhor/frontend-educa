@@ -110,6 +110,7 @@ export default function TurmaForm({
   const anoPadrao = anoLetivoPadrao();
   const anoInicial = String(anoSelecionado || anoPadrao);
   const [etapasList, setEtapasList] = useState([]);
+  const [politicaRegime, setPoliticaRegime] = useState(null);
 
   useEffect(() => {
     if (open) {
@@ -251,6 +252,42 @@ export default function TurmaForm({
       setErrors({});
     }
   }, [open, turma, anoInicial]);
+
+  useEffect(() => {
+    if (!open || !form.ano) return;
+    let cancelado = false;
+    api
+      .get("/api/turmas/politica", { params: { ano: form.ano } })
+      .then((res) => {
+        if (!cancelado) setPoliticaRegime(res.data?.politica || null);
+      })
+      .catch(() => {
+        if (!cancelado) setPoliticaRegime(null);
+      });
+    return () => {
+      cancelado = true;
+    };
+  }, [open, form.ano]);
+
+  const bloqueioSemestralEmRegular = useMemo(() => {
+    if (!politicaRegime?.em_regular?.forcar_anual) return false;
+    const combinado = `${form.etapa || ""} | ${form.serie || ""} | ${form.nome || ""}`
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toUpperCase();
+    const ehEjaOuModular =
+      /\bEJA\b|\bSEGMENTO\b|\bJOVENS E ADULTOS\b|\bMODULAR\b|\bSUBSEQUENTE\b/.test(
+        combinado
+      );
+    if (ehEjaOuModular) return false;
+    return /\bMEDIO\b|\b[123][ªA°º]?\s*SERIE\b/.test(combinado);
+  }, [politicaRegime, form.etapa, form.serie, form.nome]);
+
+  useEffect(() => {
+    if (bloqueioSemestralEmRegular && form.regime === "semestral") {
+      setForm((f) => ({ ...f, regime: "anual" }));
+    }
+  }, [bloqueioSemestralEmRegular, form.regime]);
 
   const maxPermitidoPelaLetra = useMemo(() => {
     const code = (letraInicialLote || "A").charCodeAt(0);
@@ -1016,15 +1053,24 @@ export default function TurmaForm({
                   },
                 ].map((op) => {
                   const isSelected = form.regime === op.value;
+                  const desabilitadoPorPolitica =
+                    op.value === "semestral" && bloqueioSemestralEmRegular;
                   return (
                     <button
                       key={op.value}
                       type="button"
-                      onClick={() => setForm((f) => ({ ...f, regime: op.value }))}
-                      className={`flex flex-col items-center text-center p-3.5 rounded-2xl border-2 transition-all cursor-pointer ${
-                        isSelected
-                          ? "border-indigo-600 bg-indigo-50/70 text-indigo-900 shadow-sm"
-                          : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
+                      disabled={desabilitadoPorPolitica}
+                      onClick={() => {
+                        if (!desabilitadoPorPolitica) {
+                          setForm((f) => ({ ...f, regime: op.value }));
+                        }
+                      }}
+                      className={`flex flex-col items-center text-center p-3.5 rounded-2xl border-2 transition-all ${
+                        desabilitadoPorPolitica
+                          ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed opacity-70"
+                          : isSelected
+                          ? "border-indigo-600 bg-indigo-50/70 text-indigo-900 shadow-sm cursor-pointer"
+                          : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 cursor-pointer"
                       }`}
                     >
                       <span className="text-sm font-bold">{op.label}</span>
@@ -1035,6 +1081,11 @@ export default function TurmaForm({
                   );
                 })}
               </div>
+              {bloqueioSemestralEmRegular && (
+                <p className="text-[11px] text-indigo-700 font-medium mt-2">
+                  ℹ️ Regime anual aplicado automaticamente conforme política curricular vigente para o Ensino Médio Regular em {form.ano} (a modalidade EJA permanece semestral).
+                </p>
+              )}
             </div>
 
             {/* Rodapé com Ações */}

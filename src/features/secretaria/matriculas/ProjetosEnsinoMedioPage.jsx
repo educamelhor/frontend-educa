@@ -40,8 +40,11 @@ function formatarDataBr(iso) {
   return `${partes[2]}/${partes[1]}/${partes[0]}`;
 }
 
-function labelSemestre(sem) {
+function labelSemestre(sem, regimeOferta = "") {
   const n = Number(sem);
+  if (n === 0 || String(regimeOferta || "").toUpperCase() === "ANUAL") {
+    return "Anual (1º e 2º Sem.)";
+  }
   if (n === 1) return "1º Semestre";
   if (n === 2) return "2º Semestre";
   return "Anual (1º e 2º Sem.)";
@@ -350,7 +353,7 @@ function ProjetoTabelaBloco({
         <body>
           <div class="hdr">
             <h1>${projeto.nome} — ${turmaResumoSelecionada.apelido_turma}</h1>
-            <p><strong>Eixo:</strong> ${cardMeta.titulo} | <strong>Turno:</strong> ${projeto.turno} | <strong>Período:</strong> ${labelSemestre(projeto.semestre)} / ${projeto.ano_letivo}</p>
+            <p><strong>Eixo:</strong> ${cardMeta.titulo} | <strong>Turno:</strong> ${projeto.turno} | <strong>Período:</strong> ${labelSemestre(projeto.semestre, projeto.regime_oferta)} / ${projeto.ano_letivo}</p>
             ${projeto.sinopse ? `<p><strong>Sinopse:</strong> ${projeto.sinopse}</p>` : ""}
           </div>
           <div class="kpis">
@@ -397,7 +400,7 @@ function ProjetoTabelaBloco({
               </span>
 
               <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                {labelSemestre(projeto.semestre)}
+                {labelSemestre(projeto.semestre, projeto.regime_oferta)}
               </span>
 
               <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">
@@ -858,6 +861,7 @@ export default function ProjetosEnsinoMedioPage() {
 
   const [resumoCategorias, setResumoCategorias] = useState([]);
   const [projetos, setProjetos] = useState([]);
+  const [regimeOfertaEscola, setRegimeOfertaEscola] = useState("SEMESTRAL");
   const [permissoes, setPermissoes] = useState({
     pode_gerenciar_eixos: true,
     pode_alternar_ativo: true,
@@ -902,6 +906,9 @@ export default function ProjetosEnsinoMedioPage() {
       });
       setResumoCategorias(res.data?.categorias || []);
       setProjetos(res.data?.projetos || []);
+      if (res.data?.regime_oferta) {
+        setRegimeOfertaEscola(String(res.data.regime_oferta).toUpperCase());
+      }
       if (res.data?.permissoes) {
         setPermissoes({
           pode_gerenciar_eixos: Boolean(
@@ -1105,7 +1112,9 @@ export default function ProjetosEnsinoMedioPage() {
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
               <h2 className="text-lg font-extrabold text-slate-900">
-                Eixos de Oferta Semestral — Novo Ensino Médio
+                {regimeOfertaEscola === "ANUAL"
+                  ? "Eixos de Oferta Anual — Novo Ensino Médio"
+                  : "Eixos de Oferta Semestral — Novo Ensino Médio"}
               </h2>
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                 <DevicePhoneMobileIcon className="w-3.5 h-3.5" />
@@ -1135,7 +1144,9 @@ export default function ProjetosEnsinoMedioPage() {
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm transition cursor-pointer"
               >
                 <SparklesIcon className="w-4 h-4" />
-                + Novo Eixo Semestral
+                {regimeOfertaEscola === "ANUAL"
+                  ? "+ Novo Eixo Curricular"
+                  : "+ Novo Eixo Semestral"}
               </button>
             )}
           </div>
@@ -1393,7 +1404,13 @@ export default function ProjetosEnsinoMedioPage() {
               Nenhum projeto cadastrado para os filtros selecionados
             </h3>
             <p className="text-xs text-slate-500 max-w-lg mx-auto mt-1">
-              Clique em qualquer um dos <strong>cards de Eixos de Oferta Semestral</strong> no topo desta página para criar seu primeiro projeto, cadastrar a sinopse e gerar automaticamente as turmas e vagas.
+              Clique em qualquer um dos{" "}
+              <strong>
+                {regimeOfertaEscola === "ANUAL"
+                  ? "cards de Eixos de Oferta Anual"
+                  : "cards de Eixos de Oferta Semestral"}
+              </strong>{" "}
+              no topo desta página para criar seu primeiro projeto, cadastrar a sinopse e gerar automaticamente as turmas e vagas.
             </p>
           </div>
         ) : (
@@ -1423,12 +1440,19 @@ export default function ProjetosEnsinoMedioPage() {
         catalogoEixos={eixosExibidos}
         categoriaInicial={categoriaModal}
         anoLetivoPadrao={anoLetivo}
-        semestrePadrao={semestreFiltro === "TODOS" ? 1 : Number(semestreFiltro)}
+        regimeOfertaPadrao={regimeOfertaEscola}
+        semestrePadrao={
+          semestreFiltro === "TODOS"
+            ? regimeOfertaEscola === "ANUAL"
+              ? 0
+              : 1
+            : Number(semestreFiltro)
+        }
         projetoEditando={projetoEditando}
         onSalvo={() => carregarProjetos()}
       />
 
-      {/* Modal Premium de Criação / Edição de Eixo Semestral */}
+      {/* Modal Premium de Criação / Edição de Eixo */}
       <ModalEixoEnsinoMedio
         aberto={modalEixoAberto}
         onClose={() => {
@@ -1436,6 +1460,8 @@ export default function ProjetosEnsinoMedioPage() {
           setEixoEditando(null);
         }}
         eixoEditando={eixoEditando}
+        regimeOfertaPadrao={regimeOfertaEscola}
+        anoLetivo={anoLetivo}
         onSalvo={() => carregarProjetos()}
       />
     </div>

@@ -114,6 +114,7 @@ export default function ModalProjetoEnsinoMedio({
   onSalvo,
   categoriaInicial = "ELETIVA",
   anoLetivoPadrao = new Date().getFullYear(),
+  regimeOfertaPadrao = "SEMESTRAL",
   semestrePadrao = 1,
   projetoEditando = null,
   catalogoEixos = null,
@@ -150,7 +151,11 @@ export default function ModalProjetoEnsinoMedio({
       setProfessorIdealizador(projetoEditando.professor_idealizador || "");
       setTurno(projetoEditando.turno || "Matutino");
       setAnoLetivo(Number(projetoEditando.ano_letivo || anoLetivoPadrao));
-      setSemestre(Number(projetoEditando.semestre ?? 1));
+      setSemestre(
+        projetoEditando.eh_anual && Number(projetoEditando.semestre) === 0
+          ? 0
+          : Number(projetoEditando.semestre ?? 1)
+      );
       setSeries(
         Array.isArray(projetoEditando.series) && projetoEditando.series.length > 0
           ? projetoEditando.series
@@ -179,7 +184,13 @@ export default function ModalProjetoEnsinoMedio({
       setProfessorIdealizador("");
       setTurno("Matutino");
       setAnoLetivo(anoLetivoPadrao);
-      setSemestre(semestrePadrao === "TODOS" ? 1 : Number(semestrePadrao ?? 1));
+      const semDefaultNovo =
+        semestrePadrao === "TODOS"
+          ? String(regimeOfertaPadrao).toUpperCase() === "ANUAL"
+            ? 0
+            : 1
+          : Number(semestrePadrao ?? (String(regimeOfertaPadrao).toUpperCase() === "ANUAL" ? 0 : 1));
+      setSemestre(semDefaultNovo);
       setSeries(["1ª Série", "2ª Série", "3ª Série"]);
       setCargaSemanal(card.cargaSugerida || 2);
       setQtdTurmas(2);
@@ -228,6 +239,7 @@ export default function ModalProjetoEnsinoMedio({
 
     setSalvando(true);
     try {
+      const semNum = Number(semestre);
       const payload = {
         categoria,
         nome: nome.trim(),
@@ -235,7 +247,8 @@ export default function ModalProjetoEnsinoMedio({
         professor_idealizador: professorIdealizador.trim() || undefined,
         turno,
         ano_letivo: Number(anoLetivo),
-        semestre: Number(semestre),
+        semestre: semNum,
+        regime_oferta: semNum === 0 ? "ANUAL" : "SEMESTRAL",
         series,
         carga_semanal: Number(cargaSemanal),
         qtd_turmas: Number(qtdTurmas),
@@ -393,16 +406,16 @@ export default function ModalProjetoEnsinoMedio({
 
             <div>
               <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                Semestre de Escolha <span className="text-rose-500">*</span>
+                Regime / Período de Oferta <span className="text-rose-500">*</span>
               </label>
               <select
                 value={semestre}
                 onChange={(e) => setSemestre(Number(e.target.value))}
                 className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none cursor-pointer"
               >
+                <option value={0}>Anual (1º e 2º Semestres)</option>
                 <option value={1}>1º Semestre</option>
                 <option value={2}>2º Semestre</option>
-                <option value={0}>Anual (1º e 2º Semestres)</option>
               </select>
             </div>
 

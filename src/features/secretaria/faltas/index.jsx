@@ -86,6 +86,7 @@ export default function FaltasPage() {
   const [loadingFaltas, setLoadingFaltas] = useState(false);
   const [estudantes, setEstudantes] = useState([]);
   const [turmaInfo, setTurmaInfo] = useState(null);
+  const [referenciaLegal, setReferenciaLegal] = useState(null);
   const [chamadaOnline, setChamadaOnline] = useState(null);
   const [erro, setErro] = useState(null);
 
@@ -216,6 +217,7 @@ export default function FaltasPage() {
     if (!turmaSelecionada?.id) {
       setEstudantes([]);
       setTurmaInfo(null);
+      setReferenciaLegal(null);
       setChamadaOnline(null);
       return;
     }
@@ -235,6 +237,7 @@ export default function FaltasPage() {
         if (res.data?.ok) {
           setEstudantes(res.data.estudantes || []);
           setTurmaInfo(res.data.turma || turmaSelecionada);
+          setReferenciaLegal(res.data.referencia_legal || null);
           setChamadaOnline(res.data.chamada_online || null);
         } else {
           setErro(res.data?.message || "Erro ao consultar faltas.");
@@ -370,12 +373,15 @@ export default function FaltasPage() {
     );
   }, [estudantes, buscaAluno]);
 
-  // 5. Métricas gerais da turma
+  // 5. Métricas gerais e legais da turma (Lei nº 15.231/2025 + Pé-de-Meia)
   const metricas = useMemo(() => {
     const totalAlunos = estudantes.length;
     let comFaltas = 0;
     let totalFaltasAno = 0;
     let totalAtestados = 0;
+    let gatilhoCt = 0;
+    let riscoRetencao = 0;
+    let alertaPeDeMeia = 0;
 
     for (const e of estudantes) {
       const tot = Number(e.faltas?.total || 0);
@@ -383,6 +389,9 @@ export default function FaltasPage() {
       totalFaltasAno += tot;
       const justTotal = Number(e.justificadas?.total ?? e.justificadas?.dias ?? 0);
       if (justTotal > 0) totalAtestados += justTotal;
+      if (e.alerta_conselho_tutelar_obrigatorio || e.gatilho_ct_lei_15231) gatilhoCt++;
+      if (e.risco_reprovacao_infrequencia) riscoRetencao++;
+      if (e.alerta_pe_de_meia_abaixo_80) alertaPeDeMeia++;
     }
 
     const mediaFaltas = totalAlunos > 0 ? (totalFaltasAno / totalAlunos).toFixed(1) : 0;
@@ -393,6 +402,9 @@ export default function FaltasPage() {
       totalFaltasAno,
       mediaFaltas,
       totalAtestados,
+      gatilhoCt,
+      riscoRetencao,
+      alertaPeDeMeia,
     };
   }, [estudantes]);
 
@@ -459,7 +471,7 @@ export default function FaltasPage() {
         </div>
 
         {/* CARDS MÉTRICOS */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-6 pt-5 border-t border-white/10">
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mt-6 pt-5 border-t border-white/10">
           <div className="bg-white/5 backdrop-blur-sm rounded-xl p-3 border border-white/10">
             <span className="text-xs text-slate-300 font-medium flex items-center gap-1.5">
               <UserGroupIcon className="w-4 h-4 text-blue-300" /> Total na Turma
@@ -483,6 +495,26 @@ export default function FaltasPage() {
               <DocumentTextIcon className="w-4 h-4 text-emerald-300" /> Dias Justificados
             </span>
             <p className="text-2xl font-black text-emerald-300 mt-1">{metricas.totalAtestados}</p>
+          </div>
+          <div
+            className={`backdrop-blur-sm rounded-xl p-3 border ${
+              metricas.gatilhoCt > 0
+                ? "bg-rose-500/20 border-rose-400/50"
+                : "bg-white/5 border-white/10"
+            }`}
+            title="Lei Federal nº 15.231/2025 (Art. 12, VIII da LDB): notificação obrigatória ao Conselho Tutelar acima de 30% do limite permitido em lei"
+          >
+            <span className="text-xs text-rose-200 font-bold flex items-center gap-1.5">
+              ⚖️ Gatilho CT (Lei 15.231)
+            </span>
+            <p className="text-2xl font-black text-rose-200 mt-1">
+              {metricas.gatilhoCt}
+              {referenciaLegal?.elegivel_pe_de_meia && metricas.alertaPeDeMeia > 0 && (
+                <span className="ml-2 text-xs font-bold text-amber-300">
+                  · {metricas.alertaPeDeMeia} Pé-de-Meia &lt;80%
+                </span>
+              )}
+            </p>
           </div>
         </div>
       </div>
@@ -616,6 +648,23 @@ export default function FaltasPage() {
             <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold border border-slate-200">
               {estudantesFiltrados.length} estudante(s)
             </span>
+            {referenciaLegal?.carga_anual_referencia_aulas > 0 && (
+              <span
+                className="text-xs px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-800 font-bold border border-rose-200"
+                title={`Referência anual calculada (${referenciaLegal.origem_carga_referencia === "turma_cargas" ? "Matriz Curricular / turma_cargas" : "Padrão legal da etapa"})`}
+              >
+                ⚖️ Carga Ref.: {referenciaLegal.carga_anual_referencia_aulas} aulas · Limiar CT: &gt;{" "}
+                {String(referenciaLegal.limiar_ct_percentual ?? 7.5).replace(".", ",")}%
+              </span>
+            )}
+            {referenciaLegal?.elegivel_pe_de_meia && (
+              <span
+                className="text-xs px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 font-bold border border-amber-200"
+                title="Lei Federal nº 14.818/2024 + Decreto nº 11.901/2024: monitoramento de frequência mensal mínima de 80% no Ensino Médio público"
+              >
+                🎓 Pé-de-Meia Ativo (Mín. 80%/mês)
+              </span>
+            )}
             {chamadaOnline?.total_aulas_lancadas > 0 && (
               <span
                 className="text-xs px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold border border-indigo-200 flex items-center gap-1"
@@ -734,21 +783,33 @@ export default function FaltasPage() {
                   const isExpanded = alunoExpandido === aluno.aluno_id;
                   const total = Number(aluno.faltas?.total || 0);
 
-                  // Situação de infrequência baseada em faltas
+                  const percNaoJustAno = Number(aluno.percentual_faltas_nao_justificadas_ano ?? 0);
+                  const limiarCt = Number(aluno.limiar_ct_percentual ?? referenciaLegal?.limiar_ct_percentual ?? 7.5);
+                  const limiteReprov = Number(aluno.limite_reprovacao_percentual ?? referenciaLegal?.limite_reprovacao_percentual ?? 25);
+                  const emGatilhoCt = Boolean(aluno.alerta_conselho_tutelar_obrigatorio || aluno.gatilho_ct_lei_15231);
+                  const emRiscoRetencao = Boolean(aluno.risco_reprovacao_infrequencia);
+
+                  // Situação de infrequência conectada à carga anual e Lei nº 15.231/2025
                   let badgeSituacao = {
                     label: "Frequente",
                     bg: "bg-emerald-50 text-emerald-700 border-emerald-200",
                     dot: "bg-emerald-500",
                   };
-                  if (total >= 30) {
+                  if (emRiscoRetencao) {
                     badgeSituacao = {
-                      label: "Alerta Infrequência",
-                      bg: "bg-rose-50 text-rose-700 border-rose-200",
-                      dot: "bg-rose-500",
+                      label: `Retenção (> ${String(limiteReprov).replace(".", ",")}%)`,
+                      bg: "bg-red-100 text-red-900 border-red-300",
+                      dot: "bg-red-700",
                     };
-                  } else if (total >= 15) {
+                  } else if (emGatilhoCt) {
                     badgeSituacao = {
-                      label: "Atenção",
+                      label: `Notificar CT (> ${String(limiarCt).replace(".", ",")}%)`,
+                      bg: "bg-rose-50 text-rose-700 border-rose-300",
+                      dot: "bg-rose-600",
+                    };
+                  } else if (percNaoJustAno >= limiarCt * 0.7) {
+                    badgeSituacao = {
+                      label: "Atenção Pré-CT",
                       bg: "bg-amber-50 text-amber-700 border-amber-200",
                       dot: "bg-amber-500",
                     };
@@ -968,14 +1029,36 @@ export default function FaltasPage() {
 
                         {/* Situação */}
                         <td className="py-3 px-4 text-center">
-                          <span
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${badgeSituacao.bg}`}
-                          >
+                          <div className="flex flex-col items-center gap-1">
                             <span
-                              className={`w-1.5 h-1.5 rounded-full ${badgeSituacao.dot}`}
-                            />
-                            {badgeSituacao.label}
-                          </span>
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border whitespace-nowrap ${badgeSituacao.bg}`}
+                              title={`Faltas não justificadas no ano: ${String(percNaoJustAno.toFixed(2)).replace(".", ",")}% da carga anual (${aluno.carga_anual_referencia_aulas || referenciaLegal?.carga_anual_referencia_aulas || 1000} aulas)`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${badgeSituacao.dot}`}
+                              />
+                              {badgeSituacao.label}
+                            </span>
+                            {percNaoJustAno > 0 && (
+                              <span className="text-[10px] font-semibold text-slate-500">
+                                {String(percNaoJustAno.toFixed(2)).replace(".", ",")}% não justif.
+                              </span>
+                            )}
+                            {aluno.elegivel_pe_de_meia &&
+                              typeof aluno.frequencia_mes_atual_percentual === "number" && (
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border whitespace-nowrap ${
+                                    aluno.alerta_pe_de_meia_abaixo_80
+                                      ? "bg-orange-100 text-orange-800 border-orange-300"
+                                      : "bg-teal-50 text-teal-700 border-teal-200"
+                                  }`}
+                                  title="Frequência mensal calculada via Chamada Digital (Programa Pé-de-Meia — mín. 80%)"
+                                >
+                                  {aluno.alerta_pe_de_meia_abaixo_80 ? "⚠️" : "🎓"} Pé-de-Meia:{" "}
+                                  {String(aluno.frequencia_mes_atual_percentual.toFixed(1)).replace(".", ",")}%
+                                </span>
+                              )}
+                          </div>
                         </td>
 
                         {/* Botão Detalhes */}

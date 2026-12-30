@@ -2386,7 +2386,101 @@ export default function PdafPage() {
                         </td>
                       </tr>
                     ) : (
-                      dadosTri.despesas.map((d) => (
+                      dadosTri.despesas.map((d) => {
+                        const pendenciasLinhaSet = new Set();
+                        const listaPendenciasTri = Array.isArray(dadosTri?.pendencias)
+                          ? dadosTri.pendencias
+                          : [];
+
+                        for (const p of listaPendenciasTri) {
+                          if (!p) continue;
+                          const bateId =
+                            p.despesa_id && Number(p.despesa_id) === Number(d.id);
+                          const bateGrupo =
+                            d.grupo_rateio_uid &&
+                            p.grupo_rateio_uid &&
+                            p.grupo_rateio_uid === d.grupo_rateio_uid;
+                          const bateCompra =
+                            p.compra &&
+                            d.compra &&
+                            String(p.compra).trim() === String(d.compra).trim();
+                          const bateCompraPosterior =
+                            Array.isArray(p.compras_posteriores) &&
+                            p.compras_posteriores.some(
+                              (cp) =>
+                                Number(cp.despesa_id) === Number(d.id) ||
+                                (cp.compra &&
+                                  d.compra &&
+                                  String(cp.compra).trim() ===
+                                    String(d.compra).trim())
+                            );
+
+                          if (
+                            bateId ||
+                            bateGrupo ||
+                            bateCompra ||
+                            bateCompraPosterior
+                          ) {
+                            pendenciasLinhaSet.add(
+                              String(p.titulo || p.mensagem || "Pendência documental/contábil").trim()
+                            );
+                          }
+                        }
+
+                        // Verificação local determinística no dossiê da linha (garante sinalização imediata)
+                        const docsLinha = Array.isArray(d.documentos)
+                          ? d.documentos
+                          : [];
+                        const temOsDoc = docsLinha.some(
+                          (doc) => doc.tipo_doc === "OS_ORCAMENTOS"
+                        );
+                        const temNfDoc = docsLinha.some(
+                          (doc) => doc.tipo_doc === "NOTA_FISCAL"
+                        );
+                        const temCpDoc = docsLinha.some(
+                          (doc) => doc.tipo_doc === "COMPROVANTE"
+                        );
+                        if (!temOsDoc || !temNfDoc || !temCpDoc) {
+                          const faltam = [];
+                          if (!temOsDoc) faltam.push("OS/Orçamentos");
+                          if (!temNfDoc) faltam.push("Nota Fiscal");
+                          if (!temCpDoc) faltam.push("Comprovante");
+                          if (pendenciasLinhaSet.size === 0) {
+                            pendenciasLinhaSet.add(
+                              `Dossiê incompleto (falta: ${faltam.join(", ")})`
+                            );
+                          }
+                        }
+
+                        if (temNfDoc) {
+                          const docsComMeta = docsLinha.filter(
+                            (doc) => doc && doc.extracao_resumo
+                          );
+                          const docNfMeta = [...docsComMeta]
+                            .reverse()
+                            .find((doc) => doc.tipo_doc === "NOTA_FISCAL");
+                          const metaLinha = (
+                            docNfMeta || docsComMeta[docsComMeta.length - 1]
+                          )?.extracao_resumo;
+                          const nfAnalisada =
+                            metaLinha?.resumo_por_card?.nf?.arquivos !== undefined
+                              ? Number(metaLinha.resumo_por_card.nf.arquivos) > 0
+                              : true;
+                          if (
+                            nfAnalisada &&
+                            metaLinha?.carimbo_nf?.detectado === false &&
+                            pendenciasLinhaSet.size === 0
+                          ) {
+                            pendenciasLinhaSet.add(
+                              `Compra ${d.compra} — Nota Fiscal sem Carimbo PDAF`
+                            );
+                          }
+                        }
+
+                        const mensagensPendenciaLinha = Array.from(pendenciasLinhaSet);
+                        const temPendenciaLinha = mensagensPendenciaLinha.length > 0;
+
+                        return (
                         <tr key={d.id} className="hover:bg-slate-50">
                           <td className="py-2.5 px-3 font-bold text-slate-900">
                             {d.compra}
@@ -2455,21 +2549,45 @@ export default function PdafPage() {
                                     rateio: false,
                                   })
                                 }
-                                className="p-1.5 text-slate-500 hover:text-blue-700 cursor-pointer"
+                                title={
+                                  temPendenciaLinha
+                                    ? `Pendência(s) na Compra ${d.compra}:\n• ${mensagensPendenciaLinha.join(
+                                        "\n• "
+                                      )}\n\nClique para revisar e regularizar.`
+                                    : `Editar Compra ${d.compra}`
+                                }
+                                aria-label={
+                                  temPendenciaLinha
+                                    ? `Editar Compra ${d.compra} (${mensagensPendenciaLinha.length} pendência(s))`
+                                    : `Editar Compra ${d.compra}`
+                                }
+                                className={`relative inline-flex items-center justify-center p-1.5 rounded-lg transition cursor-pointer ${
+                                  temPendenciaLinha
+                                    ? "text-slate-700 hover:text-blue-700 hover:bg-rose-50/80"
+                                    : "text-slate-500 hover:text-blue-700 hover:bg-slate-100"
+                                }`}
                               >
-                                <PencilSquareIcon className="w-4 h-4 inline" />
+                                <PencilSquareIcon className="w-4 h-4" />
+                                {temPendenciaLinha && (
+                                  <span
+                                    className="absolute top-0.5 right-0.5 block h-2 w-2 rounded-full bg-rose-600 ring-2 ring-white shadow-xs pointer-events-none"
+                                    aria-hidden="true"
+                                  />
+                                )}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleExcluirDespesa(d)}
-                                className="p-1.5 text-slate-500 hover:text-rose-600 cursor-pointer"
+                                title={`Excluir Compra ${d.compra}`}
+                                className="inline-flex items-center justify-center p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50/60 transition cursor-pointer"
                               >
-                                <TrashIcon className="w-4 h-4 inline" />
+                                <TrashIcon className="w-4 h-4" />
                               </button>
                             </td>
                           )}
                         </tr>
-                      ))
+                        );
+                      })
                     )}
                   </tbody>
                 </table>

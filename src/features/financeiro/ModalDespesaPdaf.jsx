@@ -58,6 +58,88 @@ function assinaturaArquivos(osList, nfList, cpList) {
   return `OS[${fmt(osList)}]#NF[${fmt(nfList)}]#CP[${fmt(cpList)}]`;
 }
 
+function hidratarResultadoExtracaoDeDocsSalvos(docs = []) {
+  if (!Array.isArray(docs) || docs.length === 0) return null;
+  const docsComMeta = docs.filter((d) => d && d.extracao_resumo);
+  if (docsComMeta.length === 0) return null;
+
+  const temAnexoNf = docs.some((d) => d.tipo_doc === "NOTA_FISCAL");
+  const docNfMeta = [...docsComMeta]
+    .reverse()
+    .find((d) => d.tipo_doc === "NOTA_FISCAL");
+  const meta = (docNfMeta || docsComMeta[docsComMeta.length - 1]).extracao_resumo;
+  if (!meta) return null;
+
+  const nfAnalisada =
+    meta.resumo_por_card?.nf?.arquivos !== undefined
+      ? Number(meta.resumo_por_card.nf.arquivos) > 0
+      : true;
+  const carimboNf =
+    temAnexoNf && nfAnalisada && meta.carimbo_nf ? meta.carimbo_nf : null;
+
+  const itensOriginais = Array.isArray(meta.conciliacao?.itens)
+    ? meta.conciliacao.itens
+    : Array.isArray(meta.itens_conciliacao)
+    ? meta.itens_conciliacao
+    : [];
+
+  // Em modo Editar, preserva alertas/avisos para revisão posterior sem poluir com selos OK antigos
+  const itensPendentes = itensOriginais.filter(
+    (item) =>
+      item && item.nivel !== "OK" && item.codigo !== "DATA_FORA_DO_TRIMESTRE"
+  );
+
+  if (carimboNf && carimboNf.detectado === false) {
+    const jaTemAvisoCarimbo = itensPendentes.some(
+      (i) =>
+        String(i.codigo || "").toUpperCase().includes("CARIMBO") ||
+        /carimbo/i.test(String(i.titulo || ""))
+    );
+    if (!jaTemAvisoCarimbo) {
+      itensPendentes.unshift({
+        nivel: "AVISO",
+        codigo: "CARIMBO_AUSENTE",
+        titulo: "Nota Fiscal sem Carimbo PDAF Identificado",
+        detalhe:
+          "Esta Nota Fiscal foi arquivada sem carimbo PDAF identificado. Substitua pela NF carimbada/atestada com o nº da Portaria antes de enviar à UNIAG.",
+      });
+    }
+  } else if (
+    carimboNf &&
+    carimboNf.detectado === true &&
+    !String(carimboNf.portaria_lida || "").trim()
+  ) {
+    const jaTemAvisoNumPortaria = itensPendentes.some((i) =>
+      String(i.codigo || "").toUpperCase().includes("CARIMBO")
+    );
+    if (!jaTemAvisoNumPortaria) {
+      itensPendentes.unshift({
+        nivel: "AVISO",
+        codigo: "CARIMBO_SEM_PORTARIA",
+        titulo: "Carimbo PDAF sem Nº de Portaria Legível",
+        detalhe:
+          "O carimbo foi detectado na Nota Fiscal, mas o nº da Portaria está em branco ou ilegível. Revise o documento anexado.",
+      });
+    }
+  }
+
+  if (!carimboNf && itensPendentes.length === 0) return null;
+
+  return {
+    carimbo_nf: carimboNf,
+    resumo_por_card: meta.resumo_por_card || null,
+    modelo_ia: meta.modelo_ia || null,
+    conciliacao: {
+      status_geral:
+        itensPendentes.length > 0
+          ? meta.conciliacao?.status_geral || "COM_ALERTAS"
+          : "OK",
+      itens: itensPendentes,
+    },
+    hidratado_do_dossie_salvo: true,
+  };
+}
+
 function extrairCompetenciaDeDataIso(dataIso) {
   const s = String(dataIso || "").trim().slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
@@ -813,9 +895,11 @@ export default function ModalDespesaPdaf({
       setCnpjCpf(maskCpfCnpj(despesaEdicao.cnpj_cpf || ""));
       setDescricaoGeral(despesaEdicao.descricao_geral || "");
       setProcessoIncorporacao(despesaEdicao.processo_incorporacao || "");
-      setDocsSalvos(
-        Array.isArray(despesaEdicao.documentos) ? despesaEdicao.documentos : []
-      );
+      const docsIniciais = Array.isArray(despesaEdicao.documentos)
+        ? despesaEdicao.documentos
+        : [];
+      setDocsSalvos(docsIniciais);
+      setResultadoExtracao(hidratarResultadoExtracaoDeDocsSalvos(docsIniciais));
 
       const linhasBase =
         linhasPropriasEdicao.length > 0 ? linhasPropriasEdicao : [despesaEdicao];
@@ -1480,10 +1564,23 @@ export default function ModalDespesaPdaf({
   ]);
 
   // Disparo automático quando o usuário completa os 3 cards num novo lançamento
+  // OU quando substitui/anexa uma nova Nota Fiscal no modo Editar (atualiza leitura do carimbo sem sobrescrever campos)
   useEffect(() => {
-    if (!aberto || despesaEdicao || analisando) return;
+    if (!aberto || analisando) return;
     if (sessaoRecemInicializadaRef.current) {
       sessaoRecemInicializadaRef.current = false;
+      return;
+    }
+    if (despesaEdicao) {
+      if (nfFiles.length > 0) {
+        const sigEdit = assinaturaArquivos(osFiles, nfFiles, cpFiles);
+        if (sigEdit !== ultimaAssinaturaAnalisadaRef.current) {
+          ultimaAssinaturaAnalisadaRef.current = sigEdit;
+          executarAnaliseArquivos(osFiles, nfFiles, cpFiles, {
+            preservarCamposFormulario: true,
+          });
+        }
+      }
       return;
     }
     if (osFiles.length > 0 && nfFiles.length > 0 && cpFiles.length > 0) {
@@ -1899,7 +1996,14 @@ export default function ModalDespesaPdaf({
         : tipo === "NF"
         ? setNfFiles
         : setCpFiles;
-    setter((prev) => prev.filter((_, i) => i !== idx));
+    setter((prev) => {
+      const filtrados = prev.filter((_, i) => i !== idx);
+      if (despesaEdicao && tipo === "NF" && filtrados.length === 0) {
+        ultimaAssinaturaAnalisadaRef.current = "";
+        setResultadoExtracao(hidratarResultadoExtracaoDeDocsSalvos(docsSalvos));
+      }
+      return filtrados;
+    });
   }
 
   function handleRemoverDocSalvo(doc) {
@@ -1910,7 +2014,15 @@ export default function ModalDespesaPdaf({
       onConfirmar: async () => {
         try {
           await api.delete(`/api/financeiro/pdaf/documentos/${doc.id}`);
-          setDocsSalvos((prev) => prev.filter((d) => d.id !== doc.id));
+          setDocsSalvos((prev) => {
+            const restantes = prev.filter((d) => d.id !== doc.id);
+            if (nfFiles.length === 0) {
+              setResultadoExtracao(
+                hidratarResultadoExtracaoDeDocsSalvos(restantes)
+              );
+            }
+            return restantes;
+          });
           if (onSalvo) await onSalvo();
         } catch (err) {
           exibirMensagemPremium({
@@ -1942,7 +2054,8 @@ export default function ModalDespesaPdaf({
   async function executarAnaliseArquivos(
     listaOs = osFiles,
     listaNf = nfFiles,
-    listaCp = cpFiles
+    listaCp = cpFiles,
+    { preservarCamposFormulario = false } = {}
   ) {
     if (listaOs.length + listaNf.length + listaCp.length === 0) {
       exibirMensagemPremium({
@@ -1999,6 +2112,9 @@ export default function ModalDespesaPdaf({
       }
 
       setResultadoExtracao(data);
+      if (preservarCamposFormulario) {
+        return;
+      }
       const s = data?.campos_sugeridos || {};
 
       if (s.data_pagamento) setDataPagamento(s.data_pagamento);
@@ -2348,9 +2464,13 @@ export default function ModalDespesaPdaf({
         processo_incorporacao: processoIncorporacao.trim() || null,
         metadados_extracao: resultadoExtracao
           ? {
-              carimbo_nf: resultadoExtracao.carimbo_nf,
-              conciliacao: resultadoExtracao.conciliacao,
-              modelo_ia: resultadoExtracao.modelo_ia,
+              carimbo_nf: resultadoExtracao.carimbo_nf || null,
+              resumo_por_card: resultadoExtracao.resumo_por_card || null,
+              conciliacao: resultadoExtracao.conciliacao || null,
+              modelo_ia: resultadoExtracao.modelo_ia || null,
+              hidratado_do_dossie_salvo: Boolean(
+                resultadoExtracao.hidratado_do_dossie_salvo
+              ),
             }
           : null,
       };

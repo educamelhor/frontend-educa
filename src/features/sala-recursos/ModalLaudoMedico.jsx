@@ -15,20 +15,20 @@ import {
 } from "@heroicons/react/24/outline";
 
 const TIPOS_DOCUMENTO = [
-  { id: "Laudo Médico", label: "Laudo Médico Pericial", icon: "📋", desc: "Diagnóstico formal emitido por médico especialista com CID" },
-  { id: "Atestado Médico", label: "Atestado / Declaração", icon: "🩺", desc: "Atestado de comparecimento, afastamento ou declaração clínica" },
-  { id: "Avaliação Psicológica", label: "Avaliação Psicológica / Neuropsico", icon: "🧠", desc: "Relatório de avaliação cognitiva, psicopedagógica ou neuropsicológica" },
-  { id: "Relatório Terapêutico", label: "Relatório Fonoaudiológico / T.O.", icon: "🗣️", desc: "Pareceres de terapias externas (Fonoaudiologia, Terapia Ocupacional, Fisioterapia)" },
-  { id: "Relatório Multidisciplinar", label: "Relatório Multidisciplinar / Outro", icon: "📄", desc: "Outros documentos comprobatórios ou relatórios de equipe multiprofissional" }
+  { id: "Estudo de Caso Pedagógico", label: "Estudo de Caso / Parecer AEE", icon: "📘", desc: "Documento pedagógico (Decreto nº 12.686/2025 e NT MEC 04/2014 — dispensa CID clínico)" },
+  { id: "Laudo Médico", label: "Laudo Médico Pericial", icon: "📋", desc: "Diagnóstico clínico emitido por médico especialista" },
+  { id: "Avaliação Psicológica", label: "Avaliação Neuropsico / Psicopedagógica", icon: "🧠", desc: "Relatório de investigação de Dislexia, TDAH, Discalculia ou funções executivas (Lei 14.254/21)" },
+  { id: "Relatório Terapêutico", label: "Relatório Fonoaudiológico / T.O.", icon: "🗣️", desc: "Pareceres de Fonoaudiologia, Terapia Ocupacional ou Fisioterapia" },
+  { id: "Atestado Médico", label: "Atestado / Prescrição Assistiva", icon: "🩺", desc: "Atestado ou indicação de tecnologia assistiva/monitoramento de saúde (Lei 15.100/25)" },
+  { id: "Relatório Multidisciplinar", label: "Relatório Multidisciplinar / Outro", icon: "📄", desc: "Outros documentos comprobatórios de equipe multiprofissional" }
 ];
 
 const CID_SUGESTOES = [
-  { cid: "F84.0", desc: "Autismo Infantil" },
-  { cid: "F84.1", desc: "Autismo Atípico" },
-  { cid: "F84.5", desc: "Síndrome de Asperger" },
-  { cid: "F90.0", desc: "TDAH (Desatenção/Hiperatividade)" },
+  { cid: "F84.0", desc: "Autismo Infantil (TEA)" },
+  { cid: "F90.0", desc: "TDAH (Desatenção/Hiperatividade - Lei 14.254)" },
+  { cid: "F81.0", desc: "Dislexia / Transtorno Específico de Leitura (Lei 14.254)" },
+  { cid: "F81.2", desc: "Discalculia / Habilidades Aritméticas (Lei 14.254)" },
   { cid: "F70", desc: "Deficiência Intelectual Leve" },
-  { cid: "F71", desc: "Deficiência Intelectual Moderada" },
   { cid: "G80", desc: "Paralisia Cerebral" },
   { cid: "H54", desc: "Baixa Visão / Cegueira" },
   { cid: "H90", desc: "Perda Auditiva Condutiva/Neurossensorial" }
@@ -426,7 +426,7 @@ export default function ModalLaudoMedico({
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                  Classificação CID (CID-10 ou CID-11)
+                  Classificação CID (Opcional — Não obrigatória pela PNEEI)
                 </label>
               </div>
               <input
@@ -434,12 +434,12 @@ export default function ModalLaudoMedico({
                 name="cid"
                 value={form.cid}
                 onChange={handleChange}
-                placeholder="Ex.: F84.0, F90.0, G80, H54..."
+                placeholder="Opcional: F84.0, F90.0, F81.0 (ou deixe em branco p/ Estudo de Caso)"
                 className="w-full text-sm font-bold border border-slate-300 rounded-xl px-3.5 py-2.5 focus:ring-2 focus:ring-blue-600 bg-amber-50/40 text-amber-950"
               />
               {/* Sugestões Rápidas de CID */}
               <div className="flex flex-wrap gap-1 mt-1.5">
-                {CID_SUGESTOES.slice(0, 5).map((s) => (
+                {CID_SUGESTOES.slice(0, 6).map((s) => (
                   <button
                     type="button"
                     key={s.cid}

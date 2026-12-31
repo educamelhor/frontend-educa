@@ -9,6 +9,7 @@ import {
   AcademicCapIcon,
   InformationCircleIcon
 } from "@heroicons/react/24/outline";
+import { resolverEhPublicaSeedf } from "./aeeLegalHelpers";
 
 const BIMESTRES = ["1º Bimestre", "2º Bimestre", "3º Bimestre", "4º Bimestre", "Anual"];
 
@@ -62,8 +63,10 @@ export default function ModalAdequacaoCurricular({
   aluno,
   adequacaoId = null,
   anoLetivo = new Date().getFullYear(),
+  perfilInstitucional = null,
   onSuccess
 }) {
+  const ehPublicaSeedf = resolverEhPublicaSeedf(perfilInstitucional);
   const [loading, setLoading] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState("");
@@ -309,7 +312,9 @@ export default function ModalAdequacaoCurricular({
             <div className="flex items-center justify-between">
               <label className="text-sm font-bold text-slate-800 flex items-center gap-2">
                 <span className="w-6 h-6 rounded-full bg-blue-100 text-blue-800 font-black text-xs flex items-center justify-center">1</span>
-                Objetivos e Habilidades Curriculares Prioritárias / Adaptadas (BNCC / SEEDF)
+                {ehPublicaSeedf
+                  ? "Objetivos e Habilidades Curriculares Prioritárias / Adaptadas (BNCC / SEEDF)"
+                  : "Objetivos e Habilidades Curriculares Prioritárias / Adaptadas (BNCC / Proposta Institucional)"}
               </label>
             </div>
             <p className="text-xs text-slate-500">

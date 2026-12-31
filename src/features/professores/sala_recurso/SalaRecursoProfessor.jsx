@@ -20,7 +20,14 @@ import {
   InformationCircleIcon,
   LightBulbIcon,
   CheckIcon,
+  DevicePhoneMobileIcon,
 } from "@heroicons/react/24/outline";
+import {
+  getEnquadramentoMeta,
+  getRecursoProvaShortLabel,
+  parseRecursosProvaArray,
+  resolverEhPublicaSeedf,
+} from "../../sala-recursos/aeeLegalHelpers";
 
 // Helper para calcular o status e a quantidade de campos preenchidos (de 4)
 const getStatusAdequacao = (adeq) => {
@@ -127,6 +134,8 @@ export default function SalaRecursoProfessor() {
   const [adequacoes, setAdequacoes] = useState([]);
   const [loadingAlunos, setLoadingAlunos] = useState(false);
   const [loadingInicial, setLoadingInicial] = useState(true);
+  const [perfilInstitucional, setPerfilInstitucional] = useState(null);
+  const ehPublicaSeedf = resolverEhPublicaSeedf(perfilInstitucional);
 
   // Modal de edição da adequação curricular
   const [modalAdequacaoOpen, setModalAdequacaoOpen] = useState(false);
@@ -267,6 +276,7 @@ export default function SalaRecursoProfessor() {
             turma_id: turmaSelecionada,
             ano_letivo: anoLetivo,
             apenas_aee: "1",
+            modo_professor: "1",
           },
         }),
         api.get("/api/sala-recursos/adequacoes", {
@@ -279,6 +289,9 @@ export default function SalaRecursoProfessor() {
         }),
       ]);
 
+      if (resAlunos.data?.perfil_institucional) {
+        setPerfilInstitucional(resAlunos.data.perfil_institucional);
+      }
       const alunosList = resAlunos.data?.alunos || [];
       const adeqList = resAdequacoes.data?.adequacoes || [];
 
@@ -395,7 +408,7 @@ export default function SalaRecursoProfessor() {
     }
   };
 
-  // Imprimir PDF Oficial SEEDF
+  // Imprimir PDF (Padrão SEEDF apenas para PUBLICA_SEEDF; Institucional White-Label para PRIVADA)
   const handleImprimirPDF = (alunoId, adeqId = null) => {
     const token = localStorage.getItem("token");
     const apiBase = (api.defaults?.baseURL || "").replace(/\/api$/, "");
@@ -414,7 +427,10 @@ export default function SalaRecursoProfessor() {
       params.append("aluno_id", String(alunoId));
     }
 
-    const url = `${apiBase}/api/sala-recursos/pdf/adequacao-seedf?${params.toString()}`;
+    const endpoint = ehPublicaSeedf
+      ? "/api/sala-recursos/pdf/adequacao-seedf"
+      : "/api/sala-recursos/pdf/adequacao-institucional";
+    const url = `${apiBase}${endpoint}?${params.toString()}`;
     window.open(url, "_blank");
   };
 
@@ -447,7 +463,10 @@ export default function SalaRecursoProfessor() {
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-1">
-              Docente: <strong className="text-slate-800">{professorNome}</strong> • Registro das adaptações curriculares (SEEDF) por turma e disciplina
+              Docente: <strong className="text-slate-800">{professorNome}</strong> •{" "}
+              {ehPublicaSeedf
+                ? "Registro das adaptações curriculares (SEEDF) por turma e disciplina"
+                : "Registro institucional das adaptações curriculares e flexibilizações avaliativas por turma e disciplina"}
             </p>
           </div>
         </div>
@@ -577,9 +596,9 @@ export default function SalaRecursoProfessor() {
         ) : alunosFiltrados.length === 0 ? (
           <div className="p-12 text-center bg-white rounded-2xl border border-dashed border-slate-300">
             <InformationCircleIcon className="w-10 h-10 text-slate-400 mx-auto mb-2" />
-            <h3 className="text-sm font-bold text-slate-700">Nenhum estudante AEE localizado nesta turma</h3>
+            <h3 className="text-sm font-bold text-slate-700">Nenhum estudante em acompanhamento localizado nesta turma</h3>
             <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-              Não foram encontrados alunos laudados ou cadastrados na Sala de Recursos para os filtros selecionados.
+              Não foram encontrados estudantes acompanhados pela Inclusão / AEE (Educação Especial, Lei nº 14.254/2021 ou Estudo de Caso) para os filtros selecionados.
             </p>
           </div>
         ) : (
@@ -659,19 +678,59 @@ export default function SalaRecursoProfessor() {
                         Cód / Matrícula: <strong className="text-slate-700">{aluno.codigo || "—"}</strong> • Turma: {aluno.turma_nome || "—"} ({aluno.turma_turno || "—"})
                       </p>
 
-                      {/* Badges de CIDs / Laudos */}
-                      {aluno.laudos && aluno.laudos.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5 mt-2">
-                          {aluno.laudos.map((l, i) => (
+                      {/* Badges Read-Only: Enquadramento Legal, Provas Adaptadas e Lei nº 15.100/2025 (LGPD — Sem expor CID clínico) */}
+                      <div className="flex flex-wrap gap-1.5 mt-2">
+                        {(() => {
+                          const enquadMeta = getEnquadramentoMeta(aluno.enquadramento_legal);
+                          return (
                             <span
-                              key={i}
-                              className="px-2 py-0.5 bg-blue-50 text-blue-900 text-[10px] font-bold rounded-md border border-blue-200"
+                              className={`px-2 py-0.5 text-[10px] font-bold rounded-md border ${enquadMeta.badgeClass}`}
+                              title={enquadMeta.descricao}
                             >
-                              CID {l.cid || "—"} {l.diagnostico ? `(${l.diagnostico})` : ""}
+                              {enquadMeta.shortLabel}
+                              {aluno.subcategoria_transtorno
+                                ? ` • ${aluno.subcategoria_transtorno}`
+                                : ""}
                             </span>
-                          ))}
-                        </div>
-                      )}
+                          );
+                        })()}
+
+                        {Number(aluno.tempo_adicional_prova_pct || 0) > 0 && (
+                          <span className="px-2 py-0.5 bg-indigo-50 text-indigo-900 text-[10px] font-bold rounded-md border border-indigo-200">
+                            ⏱️ +{aluno.tempo_adicional_prova_pct}% Tempo em Prova
+                            {aluno.tempo_adicional_prova_minutos
+                              ? ` (${aluno.tempo_adicional_prova_minutos} min)`
+                              : ""}
+                          </span>
+                        )}
+
+                        {parseRecursosProvaArray(
+                          aluno.recursos_prova ?? aluno.recursos_prova_json
+                        ).map((rp) => (
+                          <span
+                            key={rp}
+                            className="px-2 py-0.5 bg-slate-100 text-slate-800 text-[10px] font-semibold rounded-md border border-slate-200"
+                          >
+                            ✓ {getRecursoProvaShortLabel(rp)}
+                          </span>
+                        ))}
+
+                        {Boolean(aluno.autoriza_dispositivo_assistivo_lei_15100) && (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-100 text-emerald-900 text-[10px] font-bold rounded-md border border-emerald-300"
+                            title={
+                              aluno.finalidade_dispositivo_lei_15100 ||
+                              "Exceção legal ativa para porte/uso de dispositivo assistivo ou saúde (Lei nº 15.100/2025)"
+                            }
+                          >
+                            <DevicePhoneMobileIcon className="w-3 h-3" />
+                            Dispositivo Autorizado (Lei 15.100/25)
+                            {aluno.finalidade_dispositivo_lei_15100
+                              ? `: ${aluno.finalidade_dispositivo_lei_15100.slice(0, 42)}`
+                              : ""}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -761,10 +820,14 @@ export default function SalaRecursoProfessor() {
                     <button
                       onClick={() => handleImprimirPDF(aluno.id, adeq?.id)}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition-colors"
-                      title="Gerar Ficha SEEDF em PDF"
+                      title={
+                        ehPublicaSeedf
+                          ? "Gerar Ficha Oficial SEEDF em PDF"
+                          : "Gerar Ficha Institucional de Adequação em PDF"
+                      }
                     >
                       <PrinterIcon className="w-4 h-4 text-blue-600" />
-                      Imprimir PDF SEEDF
+                      {ehPublicaSeedf ? "Imprimir PDF SEEDF" : "Imprimir PDF Institucional"}
                     </button>
                   </div>
                 </div>
@@ -797,6 +860,24 @@ export default function SalaRecursoProfessor() {
                   <p className="text-xs text-blue-200 mt-0.5">
                     Estudante: <strong className="text-white">{alunoEmEdicao.estudante}</strong> • Turma: {alunoEmEdicao.turma_nome || "—"} ({alunoEmEdicao.turma_turno || "—"})
                   </p>
+                  <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-white/15 text-blue-100 border border-white/15">
+                      {getEnquadramentoMeta(alunoEmEdicao.enquadramento_legal).shortLabel}
+                      {alunoEmEdicao.subcategoria_transtorno
+                        ? ` • ${alunoEmEdicao.subcategoria_transtorno}`
+                        : ""}
+                    </span>
+                    {Number(alunoEmEdicao.tempo_adicional_prova_pct || 0) > 0 && (
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-500/30 text-indigo-100 border border-indigo-400/40">
+                        ⏱️ +{alunoEmEdicao.tempo_adicional_prova_pct}% Tempo em Prova
+                      </span>
+                    )}
+                    {Boolean(alunoEmEdicao.autoriza_dispositivo_assistivo_lei_15100) && (
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/30 text-emerald-100 border border-emerald-400/40">
+                        📱 Lei 15.100/2025: Dispositivo Assistivo/Saúde Autorizado
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -815,7 +896,17 @@ export default function SalaRecursoProfessor() {
                 <div className="flex items-start gap-2.5">
                   <InformationCircleIcon className="w-5 h-5 text-blue-700 flex-shrink-0 mt-0.5" />
                   <p className="text-xs text-blue-950 leading-relaxed">
-                    Os 4 campos abaixo compõem as colunas oficiais da ficha padronizada pela <strong>SEEDF</strong>.
+                    {ehPublicaSeedf ? (
+                      <>
+                        Os 4 campos abaixo compõem as colunas oficiais da ficha padronizada pela{" "}
+                        <strong>SEEDF</strong>.
+                      </>
+                    ) : (
+                      <>
+                        Os 4 campos abaixo compõem as dimensões pedagógicas da{" "}
+                        <strong>Ficha Institucional de Adequação Curricular</strong> da unidade escolar.
+                      </>
+                    )}
                   </p>
                 </div>
                 <div className="flex items-center gap-2 flex-shrink-0">

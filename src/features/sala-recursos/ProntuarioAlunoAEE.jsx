@@ -22,7 +22,8 @@ import {
   LockClosedIcon,
   ArrowDownTrayIcon,
   EyeIcon,
-  PaperClipIcon
+  PaperClipIcon,
+  DevicePhoneMobileIcon
 } from "@heroicons/react/24/outline";
 
 import ModalAdequacaoCurricular from "./ModalAdequacaoCurricular";
@@ -31,6 +32,13 @@ import ModalLaudoMedico from "./ModalLaudoMedico";
 import ModalRegistroAtendimento from "./ModalRegistroAtendimento";
 import ModalAutenticacaoLaudo from "./ModalAutenticacaoLaudo";
 import ModalVisualizadorDocumento from "./ModalVisualizadorDocumento";
+import {
+  getEnquadramentoMeta,
+  getRecursoProvaShortLabel,
+  parseRecursosProvaArray,
+  OPCOES_TEMPO_ADICIONAL_PCT,
+  resolverEhPublicaSeedf
+} from "./aeeLegalHelpers";
 
 export default function ProntuarioAlunoAEE() {
   const { id } = useParams();
@@ -42,6 +50,8 @@ export default function ProntuarioAlunoAEE() {
   const [adequacoes, setAdequacoes] = useState([]);
   const [pdi, setPdi] = useState(null);
   const [atendimentos, setAtendimentos] = useState([]);
+  const [perfilInstitucional, setPerfilInstitucional] = useState(null);
+  const ehPublicaSeedf = resolverEhPublicaSeedf(perfilInstitucional);
 
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState("");
@@ -81,12 +91,17 @@ export default function ProntuarioAlunoAEE() {
   const [salvandoPdi, setSalvandoPdi] = useState(false);
   const [pdiMsg, setPdiMsg] = useState("");
   const [pdiForm, setPdiForm] = useState({
+    estudo_caso_pedagogico: "",
+    barreiras_identificadas: "",
     diagnostico_pedagogico: "",
     objetivos_gerais: "",
     cronograma_atendimento: "",
     acoes_escola: "",
     acoes_familia: "",
     recursos_acessibilidade: "",
+    tempo_adicional_prova_pct: 0,
+    autoriza_dispositivo_assistivo_lei_15100: 0,
+    finalidade_dispositivo_lei_15100: "",
     status: "ativo"
   });
 
@@ -103,18 +118,38 @@ export default function ProntuarioAlunoAEE() {
         setAdequacoes(res.data.adequacoes || []);
         setPdi(res.data.pdi);
         setAtendimentos(res.data.atendimentos || []);
-
-        if (res.data.pdi) {
-          setPdiForm({
-            diagnostico_pedagogico: res.data.pdi.diagnostico_pedagogico || "",
-            objetivos_gerais: res.data.pdi.objetivos_gerais || "",
-            cronograma_atendimento: res.data.pdi.cronograma_atendimento || "",
-            acoes_escola: res.data.pdi.acoes_escola || "",
-            acoes_familia: res.data.pdi.acoes_familia || "",
-            recursos_acessibilidade: res.data.pdi.recursos_acessibilidade || "",
-            status: res.data.pdi.status || "ativo"
-          });
+        if (res.data.perfil_institucional) {
+          setPerfilInstitucional(res.data.perfil_institucional);
         }
+
+        const pdiDb = res.data.pdi;
+        const cfgDb = res.data.config;
+        setPdiForm({
+          estudo_caso_pedagogico: pdiDb?.estudo_caso_pedagogico || "",
+          barreiras_identificadas: pdiDb?.barreiras_identificadas || "",
+          diagnostico_pedagogico: pdiDb?.diagnostico_pedagogico || "",
+          objetivos_gerais: pdiDb?.objetivos_gerais || "",
+          cronograma_atendimento: pdiDb?.cronograma_atendimento || "",
+          acoes_escola: pdiDb?.acoes_escola || "",
+          acoes_familia: pdiDb?.acoes_familia || "",
+          recursos_acessibilidade: pdiDb?.recursos_acessibilidade || "",
+          tempo_adicional_prova_pct: Number(
+            pdiDb?.tempo_adicional_prova_pct ?? cfgDb?.tempo_adicional_prova_pct ?? 0
+          ),
+          autoriza_dispositivo_assistivo_lei_15100:
+            Number(
+              pdiDb?.autoriza_dispositivo_assistivo_lei_15100 ??
+                cfgDb?.autoriza_dispositivo_assistivo_lei_15100 ??
+                0
+            ) === 1
+              ? 1
+              : 0,
+          finalidade_dispositivo_lei_15100:
+            pdiDb?.finalidade_dispositivo_lei_15100 ||
+            cfgDb?.finalidade_dispositivo_lei_15100 ||
+            "",
+          status: pdiDb?.status || "ativo"
+        });
       }
     } catch (err) {
       console.error("Erro ao carregar prontuário AEE:", err);
@@ -348,20 +383,67 @@ export default function ProntuarioAlunoAEE() {
                 )}
               </div>
 
-              {/* Badges de CID */}
+              {/* Badges de Enquadramento Legal, Adaptações Avaliativas, Lei 15.100/2025 e Dossiê */}
               <div className="flex flex-wrap gap-1.5 mt-3">
+                {(() => {
+                  const enquadMeta = getEnquadramentoMeta(config?.enquadramento_legal);
+                  return (
+                    <span
+                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-xs font-bold border ${enquadMeta.darkBadgeClass}`}
+                      title={enquadMeta.descricao}
+                    >
+                      ⚖️ {enquadMeta.shortLabel}
+                      {config?.subcategoria_transtorno ? ` • ${config.subcategoria_transtorno}` : ""}
+                    </span>
+                  );
+                })()}
+
+                {Number(config?.tempo_adicional_prova_pct || 0) > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-xs font-bold bg-indigo-400/20 text-indigo-100 border border-indigo-300/30">
+                    ⏱️ +{config.tempo_adicional_prova_pct}% Tempo em Prova
+                    {config?.tempo_adicional_prova_minutos
+                      ? ` (${config.tempo_adicional_prova_minutos} min)`
+                      : ""}
+                  </span>
+                )}
+
+                {parseRecursosProvaArray(config?.recursos_prova ?? config?.recursos_prova_json).map(
+                  (rp) => (
+                    <span
+                      key={rp}
+                      className="inline-flex items-center px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-white/10 text-blue-100 border border-white/15"
+                    >
+                      ✓ {getRecursoProvaShortLabel(rp)}
+                    </span>
+                  )
+                )}
+
+                {Number(config?.autoriza_dispositivo_assistivo_lei_15100) === 1 && (
+                  <span
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-xs font-bold bg-emerald-400/25 text-emerald-100 border border-emerald-300/40"
+                    title={
+                      config?.finalidade_dispositivo_lei_15100 ||
+                      "Exceção legal de porte de dispositivo assistivo/saúde (Lei nº 15.100/2025)"
+                    }
+                  >
+                    <DevicePhoneMobileIcon className="w-3.5 h-3.5" />
+                    Lei 15.100/2025 Autorizada
+                  </span>
+                )}
+
                 {laudos.length > 0 ? (
                   laudos.map((l) => (
                     <span
                       key={l.id}
                       className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-xs font-bold bg-amber-400/20 text-amber-200 border border-amber-400/30"
                     >
-                      🏷️ CID {l.cid || "—"}: {l.diagnostico ? l.diagnostico.slice(0, 38) + "..." : ""}
+                      🏷️ {l.cid ? `CID ${l.cid}` : l.tipo_documento || "Documento"}:{" "}
+                      {l.diagnostico ? l.diagnostico.slice(0, 38) + "..." : l.titulo || ""}
                     </span>
                   ))
                 ) : (
-                  <span className="text-xs text-slate-300 italic">
-                    Sem laudo médico cadastrado no sistema
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg text-xs font-medium bg-white/10 text-sky-200 border border-white/15">
+                    📘 Atendimento assegurado por Estudo de Caso (Decreto nº 12.686/2025 — laudo clínico não condicionante)
                   </span>
                 )}
               </div>
@@ -442,7 +524,9 @@ export default function ProntuarioAlunoAEE() {
               <SparklesIcon className="w-12 h-12 text-slate-300 mx-auto" />
               <h3 className="text-base font-bold text-slate-700">Nenhuma adequação curricular registrada</h3>
               <p className="text-xs text-slate-500 max-w-md mx-auto">
-                Registre as adequações curriculares para compartilhar com os professores regentes e gerar os documentos oficiais da SEEDF.
+                {ehPublicaSeedf
+                  ? "Registre as adequações curriculares para compartilhar com os professores regentes e gerar os documentos oficiais da SEEDF."
+                  : "Registre as adequações curriculares para alinhar com os professores regentes e emitir a ficha institucional da unidade escolar."}
               </p>
               <button
                 onClick={() => {
@@ -781,6 +865,85 @@ export default function ProntuarioAlunoAEE() {
           )}
 
           <div className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-sky-50/50 p-4 rounded-xl border border-sky-200/80">
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-sky-950 mb-1">
+                  Estudo de Caso Pedagógico (Decreto nº 12.686/2025 & Portaria MEC nº 421/2026)
+                </label>
+                <textarea
+                  value={pdiForm.estudo_caso_pedagogico}
+                  onChange={(e) => setPdiForm({ ...pdiForm, estudo_caso_pedagogico: e.target.value })}
+                  rows={3}
+                  placeholder="Contexto escolar, histórico pedagógico e evidências observadas no Estudo de Caso (independe de laudo médico fechado)..."
+                  className="w-full text-sm border border-sky-300 rounded-xl p-3 bg-white focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-sky-950 mb-1">
+                  Barreiras Identificadas no Ambiente Escolar e Avaliativo
+                </label>
+                <textarea
+                  value={pdiForm.barreiras_identificadas}
+                  onChange={(e) => setPdiForm({ ...pdiForm, barreiras_identificadas: e.target.value })}
+                  rows={3}
+                  placeholder="Barreiras comunicacionais, metodológicas, atitudinais, sensoriais ou arquitetônicas a eliminar..."
+                  className="w-full text-sm border border-sky-300 rounded-xl p-3 bg-white focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-emerald-50/40 p-4 rounded-xl border border-emerald-200/80">
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-800 mb-1">
+                  Tempo Adicional em Avaliações (Lei nº 14.254/2021 & LBI)
+                </label>
+                <select
+                  value={pdiForm.tempo_adicional_prova_pct}
+                  onChange={(e) =>
+                    setPdiForm({ ...pdiForm, tempo_adicional_prova_pct: Number(e.target.value) })
+                  }
+                  className="w-full text-sm border border-slate-300 rounded-xl px-3 py-2.5 bg-white font-semibold"
+                >
+                  {OPCOES_TEMPO_ADICIONAL_PCT.map((op) => (
+                    <option key={op.value} value={op.value}>
+                      {op.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={Number(pdiForm.autoriza_dispositivo_assistivo_lei_15100) === 1}
+                    onChange={(e) =>
+                      setPdiForm({
+                        ...pdiForm,
+                        autoriza_dispositivo_assistivo_lei_15100: e.target.checked ? 1 : 0
+                      })
+                    }
+                    className="w-4 h-4 text-emerald-700 rounded focus:ring-emerald-600"
+                  />
+                  <span className="text-xs font-bold text-emerald-950">
+                    Autorizar Dispositivo Assistivo / Saúde (Lei nº 15.100/2025, Art. 3º, II/III)
+                  </span>
+                </label>
+                {Number(pdiForm.autoriza_dispositivo_assistivo_lei_15100) === 1 && (
+                  <input
+                    type="text"
+                    value={pdiForm.finalidade_dispositivo_lei_15100}
+                    onChange={(e) =>
+                      setPdiForm({ ...pdiForm, finalidade_dispositivo_lei_15100: e.target.value })
+                    }
+                    placeholder="Finalidade (CAA, leitor de tela, monitoramento de saúde...)"
+                    className="w-full text-xs border border-emerald-300 rounded-lg px-3 py-2 bg-white"
+                  />
+                )}
+              </div>
+            </div>
+
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
                 1. Diagnóstico Pedagógico Inicial & Potencialidades
@@ -953,6 +1116,7 @@ export default function ProntuarioAlunoAEE() {
         }}
         aluno={aluno}
         adequacaoId={editAdequacaoId}
+        perfilInstitucional={perfilInstitucional}
         onSuccess={carregarProntuario}
       />
 

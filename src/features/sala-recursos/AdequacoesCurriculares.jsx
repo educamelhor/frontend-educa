@@ -139,6 +139,7 @@ export default function AdequacoesCurriculares() {
             onChange={(e) => setAnoLetivo(Number(e.target.value))}
             className="w-full text-sm py-2.5 px-3 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:ring-2 focus:ring-blue-600 font-bold text-blue-900"
           >
+            <option value={2027}>Ano: 2027</option>
             <option value={2026}>Ano: 2026</option>
             <option value={2025}>Ano: 2025</option>
             <option value={2024}>Ano: 2024</option>

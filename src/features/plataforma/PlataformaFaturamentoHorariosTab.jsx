@@ -255,6 +255,33 @@ export default function PlataformaFaturamentoHorariosTab() {
     }
   };
 
+  const liberarReestruturacaoDna = async (esc) => {
+    const motivoPed = esc?.anti_rateio?.ultimo_motivo_reestruturacao;
+    const resetarPcs = window.confirm(
+      `🛡️ LIBERAR REESTRUTURAÇÃO ESTRUTURAL DE "${esc.nome}"?\n\n` +
+        (motivoPed ? `Motivo enviado pela escola: "${motivoPed}"\n\n` : "") +
+        `• Permite que a escola exclua/adicione turmas além da margem automática de 20%/25%;\n` +
+        `• Na próxima exportação de PDF/Excel, o novo DNA do turno será resselado automaticamente!\n\n` +
+        `Clique em OK para prosseguir.`
+    );
+    if (!resetarPcs) return;
+
+    const limparDispositivos = window.confirm(
+      `Deseja TAMBÉM resetar os computadores vinculados (${esc?.anti_rateio?.dispositivos_ativos || 0}/3) desta escola? (Clique em Cancelar para manter os computadores atuais e liberar apenas as turmas)`
+    );
+
+    try {
+      const { data } = await api.post(
+        `/api/plataforma/faturamento/horarios-escolas/${esc.escola_id}/liberar-reestruturacao`,
+        { resetar_dispositivos: limparDispositivos }
+      );
+      notificar(data?.message || "Reestruturação liberada com sucesso!");
+      carregar();
+    } catch (err) {
+      notificar(err?.response?.data?.message || "Erro ao liberar reestruturação.", "erro");
+    }
+  };
+
   const zerarBaseTeste = async (esc) => {
     if (
       !window.confirm(
@@ -944,6 +971,27 @@ export default function PlataformaFaturamentoHorariosTab() {
                             💳 Emitiu Fatura / Checkout
                           </div>
                         )}
+                        {esc.anti_rateio && (esc.anti_rateio.turnos_selados > 0 || esc.anti_rateio.dispositivos_ativos > 0) && (
+                          <div className="text-[10px] font-bold text-slate-500">
+                            🛡️ {esc.anti_rateio.turnos_selados} turno(s) • 💻 {esc.anti_rateio.dispositivos_ativos}/3 PCs
+                          </div>
+                        )}
+                        {esc.anti_rateio?.alertas_rateio > 0 && (
+                          <div
+                            title={esc.anti_rateio.ultimo_alerta_detalhe || "Tentativa de abuso/rateio detectada"}
+                            className="inline-block px-2 py-0.5 rounded bg-rose-100 border border-rose-300 text-rose-800 text-[10px] font-extrabold"
+                          >
+                            🚨 Alerta Anti-Rateio ({esc.anti_rateio.alertas_rateio})
+                          </div>
+                        )}
+                        {esc.anti_rateio?.tem_pedido_reestruturacao && (
+                          <div
+                            title={esc.anti_rateio.ultimo_motivo_reestruturacao || ""}
+                            className="inline-block px-2 py-0.5 rounded bg-amber-100 border border-amber-400 text-amber-900 text-[10px] font-extrabold"
+                          >
+                            🔔 Pediu Reestruturação
+                          </div>
+                        )}
                       </td>
 
                       {/* 4. Porte, Preço Sugerido & Janela Trial */}
@@ -1068,6 +1116,24 @@ export default function PlataformaFaturamentoHorariosTab() {
                               >
                                 Upgrade ERP ↗
                               </button>
+                              {(isPagante || isCortesia) && esc.anti_rateio?.turnos_selados > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => liberarReestruturacaoDna(esc)}
+                                  title={
+                                    esc.anti_rateio.ultimo_motivo_reestruturacao
+                                      ? `Pedido da escola: ${esc.anti_rateio.ultimo_motivo_reestruturacao}`
+                                      : "Libera excepcionalmente alteração em massa de turmas/docentes ou reseta computadores vinculados"
+                                  }
+                                  className={`px-2.5 py-1.5 rounded-lg font-extrabold text-[11px] cursor-pointer border ${
+                                    esc.anti_rateio.tem_pedido_reestruturacao
+                                      ? "bg-amber-100 hover:bg-amber-200 border-amber-400 text-amber-950 animate-pulse"
+                                      : "bg-slate-50 hover:bg-slate-100 border-slate-300 text-slate-700"
+                                  }`}
+                                >
+                                  🔓 {esc.anti_rateio.tem_pedido_reestruturacao ? "Aprovar Reestrut." : "Liberar Matriz"}
+                                </button>
+                              )}
                               {!isPagante && (
                                 <button
                                   type="button"

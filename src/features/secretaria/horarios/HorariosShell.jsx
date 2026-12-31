@@ -19,7 +19,13 @@ import GerarHorarioPage from "./GerarHorarioPage";
 import HorarioManualPage from "./HorarioManualPage";
 import GestaoAvancadaHorariosPage from "./GestaoAvancadaHorariosPage";
 import BadgeVigenciaHorario from "./BadgeVigenciaHorario";
-import { isTrialStandaloneRestrito } from "../../horarios-saas/horariosAntiAbuseGuard.js";
+import {
+  isTrialStandaloneRestrito,
+  instalarInterceptorAntiRateioHorarios,
+  obterDeviceFingerprintCached,
+  dispararModalBloqueioAntiRateio,
+} from "../../horarios-saas/horariosAntiAbuseGuard.js";
+import { garantirPortalModalProtecaoHorarios } from "../../horarios-saas/ModalProtecaoLicencaHorarios.jsx";
 
 const TRILHA_PRINCIPAL = [
   { id: "disponibilidade", num: 1, label: "Disponibilidades", desc: "Restrições e folgas dos professores" },
@@ -94,11 +100,63 @@ export default function HorariosShell() {
   });
 
   useEffect(() => {
+    instalarInterceptorAntiRateioHorarios(api);
+    garantirPortalModalProtecaoHorarios();
     if (!isStandalone) return;
     api
       .get("/api/horarios-assinatura/status")
-      .then((r) => setTrialBanner(!r.data?.liberado_publicar_exportar))
+      .then(async (r) => {
+        const liberado = Boolean(r.data?.liberado_publicar_exportar);
+        setTrialBanner(!liberado);
+        if (liberado) {
+          const fp = await obterDeviceFingerprintCached();
+          if (fp) {
+            api
+              .post("/api/horarios-assinatura/dispositivos/verificar", { device_fp: fp })
+              .catch((err) => {
+                const errData = err?.response?.data;
+                if (errData?.code) dispararModalBloqueioAntiRateio(errData);
+              });
+          }
+        }
+      })
       .catch(() => {});
+  }, [isStandalone]);
+
+  // Bloqueia impressão direta da tela bruta via Ctrl+P no modo HORARIOS_STANDALONE,
+  // direcionando sempre para o portão oficial auditado ("Imprimir / PDF").
+  useEffect(() => {
+    if (!isStandalone || typeof document === "undefined") return;
+    const styleId = "educa-horarios-ctrl-p-guard";
+    if (document.getElementById(styleId)) return;
+    const st = document.createElement("style");
+    st.id = styleId;
+    st.textContent = `
+      @media print {
+        body > #root {
+          display: none !important;
+        }
+        body::after {
+          content: "EDUCA HORÁRIOS — Para emissão oficial A4 com formatação milimétrica e chancela institucional da escola, utilize o botão 'Imprimir / PDF' dentro do sistema.";
+          display: block !important;
+          padding: 48px 32px;
+          font-family: 'Segoe UI', Arial, sans-serif;
+          font-size: 16px;
+          font-weight: 700;
+          color: #0f172a;
+          text-align: center;
+          border: 2px solid #1e3a8a;
+          border-radius: 12px;
+          margin: 32px;
+        }
+      }
+    `;
+    document.head.appendChild(st);
+    return () => {
+      try {
+        st.remove();
+      } catch {}
+    };
   }, [isStandalone]);
 
   const carregarConfig = useCallback(async (anoAlvo = anoLetivo) => {

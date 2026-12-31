@@ -9,6 +9,8 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import jsPDF from "jspdf";
 import api from "../../services/api";
+import { instalarInterceptorAntiRateioHorarios } from "./horariosAntiAbuseGuard";
+import { garantirPortalModalProtecaoHorarios } from "./ModalProtecaoLicencaHorarios";
 
 function formatBRL(v) {
   return Number(v || 0).toLocaleString("pt-BR", {
@@ -30,10 +32,17 @@ export default function HorariosAssinaturaPage() {
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState(null);
   const [planoEscolhido, setPlanoEscolhido] = useState("");
+  const [nomeOficialEscola, setNomeOficialEscola] = useState("");
+  const [codigoInep, setCodigoInep] = useState("");
   const [sacadoNome, setSacadoNome] = useState("");
   const [sacadoDoc, setSacadoDoc] = useState("");
   const [sacadoEmail, setSacadoEmail] = useState("");
   const [emitindo, setEmitindo] = useState(false);
+
+  useEffect(() => {
+    instalarInterceptorAntiRateioHorarios(api);
+    garantirPortalModalProtecaoHorarios();
+  }, []);
 
   // Modal Pagamento PIX / Boleto / Cartão
   const [modalFatura, setModalFatura] = useState(null);
@@ -51,8 +60,16 @@ export default function HorariosAssinaturaPage() {
         setPlanoEscolhido((prev) => prev || data.plano_recomendado.codigo);
       }
       if (data?.escola) {
-        setSacadoNome((prev) => prev || data.escola.nome || "");
-        setSacadoDoc((prev) => prev || data.escola.cnpj || "");
+        const nomeLic =
+          data?.assinatura?.nome_oficial_licenciado || data.escola.nome || "";
+        const docLic =
+          data?.assinatura?.cnpj_licenciado || data.escola.cnpj || "";
+        const inepLic =
+          data?.assinatura?.codigo_inep_licenciado || data.escola.codigo_inep || "";
+        setNomeOficialEscola((prev) => prev || nomeLic);
+        setCodigoInep((prev) => prev || inepLic);
+        setSacadoNome((prev) => prev || nomeLic);
+        setSacadoDoc((prev) => prev || docLic);
       }
       if (data?.diretor_email) {
         setSacadoEmail((prev) => prev || data.diretor_email || "");
@@ -98,7 +115,9 @@ export default function HorariosAssinaturaPage() {
     try {
       const { data } = await api.post("/api/horarios-assinatura/checkout", {
         plano_codigo: planoEscolhido,
-        sacado_nome: sacadoNome,
+        nome_oficial_escola: nomeOficialEscola,
+        codigo_inep: codigoInep || undefined,
+        sacado_nome: sacadoNome || nomeOficialEscola,
         sacado_cpf_cnpj: sacadoDoc,
         sacado_email: sacadoEmail || undefined,
       });
@@ -530,44 +549,110 @@ export default function HorariosAssinaturaPage() {
             })}
           </div>
 
-          <div className="grid sm:grid-cols-3 gap-4 pt-2 border-t border-slate-100">
-            <div>
-              <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
-                Nome / Razão Social do Contratante *
-              </label>
-              <input
-                type="text"
-                required
-                value={sacadoNome}
-                onChange={(e) => setSacadoNome(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-              />
+          <div className="pt-3 border-t border-slate-100 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-extrabold uppercase text-indigo-900">
+                🏛️ Identidade Institucional da Licença (Impressa Oficialmente nos PDFs e Excel)
+              </div>
+              {Boolean(Number(dados?.assinatura?.identidade_institucional_travada)) && (
+                <span className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                  🔒 Identidade Institucional Consolidada
+                </span>
+              )}
             </div>
-            <div>
-              <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
-                CNPJ ou CPF Pagador *
-              </label>
-              <input
-                type="text"
-                required
-                placeholder="14 ou 11 dígitos"
-                value={sacadoDoc}
-                onChange={(e) => setSacadoDoc(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-              />
+
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
+                  Nome Oficial da Escola (Cabeçalho/Rodapé A4) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  readOnly={Boolean(Number(dados?.assinatura?.identidade_institucional_travada))}
+                  placeholder="Ex.: Colégio São Lucas / CEF 04 de Planaltina"
+                  value={nomeOficialEscola}
+                  onChange={(e) => setNomeOficialEscola(e.target.value)}
+                  className={`w-full px-3 py-2 rounded-xl border text-sm font-semibold ${
+                    Boolean(Number(dados?.assinatura?.identidade_institucional_travada))
+                      ? "bg-slate-100 border-slate-200 text-slate-600 cursor-not-allowed"
+                      : "border-slate-300 text-slate-900"
+                  }`}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
+                  Código INEP da Escola (8 dígitos MEC){" "}
+                  {String(sacadoDoc || "").replace(/\D/g, "").length === 11 ? "*" : "(Opcional c/ CNPJ)"}
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={8}
+                  required={String(sacadoDoc || "").replace(/\D/g, "").length === 11}
+                  readOnly={Boolean(
+                    Number(dados?.assinatura?.identidade_institucional_travada) &&
+                      dados?.assinatura?.codigo_inep_licenciado
+                  )}
+                  placeholder="Ex.: 53001234"
+                  value={codigoInep}
+                  onChange={(e) => setCodigoInep(e.target.value.replace(/\D/g, "").slice(0, 8))}
+                  className={`w-full px-3 py-2 rounded-xl border text-sm ${
+                    Boolean(
+                      Number(dados?.assinatura?.identidade_institucional_travada) &&
+                        dados?.assinatura?.codigo_inep_licenciado
+                    )
+                      ? "bg-slate-100 border-slate-200 text-slate-600 cursor-not-allowed"
+                      : "border-slate-300 text-slate-900"
+                  }`}
+                />
+              </div>
             </div>
-            <div>
-              <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
-                E-mail para Nota Fiscal / Recibo
-              </label>
-              <input
-                type="email"
-                placeholder="financeiro@escola.com.br"
-                value={sacadoEmail}
-                onChange={(e) => setSacadoEmail(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-              />
+
+            <div className="grid sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
+                  Nome / Razão Social do Pagador *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={sacadoNome}
+                  onChange={(e) => setSacadoNome(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
+                  CNPJ da Escola ou CPF Pagador *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="14 dígitos (CNPJ) ou 11 (CPF)"
+                  value={sacadoDoc}
+                  onChange={(e) => setSacadoDoc(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-700 mb-1">
+                  E-mail para Nota Fiscal / Recibo
+                </label>
+                <input
+                  type="email"
+                  placeholder="financeiro@escola.com.br"
+                  value={sacadoEmail}
+                  onChange={(e) => setSacadoEmail(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
             </div>
+
+            <p className="text-[11px] text-slate-500">
+              Conformidade Institucional: cada licença anual é nominal e vinculada exclusivamente à unidade escolar contratante (máximo de 3 computadores autorizados da equipe gestora). Todos os PDFs e planilhas Excel saem timbrados com a identificação oficial da instituição.
+            </p>
           </div>
 
           <div className="flex justify-end">
@@ -584,6 +669,60 @@ export default function HorariosAssinaturaPage() {
             </button>
           </div>
         </form>
+
+        {/* Conformidade Institucional & Computadores Autorizados */}
+        {liberado && dados?.protecao_licenca && (
+          <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-extrabold text-slate-900">
+                🛡️ Proteção da Licença Institucional &amp; Computadores Vinculados
+              </h3>
+              <span className="text-xs font-extrabold px-3 py-1 rounded-full bg-slate-100 text-slate-700">
+                💻 {(dados.protecao_licenca.dispositivos_autorizados || []).length} /{" "}
+                {dados.protecao_licenca.limite_dispositivos || 3} Computadores Autorizados
+              </span>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3 text-xs">
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
+                <div className="font-extrabold text-slate-700 uppercase text-[11px]">
+                  Estações de Trabalho da Direção/Coordenação
+                </div>
+                {(dados.protecao_licenca.dispositivos_autorizados || []).length === 0 ? (
+                  <p className="text-slate-500">
+                    Os computadores da equipe serão registrados automaticamente na 1ª impressão oficial.
+                  </p>
+                ) : (
+                  (dados.protecao_licenca.dispositivos_autorizados || []).map((d) => (
+                    <div key={d.id} className="text-slate-700">
+                      <strong>#{d.ordem}</strong> • {d.apelido} ({d.ip_mascarado || "—"}) • {d.ultimo_acesso}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
+                <div className="font-extrabold text-slate-700 uppercase text-[11px]">
+                  Turnos Consolidados (Chancela de Autenticidade)
+                </div>
+                {(dados.protecao_licenca.turnos_selados || []).length === 0 ? (
+                  <p className="text-slate-500">
+                    Nenhum turno selado ainda. O selo institucional é ativado no 1º PDF ou Excel exportado.
+                  </p>
+                ) : (
+                  (dados.protecao_licenca.turnos_selados || []).map((t) => (
+                    <div key={`${t.ano_letivo}-${t.turno}`} className="text-slate-700">
+                      <strong>{String(t.turno).toUpperCase()} ({t.ano_letivo}):</strong> {t.qtd_turmas_base} turmas •{" "}
+                      <span className="font-mono text-[11px] text-indigo-700 font-bold">
+                        #{t.codigo_autenticidade}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Histórico de Faturas */}
         <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-3">

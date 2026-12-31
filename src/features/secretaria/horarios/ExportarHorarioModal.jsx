@@ -26,7 +26,12 @@ import {
   extrairSiglaExplicitaDisciplina,
   resolverSiglaDisciplina,
 } from "./disciplinaSiglaHelper.js";
-import { isTrialStandaloneRestrito } from "../../horarios-saas/horariosAntiAbuseGuard.js";
+import {
+  isTrialStandaloneRestrito,
+  autorizarExportacaoOficialHorarios,
+  instalarInterceptorAntiRateioHorarios,
+} from "../../horarios-saas/horariosAntiAbuseGuard.js";
+import { garantirPortalModalProtecaoHorarios } from "../../horarios-saas/ModalProtecaoLicencaHorarios.jsx";
 
 const DIAS_LABEL = {
   1: "Segunda-feira",
@@ -284,6 +289,26 @@ function extrairNomeEscolaDoJwt() {
 }
 
 function obterDadosEscola(config = null) {
+  const chancela = config?.chancela_oficial || null;
+  if (chancela && chancela.nome_oficial) {
+    const nomeCh = String(chancela.nome_oficial).trim().toUpperCase();
+    const apCh = String(chancela.apelido || "").trim().toUpperCase();
+    const docCh = String(chancela.documento_label || "").trim();
+    const codCh = String(chancela.codigo_autenticidade || "").trim();
+    const tituloBase = apCh && !nomeCh.includes(apCh) ? `${apCh} — ${nomeCh}` : nomeCh;
+    return {
+      nome: nomeCh,
+      apelido: apCh,
+      tituloHeader: docCh ? `${tituloBase} (${docCh})` : tituloBase,
+      documentoLabel: docCh,
+      codigoAutenticidade: codCh,
+      textoRodapeLicenca:
+        chancela.texto_rodape ||
+        `LICENCIADO EXCLUSIVAMENTE PARA: ${nomeCh}${docCh ? ` • ${docCh}` : ""}${codCh ? ` • AUTENTICIDADE #${codCh}` : ""}`,
+      excelLockHash: chancela.excel_lock_hash || "",
+    };
+  }
+
   const isStandalone =
     config?.governanca_assinatura?.is_horarios_standalone ||
     (typeof window !== "undefined" && localStorage.getItem("modo_contratacao") === "HORARIOS_STANDALONE");
@@ -318,7 +343,39 @@ function obterDadosEscola(config = null) {
       apelidoLimpo && !nomeLimpo.includes(apelidoLimpo)
         ? `${apelidoLimpo} — ${nomeLimpo}`
         : nomeLimpo,
+    documentoLabel: "",
+    codigoAutenticidade: "",
+    textoRodapeLicenca: "",
+    excelLockHash: "",
   };
+}
+
+function injetarChancelaNoConfig(config, chancela) {
+  if (!chancela) return config;
+  return {
+    ...(config || {}),
+    chancela_oficial: chancela,
+    escola: {
+      ...(config?.escola || {}),
+      nome: chancela.nome_oficial || config?.escola?.nome,
+      apelido: chancela.apelido !== undefined ? chancela.apelido : config?.escola?.apelido,
+    },
+  };
+}
+
+function abrirJanelaImpressaoAguardando(titulo = "Preparando documento oficial...") {
+  if (typeof window === "undefined") return null;
+  const win = window.open("", "_blank", "width=1260,height=880");
+  if (!win) {
+    alert("Permita pop-ups no navegador para abrir a visualização oficial de impressão.");
+    return null;
+  }
+  win.document.open();
+  win.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"/><title>${escapeHtml(
+    titulo
+  )}</title></head><body style="margin:0;display:flex;align-items:center;justify-content:center;height:100vh;background:#0f172a;color:#f8fafc;font-family:'Segoe UI',Arial,sans-serif;"><div style="text-align:center;"><div style="font-size:15px;font-weight:700;">🔒 Validando chancela institucional e preparando folha A4...</div><div style="font-size:12px;color:#94a3b8;margin-top:6px;">Aguarde um instante.</div></div></body></html>`);
+  win.document.close();
+  return win;
 }
 
 /**
@@ -431,8 +488,8 @@ const BRASAO_ESCOLA_SVG = `<svg width="26" height="26" viewBox="0 0 24 24" fill=
 // ============================================================================
 // Janela de Impressão Vetorial HTML (@media print A4 Paisagem Milimétrico)
 // ============================================================================
-function abrirJanelaImpressaoHtml(tituloJanela, bodyHtml, { pbLaser = false } = {}) {
-  const win = window.open("", "_blank", "width=1260,height=880");
+function abrirJanelaImpressaoHtml(tituloJanela, bodyHtml, { pbLaser = false, existingWin = null } = {}) {
+  const win = existingWin || window.open("", "_blank", "width=1260,height=880");
   if (!win) {
     alert("Permita pop-ups no navegador para abrir a visualização de impressão.");
     return;
@@ -759,10 +816,13 @@ function renderInstHeaderHtml({ escolaTitulo, subtitulo, pillDireita, paginaAtua
   </div>`;
 }
 
-function renderInstFooterHtml({ vigenciaLabel, turno }) {
+function renderInstFooterHtml({ vigenciaLabel, turno, escola = null }) {
+  const textoLicenca = escola?.textoRodapeLicenca
+    ? `${escola.textoRodapeLicenca} · Turno ${String(turno).toUpperCase()} (${vigenciaLabel})`
+    : `Documento Oficial da Secretaria Escolar · Turno ${String(turno).toUpperCase()} · Vigência ${vigenciaLabel}`;
   return `<div class="inst-footer">
-    <span>Documento Oficial da Secretaria Escolar · Turno ${escapeHtml(String(turno).toUpperCase())} · Vigência ${escapeHtml(vigenciaLabel)}</span>
-    <span>Gerado pelo Sistema EDUCA.MELHOR</span>
+    <span>${escapeHtml(textoLicenca)}</span>
+    <span>Sistema EDUCA.MELHOR</span>
   </div>`;
 }
 
@@ -879,7 +939,7 @@ export function gerarHtmlMosaicoProfessores({
         <div class="mosaico-grid" style="grid-template-rows: repeat(${rowsCount}, minmax(0, 1fr));">
           ${cardsHtml}
         </div>
-        ${renderInstFooterHtml({ vigenciaLabel: temporal.vigenciaLabel, turno })}
+        ${renderInstFooterHtml({ vigenciaLabel: temporal.vigenciaLabel, turno, escola })}
       </div>`;
     })
     .join("\n");
@@ -998,6 +1058,7 @@ export function gerarHtmlHorarioPorProfessor({
                 <div style="width:65mm; border-top:1px solid #475569; text-align:center; padding-top:2px;">Coordenação / Direção</div>
                 <div>Recebido em: ____/____/${temporal.anoLetivo} &nbsp;(Pág. ${pageIdx + 1}/${totalPaginas})</div>
               </div>
+              ${escola.textoRodapeLicenca ? `<div style="font-size:6.8px; color:#64748b; border-top:0.5px solid #e2e8f0; margin-top:1.2mm; padding-top:0.8mm; text-align:left;">${escapeHtml(escola.textoRodapeLicenca)}</div>` : ""}
             </div>${separadorCorte}`;
           })
           .join("");
@@ -1099,7 +1160,7 @@ export function gerarHtmlHorarioPorProfessor({
           <div style="padding-bottom:4px;">Data de ciência: ____/____/${temporal.anoLetivo}</div>
         </div>
 
-        ${renderInstFooterHtml({ vigenciaLabel: temporal.vigenciaLabel, turno })}
+        ${renderInstFooterHtml({ vigenciaLabel: temporal.vigenciaLabel, turno, escola })}
       </div>`;
     })
     .join("\n");
@@ -1195,7 +1256,7 @@ export function gerarHtmlHorarioPorTurma({
           <div class="mosaico-grid" style="grid-template-rows: repeat(${rowsCount}, minmax(0, 1fr));">
             ${cardsHtml}
           </div>
-          ${renderInstFooterHtml({ vigenciaLabel: temporal.vigenciaLabel, turno })}
+          ${renderInstFooterHtml({ vigenciaLabel: temporal.vigenciaLabel, turno, escola })}
         </div>`;
       })
       .join("\n");
@@ -1289,7 +1350,7 @@ export function gerarHtmlHorarioPorTurma({
           ${legendaHtml || "<span>Nenhuma aula alocada.</span>"}
         </div>
 
-        ${renderInstFooterHtml({ vigenciaLabel: temporal.vigenciaLabel, turno })}
+        ${renderInstFooterHtml({ vigenciaLabel: temporal.vigenciaLabel, turno, escola })}
       </div>`;
     })
     .join("\n");
@@ -1401,7 +1462,7 @@ export function gerarHtmlQuadroGeralMural({
           </thead>
           <tbody>${rowsHtml}</tbody>
         </table>
-        ${renderInstFooterHtml({ vigenciaLabel: temporal.vigenciaLabel, turno })}
+        ${renderInstFooterHtml({ vigenciaLabel: temporal.vigenciaLabel, turno, escola })}
       </div>`;
     })
     .join("\n");
@@ -1410,7 +1471,7 @@ export function gerarHtmlQuadroGeralMural({
 // ============================================================================
 // Helpers Rápidos de 1 Clique (Cards Individuais em Gerar Horário / Manual)
 // ============================================================================
-export function imprimirHorarioTurmaUnica({
+export async function imprimirHorarioTurmaUnica({
   turmaId,
   gradePorTurma,
   nomesTurmas,
@@ -1424,6 +1485,9 @@ export function imprimirHorarioTurmaUnica({
   liberadoOverride = null,
   onBloqueioTrial = null,
 }) {
+  instalarInterceptorAntiRateioHorarios(api);
+  garantirPortalModalProtecaoHorarios();
+
   if (isTrialStandaloneRestrito(config, liberadoOverride)) {
     if (typeof onBloqueioTrial === "function") {
       onBloqueioTrial();
@@ -1432,7 +1496,34 @@ export function imprimirHorarioTurmaUnica({
     }
     return;
   }
+
   const nome = nomesTurmas[turmaId] || `Turma ${turmaId}`;
+  const win = abrirJanelaImpressaoAguardando(`Horário da Turma — ${nome}`);
+  if (!win) return;
+
+  const totalTurmasTurno = Object.keys(gradePorTurma || {}).length || 1;
+  const auth = await autorizarExportacaoOficialHorarios(api, {
+    turno,
+    anoLetivo: config?.ano_letivo || null,
+    formato: "TURMA_INDIVIDUAL",
+    modoRelatorio: "por_turma",
+    qtdTurmas: totalTurmasTurno,
+  });
+
+  if (!auth?.ok) {
+    try {
+      win.close();
+    } catch {}
+    if (auth?.paywall) {
+      if (typeof onBloqueioTrial === "function") onBloqueioTrial();
+      else if (typeof window !== "undefined") window.location.assign("/horarios/assinatura");
+    } else if (!auth?.bloqueioAntiRateio && auth?.message) {
+      window.alert(auth.message);
+    }
+    return;
+  }
+
+  const configChancelado = injetarChancelaNoConfig(config, auth.chancela);
   const html = gerarHtmlHorarioPorTurma({
     turmaIds: [turmaId],
     gradePorTurma,
@@ -1443,14 +1534,14 @@ export function imprimirHorarioTurmaUnica({
     diasSemana,
     periodosPorDia,
     turno,
-    config,
+    config: configChancelado,
     porPagina: 1,
     colorido: true,
   });
-  abrirJanelaImpressaoHtml(`Horário da Turma — ${nome} (${turno})`, html);
+  abrirJanelaImpressaoHtml(`Horário da Turma — ${nome} (${turno})`, html, { existingWin: win });
 }
 
-export function imprimirHorarioProfessorUnico({
+export async function imprimirHorarioProfessorUnico({
   profId,
   gradePorProfessor,
   nomesTurmas,
@@ -1464,6 +1555,9 @@ export function imprimirHorarioProfessorUnico({
   liberadoOverride = null,
   onBloqueioTrial = null,
 }) {
+  instalarInterceptorAntiRateioHorarios(api);
+  garantirPortalModalProtecaoHorarios();
+
   if (isTrialStandaloneRestrito(config, liberadoOverride)) {
     if (typeof onBloqueioTrial === "function") {
       onBloqueioTrial();
@@ -1472,7 +1566,34 @@ export function imprimirHorarioProfessorUnico({
     }
     return;
   }
+
   const nome = nomesProfessores[profId] || `Professor ${profId}`;
+  const win = abrirJanelaImpressaoAguardando(`Horário Docente — ${nome}`);
+  if (!win) return;
+
+  const totalTurmasTurno = Object.keys(nomesTurmas || {}).length || 1;
+  const auth = await autorizarExportacaoOficialHorarios(api, {
+    turno,
+    anoLetivo: config?.ano_letivo || null,
+    formato: "PROFESSOR_INDIVIDUAL",
+    modoRelatorio: "por_professor",
+    qtdTurmas: totalTurmasTurno,
+  });
+
+  if (!auth?.ok) {
+    try {
+      win.close();
+    } catch {}
+    if (auth?.paywall) {
+      if (typeof onBloqueioTrial === "function") onBloqueioTrial();
+      else if (typeof window !== "undefined") window.location.assign("/horarios/assinatura");
+    } else if (!auth?.bloqueioAntiRateio && auth?.message) {
+      window.alert(auth.message);
+    }
+    return;
+  }
+
+  const configChancelado = injetarChancelaNoConfig(config, auth.chancela);
   const html = gerarHtmlHorarioPorProfessor({
     profIds: [profId],
     gradePorProfessor,
@@ -1483,11 +1604,11 @@ export function imprimirHorarioProfessorUnico({
     diasSemana,
     periodosPorDia,
     turno,
-    config,
+    config: configChancelado,
     porPagina: 1,
     colorido: true,
   });
-  abrirJanelaImpressaoHtml(`Horário Docente — ${nome} (${turno})`, html);
+  abrirJanelaImpressaoHtml(`Horário Docente — ${nome} (${turno})`, html, { existingWin: win });
 }
 
 // ============================================================================
@@ -1503,6 +1624,7 @@ function desenharCabecalhoPdf(doc, {
   vigenciaLabel,
   turno,
   colorido = true,
+  textoRodapeLicenca = "",
 }) {
   // Brasão vetorial minimalista à esquerda
   if (colorido) {
@@ -1560,17 +1682,16 @@ function desenharCabecalhoPdf(doc, {
   doc.setLineWidth(0.45);
   doc.line(8, 15.5, 289, 15.5);
 
-  // Rodapé institucional discreto
+  // Rodapé institucional e de autenticidade da licença
   doc.setDrawColor(203, 213, 225);
   doc.setLineWidth(0.2);
   doc.line(8, 203.2, 289, 203.2);
-  doc.setFontSize(6.8);
+  doc.setFontSize(6.5);
   doc.setTextColor(100, 116, 139);
-  doc.text(
-    pdfSafeText(`Documento Oficial da Secretaria Escolar · Turno ${String(turno).toUpperCase()} · Vigência ${vigenciaLabel}`),
-    8,
-    206.3
-  );
+  const rodapeEsq = textoRodapeLicenca
+    ? `${textoRodapeLicenca} · Turno ${String(turno).toUpperCase()} (${vigenciaLabel})`
+    : `Documento Oficial da Secretaria Escolar · Turno ${String(turno).toUpperCase()} · Vigência ${vigenciaLabel}`;
+  doc.text(pdfSafeText(rodapeEsq), 8, 206.3);
   doc.text("Sistema EDUCA.MELHOR", 289, 206.3, { align: "right" });
 }
 
@@ -1625,6 +1746,7 @@ function desenharMosaicoVetorialPdf(doc, {
       vigenciaLabel: temporal.vigenciaLabel,
       turno,
       colorido,
+      textoRodapeLicenca: escola.textoRodapeLicenca,
     });
 
     grupoIds.forEach((itemId, idx) => {
@@ -1829,6 +1951,7 @@ export function baixarPdfVetorialOficial({
         vigenciaLabel: temporal.vigenciaLabel,
         turno,
         colorido,
+        textoRodapeLicenca: escola.textoRodapeLicenca,
       });
 
       const headRow = ["TURMA"];
@@ -1929,6 +2052,7 @@ export function baixarPdfVetorialOficial({
         vigenciaLabel: temporal.vigenciaLabel,
         turno,
         colorido,
+        textoRodapeLicenca: escola.textoRodapeLicenca,
       });
 
       const head = [["HORÁRIO", ...diasSemana.map((d) => pdfSafeText(DIAS_LABEL[d] || `Dia ${d}`))]];
@@ -2145,6 +2269,11 @@ export function baixarPdfVetorialOficial({
         doc.text(pdfSafeText(`Ciência: ${nomeProfCompactoTopo(nomeProf, 32)}`), 52, ySign, { align: "center" });
         doc.text("Coordenação / Direção", 144, ySign, { align: "center" });
         doc.text(pdfSafeText(`Recebido em: ____/____/${temporal.anoLetivo}`), 285, ySign, { align: "right" });
+        if (escola.textoRodapeLicenca) {
+          doc.setFontSize(5.7);
+          doc.setTextColor(100, 116, 139);
+          doc.text(pdfSafeText(escola.textoRodapeLicenca), 12, yBase + 91.8);
+        }
 
         if (idxSlot === 0 && dupla.length === 2) {
           doc.setDrawColor(148, 163, 184);
@@ -2178,6 +2307,7 @@ export function baixarPdfVetorialOficial({
       vigenciaLabel: temporal.vigenciaLabel,
       turno,
       colorido,
+      textoRodapeLicenca: escola.textoRodapeLicenca,
     });
 
     const head = [["HORÁRIO", ...diasSemana.map((d) => pdfSafeText(DIAS_LABEL[d] || `Dia ${d}`))]];
@@ -2302,7 +2432,13 @@ export default function ExportarHorarioModal({
   const [apenasComAulas, setApenasComAulas] = useState(true);
   const [bloqueioTrialStandalone, setBloqueioTrialStandalone] = useState(false);
   const [exportandoXlsx, setExportandoXlsx] = useState(false);
+  const [exportandoPdf, setExportandoPdf] = useState(false);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    instalarInterceptorAntiRateioHorarios(api);
+    garantirPortalModalProtecaoHorarios();
+  }, []);
 
   useEffect(() => {
     if (!aberto) return;
@@ -2378,6 +2514,24 @@ export default function ExportarHorarioModal({
 
     setExportandoXlsx(true);
     try {
+      const auth = await autorizarExportacaoOficialHorarios(api, {
+        turno,
+        anoLetivo: config?.ano_letivo || temporal.anoLetivo || null,
+        formato: "EXCEL_XLSX",
+        modoRelatorio: "planilha_completa",
+        qtdTurmas: turmasOrdenadas.length,
+      });
+      if (!auth?.ok) {
+        if (auth?.paywall) {
+          onFechar?.();
+          navigate("/horarios/assinatura");
+        } else if (!auth?.bloqueioAntiRateio && auth?.message) {
+          window.alert(auth.message);
+        }
+        return;
+      }
+
+      const configChancelado = injetarChancelaNoConfig(config, auth.chancela);
       const [excelMod, fileSaverMod] = await Promise.all([
         import("exceljs/dist/exceljs.min.js"),
         import("file-saver"),
@@ -2388,10 +2542,11 @@ export default function ExportarHorarioModal({
 
       const wb = new ExcelJS.Workbook();
       wb.creator = "Educa.Melhor — Gestão Inteligente de Horários";
+      wb.company = auth?.chancela?.nome_oficial || "Educa.Melhor";
       wb.created = new Date();
       wb.modified = new Date();
 
-      const dadosEscola = obterDadosEscola(config);
+      const dadosEscola = obterDadosEscola(configChancelado);
       const dataEmissao = new Date().toLocaleDateString("pt-BR");
       const turnoUpper = String(turno).toUpperCase();
 
@@ -2475,10 +2630,13 @@ export default function ExportarHorarioModal({
         cell.alignment = { vertical: "middle", horizontal: "left" };
       }
 
-      // Linha 2 — Subtítulo de Métricas
+      // Linha 2 — Subtítulo de Métricas + Chancela Oficial Imutável da Licença
       const rMural2 = wsMural.getRow(2);
       rMural2.height = 20;
-      rMural2.getCell(1).value = `  ${totalAulasAlocadasTurno} Aulas Alocadas • ${turmasOrdenadas.length} Turma(s) • ${professoresOrdenados.length} Professor(es) • Emitido em ${dataEmissao} • Células formatadas com cores e bordas`;
+      const sufixoChancelaXls = dadosEscola.textoRodapeLicenca
+        ? ` • ${dadosEscola.textoRodapeLicenca}`
+        : " • Células formatadas com cores e bordas";
+      rMural2.getCell(1).value = `  ${totalAulasAlocadasTurno} Aulas Alocadas • ${turmasOrdenadas.length} Turma(s) • ${professoresOrdenados.length} Professor(es) • Emitido em ${dataEmissao}${sufixoChancelaXls}`;
       wsMural.mergeCells(2, 1, 2, totalColsMural);
       for (let c = 1; c <= totalColsMural; c++) {
         const cell = rMural2.getCell(c);
@@ -3273,6 +3431,41 @@ export default function ExportarHorarioModal({
       const ultimaLinhaLista = Math.max(4, rCursorLista - 1);
       wsLista.autoFilter = { from: "A3", to: `F${ultimaLinhaLista}` };
 
+      // Proteção Anti-Rateio do Cabeçalho Institucional nas 4 Abas (.xlsx):
+      // Mantém células de horário desbloqueadas para anotações/filtros da coordenação,
+      // mas trava por senha as faixas superiores com o Nome Oficial + CNPJ/INEP da escola licenciada.
+      const senhaProtecaoXls = dadosEscola.excelLockHash || "educa_horarios_institucional_lock";
+      const rodapeNativoExcel = dadosEscola.textoRodapeLicenca
+        ? `&L${dadosEscola.textoRodapeLicenca.slice(0, 140)}&RPág. &P de &N`
+        : `&LSistema EDUCA.MELHOR • Turno ${turnoUpper}&RPág. &P de &N`;
+
+      const aplicarProtecaoCabecalhoAba = async (ws, linhaInicialDesbloqueada) => {
+        ws.headerFooter = { oddFooter: rodapeNativoExcel, evenFooter: rodapeNativoExcel };
+        const maxRow = ws.rowCount;
+        for (let rIdx = linhaInicialDesbloqueada; rIdx <= maxRow; rIdx++) {
+          const rowObj = ws.getRow(rIdx);
+          rowObj.eachCell({ includeEmpty: false }, (cell) => {
+            cell.protection = { locked: false };
+          });
+        }
+        await ws.protect(senhaProtecaoXls, {
+          selectLockedCells: true,
+          selectUnlockedCells: true,
+          formatCells: true,
+          formatColumns: true,
+          formatRows: true,
+          autoFilter: true,
+          sort: true,
+        });
+      };
+
+      await Promise.all([
+        aplicarProtecaoCabecalhoAba(wsMural, 5),
+        aplicarProtecaoCabecalhoAba(wsTurmas, 3),
+        aplicarProtecaoCabecalhoAba(wsProfs, 3),
+        aplicarProtecaoCabecalhoAba(wsLista, 4),
+      ]);
+
       const buffer = await wb.xlsx.writeBuffer();
       const blob = new Blob([buffer], {
         type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -3286,12 +3479,39 @@ export default function ExportarHorarioModal({
     }
   }
 
-  function handleVisualizarImprimir() {
-    if (bloqueioTrialStandalone) {
+  async function handleVisualizarImprimir() {
+    if (bloqueioTrialStandalone || isTrialStandaloneRestrito(config, !bloqueioTrialStandalone)) {
       onFechar?.();
       navigate("/horarios/assinatura");
       return;
     }
+
+    const win = abrirJanelaImpressaoAguardando(`Impressão Oficial — Turno ${turno.toUpperCase()}`);
+    if (!win) return;
+
+    const auth = await autorizarExportacaoOficialHorarios(api, {
+      turno,
+      anoLetivo: config?.ano_letivo || temporal.anoLetivo || null,
+      formato: "IMPRESSAO_HTML",
+      modoRelatorio,
+      qtdTurmas: turmasOrdenadas.length,
+    });
+
+    if (!auth?.ok) {
+      try {
+        win.close();
+      } catch {}
+      if (auth?.paywall) {
+        onFechar?.();
+        navigate("/horarios/assinatura");
+      } else if (!auth?.bloqueioAntiRateio && auth?.message) {
+        window.alert(auth.message);
+      }
+      return;
+    }
+
+    const configChancelado = injetarChancelaNoConfig(config, auth.chancela);
+
     if (modoRelatorio === "quadro_geral") {
       const html = gerarHtmlQuadroGeralMural({
         turmaIds: turmasOrdenadas,
@@ -3303,10 +3523,13 @@ export default function ExportarHorarioModal({
         diasSemana,
         periodosPorDia,
         turno,
-        config,
+        config: configChancelado,
         colorido: isColorido,
       });
-      abrirJanelaImpressaoHtml(`Quadro Geral — ${turno.toUpperCase()}`, html, { pbLaser: !isColorido });
+      abrirJanelaImpressaoHtml(`Quadro Geral — ${turno.toUpperCase()}`, html, {
+        pbLaser: !isColorido,
+        existingWin: win,
+      });
       return;
     }
 
@@ -3321,11 +3544,14 @@ export default function ExportarHorarioModal({
         diasSemana,
         periodosPorDia,
         turno,
-        config,
+        config: configChancelado,
         porPagina: densidadeTurmaEfetiva,
         colorido: isColorido,
       });
-      abrirJanelaImpressaoHtml(`Horários por Turma — ${turno.toUpperCase()}`, html, { pbLaser: !isColorido });
+      abrirJanelaImpressaoHtml(`Horários por Turma — ${turno.toUpperCase()}`, html, {
+        pbLaser: !isColorido,
+        existingWin: win,
+      });
       return;
     }
 
@@ -3340,12 +3566,13 @@ export default function ExportarHorarioModal({
         diasSemana,
         periodosPorDia,
         turno,
-        config,
+        config: configChancelado,
         porPagina: densidadeProfEfetiva,
         colorido: isColorido,
       });
       abrirJanelaImpressaoHtml(`Relatório de Professores em Lote — ${turno.toUpperCase()}`, html, {
         pbLaser: !isColorido,
+        existingWin: win,
       });
       return;
     }
@@ -3360,37 +3587,64 @@ export default function ExportarHorarioModal({
       diasSemana,
       periodosPorDia,
       turno,
-      config,
+      config: configChancelado,
       porPagina: densidadeProfEfetiva,
       colorido: isColorido,
     });
-    abrirJanelaImpressaoHtml(`Horários Docentes — ${turno.toUpperCase()}`, html, { pbLaser: !isColorido });
+    abrirJanelaImpressaoHtml(`Horários Docentes — ${turno.toUpperCase()}`, html, {
+      pbLaser: !isColorido,
+      existingWin: win,
+    });
   }
 
-  function handleBaixarPdfVetorial() {
+  async function handleBaixarPdfVetorial() {
     if (bloqueioTrialStandalone || isTrialStandaloneRestrito(config, !bloqueioTrialStandalone)) {
       onFechar?.();
       navigate("/horarios/assinatura");
       return;
     }
-    baixarPdfVetorialOficial({
-      modoRelatorio,
-      turmaIds: modoRelatorio === "por_turma" ? targetTurmaIds : turmasOrdenadas,
-      profIds: targetProfIds,
-      gradePorTurma: resultado.grade_por_turma,
-      gradePorProfessor: resultado.grade_por_professor,
-      nomesTurmas,
-      nomesDisciplinas,
-      siglasDisciplinas,
-      nomesProfessores,
-      diasSemana,
-      periodosPorDia,
-      turno,
-      config,
-      densidadeProfessor: densidadeProfEfetiva,
-      densidadeTurma: densidadeTurmaEfetiva,
-      colorido: isColorido,
-    });
+    if (exportandoPdf) return;
+    setExportandoPdf(true);
+    try {
+      const auth = await autorizarExportacaoOficialHorarios(api, {
+        turno,
+        anoLetivo: config?.ano_letivo || temporal.anoLetivo || null,
+        formato: "PDF_VETORIAL",
+        modoRelatorio,
+        qtdTurmas: turmasOrdenadas.length,
+      });
+      if (!auth?.ok) {
+        if (auth?.paywall) {
+          onFechar?.();
+          navigate("/horarios/assinatura");
+        } else if (!auth?.bloqueioAntiRateio && auth?.message) {
+          window.alert(auth.message);
+        }
+        return;
+      }
+
+      const configChancelado = injetarChancelaNoConfig(config, auth.chancela);
+      baixarPdfVetorialOficial({
+        modoRelatorio,
+        turmaIds: modoRelatorio === "por_turma" ? targetTurmaIds : turmasOrdenadas,
+        profIds: targetProfIds,
+        gradePorTurma: resultado.grade_por_turma,
+        gradePorProfessor: resultado.grade_por_professor,
+        nomesTurmas,
+        nomesDisciplinas,
+        siglasDisciplinas,
+        nomesProfessores,
+        diasSemana,
+        periodosPorDia,
+        turno,
+        config: configChancelado,
+        densidadeProfessor: densidadeProfEfetiva,
+        densidadeTurma: densidadeTurmaEfetiva,
+        colorido: isColorido,
+      });
+    } finally {
+      setExportandoPdf(false);
+    }
   }
 
   const OPCOES_RELATORIO = [
@@ -3942,6 +4196,7 @@ export default function ExportarHorarioModal({
                 <button
                   type="button"
                   onClick={handleBaixarPdfVetorial}
+                  disabled={exportandoPdf}
                   style={{
                     padding: "9px 20px",
                     borderRadius: 8,
@@ -3950,14 +4205,17 @@ export default function ExportarHorarioModal({
                     color: "#fff",
                     fontWeight: 800,
                     fontSize: 13,
-                    cursor: "pointer",
+                    cursor: exportandoPdf ? "wait" : "pointer",
+                    opacity: exportandoPdf ? 0.65 : 1,
                     display: "flex",
                     alignItems: "center",
                     gap: 7,
                     boxShadow: "0 4px 12px rgba(15, 23, 42, 0.25)",
                   }}
                 >
-                  📥 Baixar PDF Oficial ({estimativaPaginas} {estimativaPaginas === 1 ? "folha" : "folhas"})
+                  {exportandoPdf
+                    ? "⏳ Validando e gerando PDF..."
+                    : `📥 Baixar PDF Oficial (${estimativaPaginas} ${estimativaPaginas === 1 ? "folha" : "folhas"})`}
                 </button>
               </>
             )}

@@ -188,3 +188,120 @@ export function deveMascararSlotDegustacao({ isTrialRestrito, itemIndex = 0, dia
   if (Number(itemIndex) < 2) return false;
   return (Number(dia) + Number(ordem)) % 2 === 1;
 }
+
+// ============================================================================
+// 4. INTERCEPTOR GLOBAL ANTI-RATEIO & PORTÃO DE EXPORTAÇÃO SERVER-SIDE
+// ============================================================================
+
+let _cachedFpPromise = null;
+let _interceptorInstalado = false;
+
+export function obterDeviceFingerprintCached() {
+  if (!_cachedFpPromise) {
+    _cachedFpPromise = gerarDeviceFingerprintBrowser().catch(() => "");
+  }
+  return _cachedFpPromise;
+}
+
+const CODIGOS_BLOQUEIO_ANTI_RATEIO = new Set([
+  "PROTECAO_DNA_ESCOLAR",
+  "DESAFIO_OTP_DISPOSITIVO_3",
+  "LIMITE_DISPOSITIVOS_LICENCA_ATINGIDO",
+]);
+
+export function dispararModalBloqueioAntiRateio(payloadErro) {
+  if (typeof window === "undefined" || !payloadErro) return;
+  window.dispatchEvent(
+    new CustomEvent("horarios:bloqueio-anti-rateio", {
+      detail: payloadErro,
+    })
+  );
+}
+
+/**
+ * Anexa `x-horarios-device-fp` automaticamente nas requisições de escolas
+ * HORARIOS_STANDALONE e intercepta bloqueios 403 de DNA Estrutural / 3º-4º Dispositivo
+ * abrindo o modal institucional em qualquer tela (inclusive Turmas e Professores).
+ */
+export function instalarInterceptorAntiRateioHorarios(apiInstance) {
+  if (!apiInstance || _interceptorInstalado || typeof window === "undefined") return;
+  _interceptorInstalado = true;
+
+  apiInstance.interceptors.request.use(async (reqCfg) => {
+    try {
+      const isStandalone = localStorage.getItem("modo_contratacao") === "HORARIOS_STANDALONE";
+      if (isStandalone) {
+        const fp = await obterDeviceFingerprintCached();
+        if (fp) {
+          reqCfg.headers = reqCfg.headers || {};
+          reqCfg.headers["x-horarios-device-fp"] = fp;
+        }
+      }
+    } catch {}
+    return reqCfg;
+  });
+
+  apiInstance.interceptors.response.use(
+    (resp) => resp,
+    (err) => {
+      const data = err?.response?.data;
+      if (data?.code && CODIGOS_BLOQUEIO_ANTI_RATEIO.has(String(data.code))) {
+        dispararModalBloqueioAntiRateio(data);
+      }
+      return Promise.reject(err);
+    }
+  );
+}
+
+/**
+ * Portão Server-Side Obrigatório antes de qualquer PDF, Impressão HTML ou Excel (.xlsx)
+ * (inclusive em Rascunho). Sela o DNA do turno na 1ª emissão paga e retorna a chancela oficial.
+ */
+export async function autorizarExportacaoOficialHorarios(
+  apiInstance,
+  {
+    turno = "matutino",
+    anoLetivo = null,
+    formato = "PDF_VETORIAL",
+    modoRelatorio = "quadro_geral",
+    qtdTurmas = 0,
+  } = {}
+) {
+  const fp = await obterDeviceFingerprintCached();
+  try {
+    const { data } = await apiInstance.post("/api/horarios-assinatura/autorizar-exportacao", {
+      turno,
+      ano_letivo: anoLetivo,
+      formato,
+      modo_relatorio: modoRelatorio,
+      qtd_turmas: qtdTurmas,
+      device_fp: fp,
+    });
+    return data;
+  } catch (err) {
+    const status = err?.response?.status;
+    const data = err?.response?.data || {};
+    if (status === 402 || data.code === "PAYWALL_ASSINATURA_HORARIOS") {
+      return {
+        ok: false,
+        paywall: true,
+        code: data.code || "PAYWALL_ASSINATURA_HORARIOS",
+        message: data.message || "Ative sua Licença Anual para imprimir e exportar.",
+      };
+    }
+    if (data.code && CODIGOS_BLOQUEIO_ANTI_RATEIO.has(String(data.code))) {
+      dispararModalBloqueioAntiRateio(data);
+      return {
+        ok: false,
+        bloqueioAntiRateio: true,
+        code: data.code,
+        message: data.message,
+      };
+    }
+    return {
+      ok: false,
+      code: data.code || "ERRO_AUTORIZACAO_EXPORTACAO",
+      message: data.message || "Não foi possível validar a autorização de exportação no servidor.",
+    };
+  }
+}

@@ -5,10 +5,12 @@
 // e Professores / Vagas Genéricas (Prof_1..Prof_N ou colados do Excel, sem CPF)
 // ============================================================================
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../../services/api";
 import CleanIntInput from "../../components/ui/CleanIntInput";
+import { instalarInterceptorAntiRateioHorarios } from "./horariosAntiAbuseGuard";
+import { garantirPortalModalProtecaoHorarios } from "./ModalProtecaoLicencaHorarios";
 
 const TURNO_LABELS = {
   matutino: "Matutino",
@@ -64,6 +66,11 @@ export default function SetupRapidoBnccPage() {
   const [salvando, setSalvando] = useState(false);
   const [resultado, setResultado] = useState(null);
   const [erro, setErro] = useState("");
+
+  useEffect(() => {
+    instalarInterceptorAntiRateioHorarios(api);
+    garantirPortalModalProtecaoHorarios();
+  }, []);
 
   // Contagem viva por segmento (6º ao 9º vs 1ª à 3ª Série) para auto-seleção inteligente das disciplinas BNCC
   const { qtdFund2, qtdMedio, temFund2, temMedio } = useMemo(() => {

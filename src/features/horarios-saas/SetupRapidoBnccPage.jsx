@@ -60,7 +60,12 @@ export default function SetupRapidoBnccPage() {
   const [series, setSeries] = useState(SERIES_INICIAIS);
   const [disciplinas, setDisciplinas] = useState(DISCIPLINAS_PADRAO_BNCC);
   const [overridesDisciplina, setOverridesDisciplina] = useState({});
-  const [substituirBaseAno, setSubstituirBaseAno] = useState(isStandalone);
+  const [substituirBaseAno, setSubstituirBaseAno] = useState(false);
+  const [resumoBaseExistente, setResumoBaseExistente] = useState({
+    carregando: true,
+    totalTurmas: 0,
+    turnosComTurmas: [], // [{ turnoKey: 'matutino', label: 'Matutino', qtd: 18 }]
+  });
   const [textoProfessores, setTextoProfessores] = useState("");
   const [gerarVagasAuto, setGerarVagasAuto] = useState(true);
   const [salvando, setSalvando] = useState(false);
@@ -71,6 +76,75 @@ export default function SetupRapidoBnccPage() {
     instalarInterceptorAntiRateioHorarios(api);
     garantirPortalModalProtecaoHorarios();
   }, []);
+
+  // Detecta automaticamente se a escola já possui turmas/turnos montados no ano letivo:
+  // - Se já houver turmas (ex.: Matutino pronto), DESMARCA `substituirBaseAno` por padrão
+  //   e já pré-seleciona o próximo turno livre (ex.: Vespertino) para evitar apagar o turno pronto!
+  useEffect(() => {
+    let cancelado = false;
+    async function checarBaseExistente() {
+      setResumoBaseExistente((prev) => ({ ...prev, carregando: true }));
+      try {
+        const { data } = await api.get("/api/turmas", { params: { ano: anoLetivo } });
+        if (cancelado) return;
+        const lista = Array.isArray(data)
+          ? data
+          : Array.isArray(data?.turmas)
+          ? data.turmas
+          : [];
+
+        const contagemTurno = {};
+        for (const t of lista) {
+          const k = String(t?.turno || "").trim().toLowerCase();
+          if (k) contagemTurno[k] = (contagemTurno[k] || 0) + 1;
+        }
+
+        const ordemTurnos = ["matutino", "vespertino", "noturno", "integral"];
+        const turnosComTurmas = ordemTurnos
+          .filter((k) => contagemTurno[k] > 0)
+          .map((k) => ({
+            turnoKey: k,
+            label: TURNO_LABELS[k] || k,
+            qtd: contagemTurno[k],
+          }));
+
+        setResumoBaseExistente({
+          carregando: false,
+          totalTurmas: lista.length,
+          turnosComTurmas,
+        });
+
+        if (lista.length > 0) {
+          // Proteção crítica: NUNCA vir marcado para apagar quando já existem turmas no ano!
+          setSubstituirBaseAno(false);
+
+          // Pré-seleciona automaticamente o próximo turno ainda vazio (ex.: Matutino pronto -> sugere Vespertino)
+          const proximoTurnoLivre =
+            ordemTurnos.find((k) => !contagemTurno[k]) || null;
+          if (proximoTurnoLivre) {
+            const labelProx = TURNO_LABELS[proximoTurnoLivre] || "Vespertino";
+            setTurnos([proximoTurnoLivre]);
+            setSeries((prev) => prev.map((s) => ({ ...s, turno: labelProx })));
+          }
+        } else {
+          setSubstituirBaseAno(false);
+        }
+      } catch {
+        if (!cancelado) {
+          setResumoBaseExistente({
+            carregando: false,
+            totalTurmas: 0,
+            turnosComTurmas: [],
+          });
+          setSubstituirBaseAno(false);
+        }
+      }
+    }
+    checarBaseExistente();
+    return () => {
+      cancelado = true;
+    };
+  }, [anoLetivo]);
 
   // Contagem viva por segmento (6º ao 9º vs 1ª à 3ª Série) para auto-seleção inteligente das disciplinas BNCC
   const { qtdFund2, qtdMedio, temFund2, temMedio } = useMemo(() => {
@@ -187,6 +261,23 @@ export default function SetupRapidoBnccPage() {
       }
     }
 
+    if (isStandalone && substituirBaseAno && resumoBaseExistente.totalTurmas > 0) {
+      const descTurnos = resumoBaseExistente.turnosComTurmas
+        .map((t) => `${t.label.toUpperCase()} (${t.qtd} turmas)`)
+        .join(", ");
+      const confirmouApagar = window.confirm(
+        `⚠️ ATENÇÃO — EXCLUSÃO DE TURNOS JÁ MONTADOS EM ${anoLetivo}!\n\n` +
+          `Sua escola já possui ${resumoBaseExistente.totalTurmas} turma(s) estruturada(s) em ${descTurnos || anoLetivo}.\n\n` +
+          `Como você marcou a opção de SUBSTITUIR/LIMPAR a base, TODAS as turmas e grades já geradas em ${anoLetivo} serão APAGADAS.\n\n` +
+          `• Para MANTER os turnos atuais e apenas ACRESCENTAR o novo turno, clique em CANCELAR.\n` +
+          `• Clique em OK apenas se quiser realmente apagar tudo e recomeçar do zero.`
+      );
+      if (!confirmouApagar) {
+        setSubstituirBaseAno(false);
+        return;
+      }
+    }
+
     setSalvando(true);
     try {
       const { data } = await api.post("/api/horarios-assinatura/setup-rapido-bncc", {
@@ -241,6 +332,29 @@ export default function SetupRapidoBnccPage() {
         {erro && (
           <div className="p-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm font-semibold">
             {erro}
+          </div>
+        )}
+
+        {!resultado && resumoBaseExistente.totalTurmas > 0 && (
+          <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-300 text-emerald-950 text-xs flex flex-wrap items-center justify-between gap-3 shadow-sm">
+            <div className="space-y-0.5">
+              <div className="font-extrabold text-sm text-emerald-900">
+                🛡️ Modo Seguro Ativo — Acrescentar Novo Turno (Preservando Turnos Já Montados)
+              </div>
+              <div className="text-emerald-800">
+                Detectamos{" "}
+                <strong>
+                  {resumoBaseExistente.turnosComTurmas
+                    .map((t) => `${t.label} (${t.qtd} turmas)`)
+                    .join(" + ")}
+                </strong>{" "}
+                já estruturado(s) em <strong>{anoLetivo}</strong>. Suas turmas, professores e horários já gerados serão{" "}
+                <strong>100% mantidos</strong>, acrescentando apenas o novo turno selecionado abaixo.
+              </div>
+            </div>
+            <span className="px-3 py-1 rounded-full bg-emerald-700 text-white font-extrabold text-[11px]">
+              ✓ {resumoBaseExistente.totalTurmas} turmas protegidas
+            </span>
           </div>
         )}
 
@@ -540,20 +654,38 @@ export default function SetupRapidoBnccPage() {
               />
             </div>
 
-            {isStandalone && (
-              <label className="flex items-start gap-2.5 p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-950 cursor-pointer">
+            {isStandalone && resumoBaseExistente.totalTurmas > 0 && (
+              <label
+                className={`flex items-start gap-2.5 p-4 rounded-2xl border text-xs cursor-pointer transition ${
+                  substituirBaseAno
+                    ? "bg-rose-50 border-rose-300 text-rose-950"
+                    : "bg-slate-100 border-slate-200 text-slate-700"
+                }`}
+              >
                 <input
                   type="checkbox"
                   checked={substituirBaseAno}
-                  onChange={(e) => setSubstituirBaseAno(e.target.checked)}
+                  onChange={(e) => {
+                    const querApagar = e.target.checked;
+                    if (querApagar) {
+                      const desc = resumoBaseExistente.turnosComTurmas
+                        .map((t) => `${t.label} (${t.qtd} turmas)`)
+                        .join(", ");
+                      const ok = window.confirm(
+                        `⚠️ Tem certeza que deseja marcar a exclusão de ${desc}?\n\n` +
+                          `Deixe DESMARCADO para apenas acrescentar um novo turno (ex.: Vespertino) mantendo o que já está pronto!`
+                      );
+                      if (!ok) return;
+                    }
+                    setSubstituirBaseAno(querApagar);
+                  }}
                   className="mt-0.5 w-4 h-4 shrink-0"
                 />
                 <span>
                   <strong className="font-extrabold">
-                    🧹 Substituir rascunho anterior de {anoLetivo} por esta nova estrutura limpa (Recomendado):
+                    🧹 Opção Avançada — Apagar estrutura existente de {anoLetivo} ({resumoBaseExistente.totalTurmas} turmas) e recriar do zero:
                   </strong>{" "}
-                  remove turmas e vagas genéricas de simulações anteriores em {anoLetivo} antes de criar as turmas acima.{" "}
-                  <em>(Desmarque apenas se quiser acrescentar mais um turno mantendo as turmas já criadas).</em>
+                  mantenha <strong>DESMARCADO</strong> para preservar seus turnos e horários já montados e apenas acrescentar o novo turno acima.
                 </span>
               </label>
             )}

@@ -219,9 +219,9 @@ export function dispararModalBloqueioAntiRateio(payloadErro) {
 }
 
 /**
- * Anexa `x-horarios-device-fp` automaticamente nas requisições de escolas
- * HORARIOS_STANDALONE e intercepta bloqueios 403 de DNA Estrutural / 3º-4º Dispositivo
- * abrindo o modal institucional em qualquer tela (inclusive Turmas e Professores).
+ * Anexa identificador de dispositivo via query param CORS-safe (`_eh_fp`) apenas em
+ * mutações (POST/PUT/PATCH/DELETE) de escolas HORARIOS_STANDALONE (nunca usa header HTTP
+ * customizado fora da whitelist CORS do servidor) e intercepta bloqueios 403 de DNA / Dispositivo.
  */
 export function instalarInterceptorAntiRateioHorarios(apiInstance) {
   if (!apiInstance || _interceptorInstalado || typeof window === "undefined") return;
@@ -229,12 +229,13 @@ export function instalarInterceptorAntiRateioHorarios(apiInstance) {
 
   apiInstance.interceptors.request.use(async (reqCfg) => {
     try {
+      const metodo = String(reqCfg?.method || "get").toLowerCase();
+      const ehMutacao = metodo !== "get" && metodo !== "head" && metodo !== "options";
       const isStandalone = localStorage.getItem("modo_contratacao") === "HORARIOS_STANDALONE";
-      if (isStandalone) {
+      if (isStandalone && ehMutacao) {
         const fp = await obterDeviceFingerprintCached();
         if (fp) {
-          reqCfg.headers = reqCfg.headers || {};
-          reqCfg.headers["x-horarios-device-fp"] = fp;
+          reqCfg.params = { ...(reqCfg.params || {}), _eh_fp: fp };
         }
       }
     } catch {}

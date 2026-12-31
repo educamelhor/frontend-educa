@@ -80,6 +80,7 @@ export default function HorariosShell() {
 
   const [anoLetivo, setAnoLetivo]           = useState(anoPadrao);
   const [config, setConfig]                 = useState(null);   // null = carregando, false = não configurado
+  const [erroConexaoConfig, setErroConexaoConfig] = useState("");
   const [reconfigurando, setReconfigurando] = useState(false);
   const [carregando, setCarregando]         = useState(true);
 
@@ -161,13 +162,22 @@ export default function HorariosShell() {
 
   const carregarConfig = useCallback(async (anoAlvo = anoLetivo) => {
     setCarregando(true);
+    setErroConexaoConfig("");
     try {
       const { data } = await api.get("/api/escola/configuracao-grade", {
         params: { ano_letivo: anoAlvo },
       });
       setConfig(data ? { ...data, ano_letivo: Number(data.ano_letivo || anoAlvo) } : false);
-    } catch {
-      setConfig(false);
+    } catch (err) {
+      const statusHttp = err?.response?.status;
+      if (statusHttp === 404) {
+        setConfig(false);
+      } else {
+        setErroConexaoConfig(
+          err?.response?.data?.message ||
+            "Não foi possível carregar as configurações da escola no momento. Seus dados e horários salvos permanecem intactos no servidor."
+        );
+      }
     } finally {
       setCarregando(false);
     }
@@ -289,6 +299,48 @@ export default function HorariosShell() {
       }}>
         <span style={{ marginRight: 10, fontSize: 20 }}>⏳</span>
         Carregando módulo Horários…
+      </div>
+    );
+  }
+
+  if (erroConexaoConfig && !config) {
+    return (
+      <div
+        style={{
+          maxWidth: 560,
+          margin: "48px auto",
+          padding: "28px 24px",
+          borderRadius: 18,
+          background: "#ffffff",
+          border: "1px solid #cbd5e1",
+          boxShadow: "0 10px 25px -10px rgba(15, 23, 42, 0.12)",
+          textAlign: "center",
+          fontFamily: "'Montserrat', sans-serif",
+        }}
+      >
+        <div style={{ fontSize: 28, marginBottom: 8 }}>🔄</div>
+        <h3 style={{ margin: "0 0 8px 0", fontSize: 16, fontWeight: 800, color: "#0f172a" }}>
+          Falha temporária de comunicação com o servidor
+        </h3>
+        <p style={{ margin: "0 0 18px 0", fontSize: 13, color: "#475569", lineHeight: 1.5 }}>
+          {erroConexaoConfig}
+        </p>
+        <button
+          type="button"
+          onClick={() => carregarConfig(anoLetivo)}
+          style={{
+            padding: "10px 20px",
+            borderRadius: 10,
+            border: "none",
+            background: "#2563eb",
+            color: "#ffffff",
+            fontWeight: 800,
+            fontSize: 13,
+            cursor: "pointer",
+          }}
+        >
+          Tentar Novamente
+        </button>
       </div>
     );
   }

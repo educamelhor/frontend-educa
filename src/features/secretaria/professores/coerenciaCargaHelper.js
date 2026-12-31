@@ -294,3 +294,161 @@ export function avaliarCoerenciaCadastroLocal({ novaCargaCadastro = 0, professor
     resumo_atual: resumoAtual,
   };
 }
+
+/**
+ * Avalia em conjunto (simultaneamente) múltiplas edições pendentes na aba Editar
+ * + um eventual novo vínculo preenchido na aba Criar, retornando:
+ * - excesso sobre o cadastro (`excede` / `excedente`),
+ * - saldo livre após edições (`livre_apos_edicoes`),
+ * - aulas ausentes de vínculo (`aulas_ausentes` quando soma < cadastro),
+ * - teto máximo de aulas (`max_aulas_este_vinculo`) para o vínculo em foco.
+ */
+export function avaliarCoerenciaConjuntaVinculosLocal({
+  professor,
+  edicoesPorKey = {},
+  novoVinculo = null,
+  focoKey = "__novo__",
+} = {}) {
+  const vinculosBase = (Array.isArray(professor?.vinculos) ? professor.vinculos : [])
+    .filter((v) => v && String(v.vinculo_status || "ativo").toLowerCase() !== "inativo")
+    .map((v, idx) => ({
+      ...v,
+      _uiKey:
+        v._uiKey ||
+        (v.id != null
+          ? String(v.id)
+          : `legado_${idx}_${String(v.turno || "").trim().toUpperCase()}_${v.disciplina_id ?? 0}`),
+    }));
+
+  const agrBase = Array.isArray(professor?.agrupamentos_vinculos)
+    ? professor.agrupamentos_vinculos
+    : [];
+
+  const aplicarEstado = ({ overrideFocoAulas = null, incluirNovo = true } = {}) => {
+    const lista = vinculosBase.map((v) => {
+      const ed = edicoesPorKey?.[v._uiKey];
+      if (!ed) return { ...v };
+      const aulasVal =
+        overrideFocoAulas !== null && focoKey === v._uiKey
+          ? Math.max(0, Number(overrideFocoAulas) || 0)
+          : Math.max(0, Number(ed.aulas) || 0);
+      return {
+        ...v,
+        turno: String(ed.turno || v.turno || "").trim().toUpperCase(),
+        disciplina_id: Number(ed.disciplina_id) || Number(v.disciplina_id) || 0,
+        semestre: Number(ed.semestre) || 0,
+        aulas: aulasVal,
+        vinculo_status: "ativo",
+      };
+    });
+
+    if (
+      incluirNovo &&
+      novoVinculo &&
+      String(novoVinculo.turno || "").trim() !== "" &&
+      Number(novoVinculo.disciplina_id) > 0
+    ) {
+      const turnoNovo = String(novoVinculo.turno).trim().toUpperCase();
+      const discNovo = Number(novoVinculo.disciplina_id);
+      const semNovo = Number(novoVinculo.semestre) || 0;
+      const etapaNovo =
+        novoVinculo.etapa_id !== undefined && novoVinculo.etapa_id !== null
+          ? Number(novoVinculo.etapa_id) || null
+          : null;
+      const aulasNovo =
+        overrideFocoAulas !== null && focoKey === "__novo__"
+          ? Math.max(0, Number(overrideFocoAulas) || 0)
+          : Math.max(0, Number(novoVinculo.aulas) || 0);
+
+      const filtrados = lista.filter((v) => {
+        const mesmoDisc = Number(v.disciplina_id) === discNovo;
+        const mesmoTurno = String(v.turno || "").trim().toUpperCase() === turnoNovo;
+        const mesmoSem = (Number(v.semestre) || 0) === semNovo;
+        const vEtapa = v.etapa_id ? Number(v.etapa_id) : null;
+        return !(mesmoDisc && mesmoTurno && mesmoSem && vEtapa === etapaNovo);
+      });
+
+      filtrados.push({
+        id: "__novo__",
+        _uiKey: "__novo__",
+        turno: turnoNovo,
+        disciplina_id: discNovo,
+        disciplina_nome: novoVinculo.disciplina_nome || "—",
+        etapa_id: etapaNovo,
+        semestre: semNovo,
+        aulas: aulasNovo,
+        vinculo_status: "ativo",
+      });
+      return filtrados;
+    }
+
+    return lista;
+  };
+
+  const resumoAntes = calcularResumoCargaProfessorLocal(vinculosBase, agrBase);
+  const resumoAposEdicoes = calcularResumoCargaProfessorLocal(
+    aplicarEstado({ incluirNovo: false }),
+    agrBase
+  );
+  const resumoDepois = calcularResumoCargaProfessorLocal(
+    aplicarEstado({ incluirNovo: true }),
+    agrBase
+  );
+
+  const infoCad = obterCargaCadastroProfessor(professor, resumoAntes);
+  const isBootstrapZero = infoCad.bruta === 0 && resumoAntes.carga_total === 0;
+  const cargaCadastroEfetiva = infoCad.efetiva;
+
+  const excede =
+    !isBootstrapZero &&
+    cargaCadastroEfetiva > 0 &&
+    resumoDepois.carga_total > cargaCadastroEfetiva;
+  const excedente = excede ? resumoDepois.carga_total - cargaCadastroEfetiva : 0;
+  const aulasAusentes =
+    cargaCadastroEfetiva > 0 && resumoDepois.carga_total < cargaCadastroEfetiva
+      ? cargaCadastroEfetiva - resumoDepois.carga_total
+      : 0;
+  const livreAposEdicoes =
+    cargaCadastroEfetiva > 0
+      ? Math.max(0, cargaCadastroEfetiva - resumoAposEdicoes.carga_total)
+      : 0;
+
+  let maxAulasEsteVinculo = 0;
+  let outrosVinculosJaExcedem = false;
+  if (cargaCadastroEfetiva > 0 && focoKey) {
+    let achouValido = false;
+    const tetoBusca = Math.min(60, cargaCadastroEfetiva);
+    for (let cand = tetoBusca; cand >= 0; cand--) {
+      const resCand = calcularResumoCargaProfessorLocal(
+        aplicarEstado({ overrideFocoAulas: cand, incluirNovo: true }),
+        agrBase
+      );
+      if (resCand.carga_total <= cargaCadastroEfetiva) {
+        maxAulasEsteVinculo = cand;
+        achouValido = true;
+        break;
+      }
+    }
+    if (!achouValido) {
+      maxAulasEsteVinculo = 0;
+      outrosVinculosJaExcedem = true;
+    }
+  }
+
+  return {
+    ok: !excede,
+    is_bootstrap_zero: isBootstrapZero,
+    carga_cadastro_bruta: infoCad.bruta,
+    carga_cadastro: cargaCadastroEfetiva,
+    carga_antes: resumoAntes.carga_total,
+    carga_apos_edicoes: resumoAposEdicoes.carga_total,
+    nova_carga_vinculos: resumoDepois.carga_total,
+    livre_apos_edicoes: livreAposEdicoes,
+    aulas_ausentes: aulasAusentes,
+    excedente,
+    max_aulas_este_vinculo: maxAulasEsteVinculo,
+    outros_vinculos_ja_excedem: outrosVinculosJaExcedem,
+    resumo_antes: resumoAntes,
+    resumo_depois: resumoDepois,
+  };
+}

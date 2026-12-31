@@ -23,7 +23,7 @@ export function useProfessores(anoLetivo) {
   }, [fetchProfessores]);
 
   const reload = () => {
-    fetchProfessores();
+    return fetchProfessores();
   };
 
   return { professores, loading, reload };

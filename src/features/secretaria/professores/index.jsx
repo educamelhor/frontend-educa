@@ -204,6 +204,11 @@ export default function Professores() {
     }
   };
 
+  // Mantém referência viva ao professor em edição de vínculos (atualiza automaticamente após reload sem fechar o modal)
+  const professorParaVinculoVivo =
+    professores.find((item) => Number(item.id) === Number(professorParaVinculo?.id)) ||
+    professorParaVinculo;
+
   // Abrir modal de vínculo (fallback padrão na aba "criar", ou direto na aba "editar" ao clicar em um badge)
   const abrirVinculo = (prof, opcoes = {}) => {
     const profHidratado =
@@ -223,9 +228,11 @@ export default function Professores() {
     semestre,
     atualizar_carga_cadastro = false,
     nova_carga_cadastro = null,
+    silenciarReload = false,
   }) => {
     try {
-      const res = await api.post(`/api/professores/${professorParaVinculo.id}/vinculos`, {
+      const alvoProf = professorParaVinculoVivo;
+      const res = await api.post(`/api/professores/${alvoProf.id}/vinculos`, {
         turno,
         disciplina_id,
         aulas,
@@ -235,9 +242,11 @@ export default function Professores() {
         nova_carga_cadastro,
       });
       setMensagemSucesso(`✅ ${res?.data?.message || "Vínculo adicionado com sucesso!"}`);
-      reload();
+      if (!silenciarReload) {
+        await reload();
+      }
       setTimeout(() => setMensagemSucesso(""), 3500);
-      return true;
+      return { ok: true, message: res?.data?.message };
     } catch (err) {
       if (
         err.response?.status === 409 &&
@@ -261,10 +270,12 @@ export default function Professores() {
     semestre,
     atualizar_carga_cadastro = false,
     nova_carga_cadastro = null,
+    silenciarReload = false,
   }) => {
     try {
+      const alvoProf = professorParaVinculoVivo;
       const res = await api.put(
-        `/api/professores/${professorParaVinculo.id}/vinculos/${vinculo_id}`,
+        `/api/professores/${alvoProf.id}/vinculos/${vinculo_id}`,
         {
           turno,
           disciplina_id,
@@ -276,9 +287,11 @@ export default function Professores() {
         }
       );
       setMensagemSucesso(`✅ ${res?.data?.message || "Vínculo atualizado com sucesso!"}`);
-      reload();
+      if (!silenciarReload) {
+        await reload();
+      }
       setTimeout(() => setMensagemSucesso(""), 3500);
-      return true;
+      return { ok: true, message: res?.data?.message };
     } catch (err) {
       if (
         err.response?.status === 409 &&
@@ -290,6 +303,34 @@ export default function Professores() {
         err.response?.data?.message ||
         err.message ||
         "Falha ao atualizar vínculo."
+      );
+    }
+  };
+
+  const handleAjustarCargaCadastroDireto = async (novaCarga) => {
+    if (!professorParaVinculoVivo?.id) return "Professor não identificado.";
+    try {
+      const p = professorParaVinculoVivo;
+      const res = await api.patch(`/api/professores/${p.id}/dados-basicos`, {
+        nome: p.nome,
+        apelido: p.apelido,
+        cpf: p.cpf,
+        aulas: Number(novaCarga),
+        turno: p.turno || null,
+        disciplina_id: p.disciplina_id || null,
+        ano_letivo: anoLetivo,
+      });
+      await reload();
+      setMensagemSucesso(
+        `✅ ${res?.data?.message || `Carga cadastral atualizada para ${novaCarga}h!`}`
+      );
+      setTimeout(() => setMensagemSucesso(""), 3500);
+      return { ok: true };
+    } catch (err) {
+      return (
+        err.response?.data?.message ||
+        err.message ||
+        "Não foi possível ajustar a carga de cadastro do professor."
       );
     }
   };
@@ -538,8 +579,10 @@ export default function Professores() {
           onClose={() => setIsVinculoOpen(false)}
           onSalvar={handleSalvarVinculo}
           onEditar={handleEditarVinculo}
+          onReloadLista={reload}
+          onAjustarCargaCadastro={handleAjustarCargaCadastroDireto}
           onAbrirEditarDocente={(prof) => abrirEdicao(prof)}
-          professor={professorParaVinculo}
+          professor={professorParaVinculoVivo}
           anoLetivo={anoLetivo}
           abaInicial={vinculoModalConfig.abaInicial}
           vinculoInicialKey={vinculoModalConfig.vinculoInicialKey}

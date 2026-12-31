@@ -1,10 +1,11 @@
 // src/features/secretaria/professores/VinculoForm.jsx
 // ============================================================
-// Modal Clean Orientado para ADICIONAR ou EDITAR vínculos do professor
-// - Aba 1 (fallback padrão): Criar Vínculo
-// - Aba 2: Editar Vínculo
-//   • 1 vínculo cadastrado -> carrega dados automaticamente
-//   • 2+ vínculos cadastrados -> exibe 1 badge por vínculo solicitando qual editar
+// Modal Clean Orientado para ADICIONAR e EDITAR vínculos na mesma sessão
+// - Estados independentes entre as abas Criar e Editar (trocar de aba não perde edições)
+// - Salvamento atômico ordenado (reduções PUT -> aumentos PUT -> criação POST)
+// - Suporte a acréscimo de carga combinada (ex.: 20h -> 12+12=24h ou 20+4=24h) via Modal de Coerência
+// - Sessão contínua (permanece aberto após salvar, atualizando lista e contador ao vivo)
+// - Alerta inteligente de "Aulas Ausentes de Vínculo" quando soma dos vínculos < carga cadastrada
 // ============================================================
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
@@ -21,11 +22,13 @@ import {
   PencilSquareIcon,
   ExclamationTriangleIcon,
   ArrowUpCircleIcon,
+  CheckCircleIcon,
 } from "@heroicons/react/24/solid";
 import api from "../../../services/api";
 import CleanIntInput from "../../../components/ui/CleanIntInput";
 import {
-  avaliarCoerenciaVinculoLocal,
+  avaliarCoerenciaConjuntaVinculosLocal,
+  calcularResumoCargaProfessorLocal,
   obterCargaCadastroProfessor,
 } from "./coerenciaCargaHelper";
 
@@ -55,6 +58,25 @@ function corSemestreCurto(sem) {
 function getVinculoKey(v, idx = 0) {
   if (!v) return "";
   return v.id != null ? String(v.id) : `legado_${idx}_${norm(v.turno)}_${v.disciplina_id ?? 0}`;
+}
+
+function extrairSnapshotVinculo(v) {
+  return {
+    turno: norm(v?.turno),
+    disciplina_id: v?.disciplina_id != null ? Number(v.disciplina_id) : "",
+    aulas: Math.max(0, Number(v?.aulas) || 0),
+    semestre: Number(v?.semestre) || 0,
+  };
+}
+
+function isEdicaoDiferente(ed, orig) {
+  if (!ed || !orig) return false;
+  return (
+    norm(ed.turno) !== norm(orig.turno) ||
+    Number(ed.disciplina_id || 0) !== Number(orig.disciplina_id || 0) ||
+    Math.max(0, Number(ed.aulas) || 0) !== Math.max(0, Number(orig.aulas) || 0) ||
+    (Number(ed.semestre) || 0) !== (Number(orig.semestre) || 0)
+  );
 }
 
 // ─── Mini-modal de seleção de disciplina ──────────────────────
@@ -170,6 +192,7 @@ function ModalCoerenciaCargaVinculo({
   professorNome,
   anoLetivo,
   aulasDigitadas,
+  temOperacaoConjunta = false,
   enviando,
   onVoltarEditarVinculo,
   onAjustarVinculoAutomatico,
@@ -201,7 +224,6 @@ function ModalCoerenciaCargaVinculo({
         className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden border border-amber-200/80 transform transition-all"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header Executivo */}
         <div className="bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700 p-5 text-white relative overflow-hidden">
           <div className="absolute -top-10 -right-10 w-32 h-32 bg-white/10 rounded-full blur-2xl" />
           <div className="flex items-start justify-between gap-3 relative z-10">
@@ -236,9 +258,7 @@ function ModalCoerenciaCargaVinculo({
           </div>
         </div>
 
-        {/* Corpo Orientado e Clean */}
         <div className="p-6 space-y-4 bg-slate-50/60">
-          {/* Comparativo Direto: Cadastro vs Soma dos Vínculos */}
           <div className="grid grid-cols-2 gap-3">
             <div className="p-3.5 rounded-xl bg-white border border-slate-200 shadow-sm">
               <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 block">
@@ -271,10 +291,21 @@ function ModalCoerenciaCargaVinculo({
           </div>
 
           <p className="text-xs text-slate-600 leading-relaxed">
-            Com <strong>{aulasDigitadas}h</strong> neste vínculo, a carga vinculada chega a{" "}
-            <strong>{conflito.nova_carga_vinculos}h</strong> e ultrapassa as{" "}
-            <strong>{conflito.carga_cadastro}h</strong> cadastradas para o docente. Para manter o
-            sistema coerente, escolha uma das opções abaixo:
+            {temOperacaoConjunta ? (
+              <>
+                Somando a edição e o novo vínculo, a carga vinculada total chega a{" "}
+                <strong>{conflito.nova_carga_vinculos}h</strong> e ultrapassa as{" "}
+                <strong>{conflito.carga_cadastro}h</strong> cadastradas para o docente. Escolha uma
+                das opções abaixo:
+              </>
+            ) : (
+              <>
+                Com <strong>{aulasDigitadas}h</strong> neste vínculo, a carga vinculada chega a{" "}
+                <strong>{conflito.nova_carga_vinculos}h</strong> e ultrapassa as{" "}
+                <strong>{conflito.carga_cadastro}h</strong> cadastradas para o docente. Escolha uma
+                das opções abaixo:
+              </>
+            )}
           </p>
 
           {/* Opção 1: Editar a carga do vínculo */}
@@ -282,7 +313,7 @@ function ModalCoerenciaCargaVinculo({
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-extrabold text-emerald-900 flex items-center gap-1.5">
                 <PencilSquareIcon className="w-4 h-4 text-emerald-600" />
-                Opção 1 · Editar a carga do vínculo
+                Opção 1 · Ajustar a carga do vínculo
               </span>
               <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
                 Mantém cadastro em {conflito.carga_cadastro}h
@@ -296,7 +327,7 @@ function ModalCoerenciaCargaVinculo({
                   onClick={() => onAjustarVinculoAutomatico(maxVinculo)}
                   className="flex-1 min-w-[200px] py-2.5 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm transition-all cursor-pointer disabled:opacity-50"
                 >
-                  Ajustar vínculo para {maxVinculo}h e Salvar
+                  Ajustar este vínculo para {maxVinculo}h e Salvar
                 </button>
               )}
               <button
@@ -309,7 +340,7 @@ function ModalCoerenciaCargaVinculo({
                     : "w-full bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 font-extrabold"
                 }`}
               >
-                {podeAjustarAuto ? "Digitar outro valor" : "Voltar e editar carga do vínculo"}
+                {podeAjustarAuto ? "Digitar outro valor" : "Voltar e revisar cargas dos vínculos"}
               </button>
             </div>
           </div>
@@ -319,7 +350,7 @@ function ModalCoerenciaCargaVinculo({
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-extrabold text-blue-900 flex items-center gap-1.5">
                 <ArrowUpCircleIcon className="w-4 h-4 text-blue-600" />
-                Opção 2 · Editar a carga de cadastro do professor
+                Opção 2 · Atualizar a carga de cadastro do professor
               </span>
               <span className="text-[11px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
                 Mín. {minNecessario}h
@@ -373,18 +404,33 @@ export default function VinculoForm({
   onClose,
   onSalvar,
   onEditar,
+  onReloadLista,
+  onAjustarCargaCadastro,
   onAbrirEditarDocente,
   professor,
   anoLetivo,
   abaInicial = "criar",
   vinculoInicialKey = null,
 }) {
-  const [aba, setAba] = useState("criar"); // "criar" (fallback) | "editar"
+  const [aba, setAba] = useState("criar"); // "criar" | "editar"
   const [vinculoSelecionadoKey, setVinculoSelecionadoKey] = useState(null);
-  const [form, setForm] = useState({ turno: "", disciplina_id: "", aulas: 2, semestre: 0 });
+
+  // Estados independentes para Criar e Editar (permitindo operar ambos simultaneamente)
+  const [formCriar, setFormCriar] = useState({
+    turno: "",
+    disciplina_id: "",
+    aulas: 2,
+    semestre: 0,
+  });
+  const [aulasCriarManual, setAulasCriarManual] = useState(false);
+  const [edicoesPorKey, setEdicoesPorKey] = useState({});
+
   const [erros, setErros] = useState({});
   const [erroApi, setErroApi] = useState("");
+  const [avisoSessao, setAvisoSessao] = useState("");
+  const [salvouNestaSessao, setSalvouNestaSessao] = useState(false);
   const [enviando, setEnviando] = useState(false);
+  const [ajustandoCadastro, setAjustandoCadastro] = useState(false);
   const [disciplinas, setDisciplinas] = useState([]);
   const [turnos, setTurnos] = useState([]);
   const [discModalOpen, setDiscModalOpen] = useState(false);
@@ -405,25 +451,154 @@ export default function VinculoForm({
     [vinculosExistentes, vinculoSelecionadoKey]
   );
 
-  const carregarDadosVinculoNoForm = useCallback((v) => {
-    if (!v) return;
-    setForm({
-      turno: norm(v.turno),
-      disciplina_id: v.disciplina_id != null ? Number(v.disciplina_id) : "",
-      aulas: Math.max(0, Number(v.aulas) || 0),
-      semestre: Number(v.semestre) || 0,
-    });
-    setErros({});
-    setErroApi("");
-  }, []);
+  // Lista apenas as edições que de fato mudaram algum valor em relação ao banco
+  const edicoesEfetivasMap = useMemo(() => {
+    const out = {};
+    for (const v of vinculosExistentes) {
+      const cand = edicoesPorKey[v._uiKey];
+      if (cand && isEdicaoDiferente(cand, v)) {
+        out[v._uiKey] = cand;
+      }
+    }
+    return out;
+  }, [vinculosExistentes, edicoesPorKey]);
 
-  const ativarAbaCriar = useCallback(() => {
-    setAba("criar");
-    setVinculoSelecionadoKey(null);
-    setForm({ turno: "", disciplina_id: "", aulas: 2, semestre: 0 });
-    setErros({});
-    setErroApi("");
-  }, []);
+  const listaEdicoesModificadas = useMemo(
+    () =>
+      vinculosExistentes
+        .filter((v) => Boolean(edicoesEfetivasMap[v._uiKey]))
+        .map((v) => ({
+          original: v,
+          uiKey: v._uiKey,
+          dados: edicoesEfetivasMap[v._uiKey],
+        })),
+    [vinculosExistentes, edicoesEfetivasMap]
+  );
+
+  const temNovoVinculoCompleto = Boolean(
+    formCriar.turno && Number(formCriar.disciplina_id) > 0
+  );
+  const temNovoVinculoParcial =
+    !temNovoVinculoCompleto &&
+    Boolean(formCriar.turno || Number(formCriar.disciplina_id) > 0);
+
+  // Formulário ativo renderizado na aba corrente
+  const formAtivo = useMemo(() => {
+    if (aba === "editar") {
+      if (!vinculoEmEdicao) {
+        return { turno: "", disciplina_id: "", aulas: 0, semestre: 0 };
+      }
+      return edicoesPorKey[vinculoEmEdicao._uiKey] || extrairSnapshotVinculo(vinculoEmEdicao);
+    }
+    return formCriar;
+  }, [aba, vinculoEmEdicao, edicoesPorKey, formCriar]);
+
+  const atualizarCampoAtivo = useCallback(
+    (patch, { tocouAulas = false } = {}) => {
+      setErros({});
+      setErroApi("");
+      if (aba === "editar") {
+        if (!vinculoEmEdicao) return;
+        const key = vinculoEmEdicao._uiKey;
+        setEdicoesPorKey((prev) => {
+          const base = prev[key] || extrairSnapshotVinculo(vinculoEmEdicao);
+          const nextItem = { ...base, ...patch };
+          if (!isEdicaoDiferente(nextItem, vinculoEmEdicao)) {
+            const copia = { ...prev };
+            delete copia[key];
+            return copia;
+          }
+          return { ...prev, [key]: nextItem };
+        });
+      } else {
+        if (tocouAulas) setAulasCriarManual(true);
+        setFormCriar((prev) => ({ ...prev, ...patch }));
+      }
+    },
+    [aba, vinculoEmEdicao]
+  );
+
+  // Resumo salvo atualmente no banco (para calcular aulas ausentes reais pós-salvamento)
+  const infoCargaSalva = useMemo(() => {
+    const resumoSalvo = calcularResumoCargaProfessorLocal(
+      vinculosExistentes,
+      professor?.agrupamentos_vinculos
+    );
+    const cad = obterCargaCadastroProfessor(professor, resumoSalvo);
+    const aulasAusentesSalvas =
+      cad.efetiva > 0 && resumoSalvo.carga_total < cad.efetiva
+        ? cad.efetiva - resumoSalvo.carga_total
+        : 0;
+    return {
+      cargaCadastro: cad.efetiva,
+      cargaVinculadaSalva: resumoSalvo.carga_total,
+      aulasAusentesSalvas,
+    };
+  }, [professor, vinculosExistentes]);
+
+  // Avaliação conjunta em tempo real (Edições Pendentes + Aba Criar)
+  const avaliacaoConjunta = useMemo(() => {
+    if (!professor) return null;
+    const incluirRascunhoCriar =
+      temNovoVinculoCompleto ||
+      (aba === "criar" && (Number(formCriar.aulas) > 0 || temNovoVinculoParcial));
+
+    const novoCandidato = incluirRascunhoCriar
+      ? {
+          turno: formCriar.turno || vinculosExistentes[0]?.turno || professor?.turno || "MATUTINO",
+          disciplina_id: Number(formCriar.disciplina_id) || 999999,
+          semestre: Number(formCriar.semestre) || 0,
+          aulas: Math.max(0, Number(formCriar.aulas) || 0),
+        }
+      : null;
+
+    const focoKey =
+      aba === "editar" && vinculoEmEdicao ? vinculoEmEdicao._uiKey : "__novo__";
+
+    return avaliarCoerenciaConjuntaVinculosLocal({
+      professor,
+      edicoesPorKey: edicoesEfetivasMap,
+      novoVinculo: novoCandidato,
+      focoKey,
+    });
+  }, [
+    professor,
+    edicoesEfetivasMap,
+    temNovoVinculoCompleto,
+    temNovoVinculoParcial,
+    aba,
+    formCriar,
+    vinculosExistentes,
+    vinculoEmEdicao,
+  ]);
+
+  const ativarAbaCriar = useCallback(
+    (aulasSugeridasOverride = null) => {
+      setAba("criar");
+      setErros({});
+      setErroApi("");
+      setFormCriar((prev) => {
+        const turnoSugerido =
+          prev.turno ||
+          norm(vinculosExistentes[0]?.turno) ||
+          norm(professor?.turno) ||
+          "";
+        if (aulasSugeridasOverride !== null && aulasSugeridasOverride > 0) {
+          setAulasCriarManual(true);
+          return { ...prev, turno: turnoSugerido, aulas: Number(aulasSugeridasOverride) };
+        }
+        if (!aulasCriarManual && avaliacaoConjunta && avaliacaoConjunta.livre_apos_edicoes > 0) {
+          return {
+            ...prev,
+            turno: turnoSugerido,
+            aulas: avaliacaoConjunta.livre_apos_edicoes,
+          };
+        }
+        return { ...prev, turno: turnoSugerido };
+      });
+    },
+    [vinculosExistentes, professor, aulasCriarManual, avaliacaoConjunta]
+  );
 
   const ativarAbaEditar = useCallback(
     (preferKey = null) => {
@@ -442,34 +617,59 @@ export default function VinculoForm({
         );
         if (alvo) {
           setVinculoSelecionadoKey(alvo._uiKey);
-          carregarDadosVinculoNoForm(alvo);
           return;
         }
       }
 
-      // Item 4: Se o professor tem apenas 1 vínculo, carrega automaticamente os dados dele!
-      if (vinculosExistentes.length === 1) {
-        const unico = vinculosExistentes[0];
-        setVinculoSelecionadoKey(unico._uiKey);
-        carregarDadosVinculoNoForm(unico);
+      // Mantém vínculo já selecionado se ainda existir
+      if (
+        vinculoSelecionadoKey &&
+        vinculosExistentes.some((v) => v._uiKey === vinculoSelecionadoKey)
+      ) {
         return;
       }
 
-      // Item 5: Se tiver 2+ vínculos, solicita através dos badges qual deseja editar!
+      if (vinculosExistentes.length === 1) {
+        setVinculoSelecionadoKey(vinculosExistentes[0]._uiKey);
+        return;
+      }
+
       setVinculoSelecionadoKey(null);
     },
-    [vinculosExistentes, carregarDadosVinculoNoForm]
+    [vinculosExistentes, vinculoSelecionadoKey]
   );
+
+  // Mantém seleção coerente quando a lista recarrega após salvar sem fechar o modal
+  useEffect(() => {
+    if (!open || aba !== "editar") return;
+    if (vinculosExistentes.length === 1) {
+      setVinculoSelecionadoKey(vinculosExistentes[0]._uiKey);
+    } else if (
+      vinculoSelecionadoKey &&
+      !vinculosExistentes.some((v) => v._uiKey === vinculoSelecionadoKey)
+    ) {
+      setVinculoSelecionadoKey(vinculosExistentes[0]?._uiKey || null);
+    }
+  }, [open, aba, vinculosExistentes, vinculoSelecionadoKey]);
+
+  // Quando o professor é recarregado após salvar na sessão e sobram aulas ausentes, já sugere esse saldo na aba Criar
+  useEffect(() => {
+    if (!open || !salvouNestaSessao || aulasCriarManual || formCriar.disciplina_id) return;
+    if (infoCargaSalva.aulasAusentesSalvas > 0) {
+      setFormCriar((prev) => ({ ...prev, aulas: infoCargaSalva.aulasAusentesSalvas }));
+    }
+  }, [open, salvouNestaSessao, aulasCriarManual, formCriar.disciplina_id, infoCargaSalva.aulasAusentesSalvas]);
 
   const selecionarBadgeVinculoParaEditar = (v) => {
     if (!v) return;
     setVinculoSelecionadoKey(v._uiKey);
-    carregarDadosVinculoNoForm(v);
+    setErros({});
+    setErroApi("");
   };
 
   const selectedDisc = useMemo(
-    () => disciplinas.find((d) => String(d.id) === String(form.disciplina_id)),
-    [disciplinas, form.disciplina_id]
+    () => disciplinas.find((d) => String(d.id) === String(formAtivo.disciplina_id)),
+    [disciplinas, formAtivo.disciplina_id]
   );
 
   const nomeDisciplinaExibicao = useMemo(() => {
@@ -479,24 +679,24 @@ export default function VinculoForm({
     if (
       aba === "editar" &&
       vinculoEmEdicao &&
-      String(vinculoEmEdicao.disciplina_id) === String(form.disciplina_id) &&
+      String(vinculoEmEdicao.disciplina_id) === String(formAtivo.disciplina_id) &&
       vinculoEmEdicao.disciplina_nome
     ) {
       return String(vinculoEmEdicao.disciplina_nome).toUpperCase();
     }
     return "";
-  }, [selectedDisc, aba, vinculoEmEdicao, form.disciplina_id]);
+  }, [selectedDisc, aba, vinculoEmEdicao, formAtivo.disciplina_id]);
 
-  // Detecta se o professor já possui horas alocadas em Turmas de Agrupamento para o (turno, disciplina, semestre) selecionado (Modo Híbrido)
+  // Detecta horas alocadas em Turmas de Agrupamento para o (turno, disciplina, semestre) selecionado (Modo Híbrido)
   const agrupamentoExistenteInfo = useMemo(() => {
     const listaAgr = Array.isArray(professor?.agrupamentos_vinculos)
       ? professor.agrupamentos_vinculos
       : [];
-    if (!form.disciplina_id || listaAgr.length === 0) return null;
-    const turnoSel = norm(form.turno);
-    const semSel = Number(form.semestre) || 0;
+    if (!formAtivo.disciplina_id || listaAgr.length === 0) return null;
+    const turnoSel = norm(formAtivo.turno);
+    const semSel = Number(formAtivo.semestre) || 0;
     const matches = listaAgr.filter((ag) => {
-      if (Number(ag.disciplina_id) !== Number(form.disciplina_id)) return false;
+      if (Number(ag.disciplina_id) !== Number(formAtivo.disciplina_id)) return false;
       if (turnoSel && norm(ag.turno) && norm(ag.turno) !== turnoSel) return false;
       const agSem = Number(ag.semestre) || 0;
       return semSel === 0 || agSem === 0 || agSem === semSel;
@@ -508,33 +708,7 @@ export default function VinculoForm({
       .filter(Boolean)
       .join(", ");
     return horasAgr > 0 ? { horasAgr, nomes } : null;
-  }, [professor, form.disciplina_id, form.turno, form.semestre]);
-
-  const infoCargaCadastro = useMemo(
-    () => obterCargaCadastroProfessor(professor),
-    [professor]
-  );
-
-  const avaliacaoCargaAtual = useMemo(() => {
-    if (!professor) return null;
-    if (aba === "editar" && !vinculoEmEdicao) return null;
-    return avaliarCoerenciaVinculoLocal({
-      professor,
-      modo: aba === "editar" ? "editar" : "criar",
-      vinculoId:
-        aba === "editar" && vinculoEmEdicao
-          ? vinculoEmEdicao.id != null
-            ? vinculoEmEdicao.id
-            : 0
-          : null,
-      novoVinculo: {
-        turno: form.turno || vinculoEmEdicao?.turno || "MATUTINO",
-        disciplina_id: Number(form.disciplina_id) || Number(vinculoEmEdicao?.disciplina_id) || 0,
-        semestre: Number(form.semestre) || 0,
-        aulas: Number(form.aulas) || 0,
-      },
-    });
-  }, [professor, aba, vinculoEmEdicao, form.turno, form.disciplina_id, form.semestre, form.aulas]);
+  }, [professor, formAtivo.disciplina_id, formAtivo.turno, formAtivo.semestre]);
 
   const wasOpenRef = useRef(false);
   const lastInitKeyRef = useRef("");
@@ -544,6 +718,10 @@ export default function VinculoForm({
       wasOpenRef.current = false;
       lastInitKeyRef.current = "";
       setConflitoCargaModal(null);
+      setAvisoSessao("");
+      setSalvouNestaSessao(false);
+      setEdicoesPorKey({});
+      setAulasCriarManual(false);
       return;
     }
 
@@ -551,14 +729,52 @@ export default function VinculoForm({
     if (!wasOpenRef.current || lastInitKeyRef.current !== currentInitKey) {
       wasOpenRef.current = true;
       lastInitKeyRef.current = currentInitKey;
+      setEdicoesPorKey({});
+      setAvisoSessao("");
+      setSalvouNestaSessao(false);
+      setAulasCriarManual(false);
+
+      const resumoIni = calcularResumoCargaProfessorLocal(
+        vinculosExistentes,
+        professor?.agrupamentos_vinculos
+      );
+      const cadIni = obterCargaCadastroProfessor(professor, resumoIni);
+      const livreIni =
+        cadIni.efetiva > 0 ? Math.max(0, cadIni.efetiva - resumoIni.carga_total) : 0;
+
+      setFormCriar({
+        turno: norm(vinculosExistentes[0]?.turno) || norm(professor?.turno) || "",
+        disciplina_id: "",
+        aulas: livreIni > 0 ? livreIni : 2,
+        semestre: 0,
+      });
+
       if (abaInicial === "editar" && vinculosExistentes.length > 0) {
-        ativarAbaEditar(vinculoInicialKey);
+        setAba("editar");
+        if (vinculoInicialKey) {
+          const alvo = vinculosExistentes.find(
+            (v) =>
+              v._uiKey === String(vinculoInicialKey) ||
+              String(v.id) === String(vinculoInicialKey)
+          );
+          setVinculoSelecionadoKey(
+            alvo ? alvo._uiKey : vinculosExistentes.length === 1 ? vinculosExistentes[0]._uiKey : null
+          );
+        } else {
+          setVinculoSelecionadoKey(
+            vinculosExistentes.length === 1 ? vinculosExistentes[0]._uiKey : null
+          );
+        }
       } else {
-        // Fallback padrão: aba Criar
-        ativarAbaCriar();
+        setAba("criar");
+        setVinculoSelecionadoKey(
+          vinculosExistentes.length === 1 ? vinculosExistentes[0]._uiKey : null
+        );
       }
+      setErros({});
+      setErroApi("");
     }
-  }, [open, professor?.id, abaInicial, vinculoInicialKey, vinculosExistentes.length, ativarAbaCriar, ativarAbaEditar]);
+  }, [open, professor, abaInicial, vinculoInicialKey, vinculosExistentes]);
 
   useEffect(() => {
     if (!open) return;
@@ -588,124 +804,254 @@ export default function VinculoForm({
   }, [open, anoLetivo]);
 
   const opcoesTurnoFinal = useMemo(() => {
-    const cur = norm(form.turno);
+    const cur = norm(formAtivo.turno);
     if (cur && !turnos.includes(cur)) {
       return [cur, ...turnos];
     }
     return turnos;
-  }, [turnos, form.turno]);
+  }, [turnos, formAtivo.turno]);
 
-  const validar = () => {
-    const e = {};
-    if (!form.turno) e.turno = "Selecione o turno";
-    if (!form.disciplina_id) e.disciplina_id = "Selecione uma disciplina";
-    if (form.aulas < 0 || form.aulas > 45) e.aulas = "Entre 0 e 45";
-    return e;
-  };
-
-  const executarPersistenciaVinculo = async ({
-    aulasOverride = null,
+  const executarPersistenciaConjunta = async ({
+    aulasFocoOverride = null,
     atualizarCargaCadastro = false,
     novaCargaCadastro = null,
   } = {}) => {
-    const aulasEfetivas =
-      aulasOverride !== null && aulasOverride !== undefined
-        ? Number(aulasOverride)
-        : Number(form.aulas);
+    const focoEhEditar = aba === "editar" && Boolean(vinculoEmEdicao);
+
+    // Monta lista ordenada de PUTs (reduções de carga primeiro para liberar saldo antes de aumentos/POST)
+    let edicoesParaGravar = listaEdicoesModificadas.map((item) => {
+      const aulasItem =
+        aulasFocoOverride !== null && focoEhEditar && item.uiKey === vinculoEmEdicao?._uiKey
+          ? Number(aulasFocoOverride)
+          : Number(item.dados.aulas);
+      return {
+        ...item,
+        dados: { ...item.dados, aulas: aulasItem },
+      };
+    });
+
+    // Se estiver na aba Editar sem nenhuma mudança prévia nem criação, permite salvar o vínculo selecionado
+    if (edicoesParaGravar.length === 0 && !temNovoVinculoCompleto && focoEhEditar && vinculoEmEdicao) {
+      const snap = edicoesPorKey[vinculoEmEdicao._uiKey] || extrairSnapshotVinculo(vinculoEmEdicao);
+      edicoesParaGravar = [
+        {
+          original: vinculoEmEdicao,
+          uiKey: vinculoEmEdicao._uiKey,
+          dados: {
+            ...snap,
+            aulas:
+              aulasFocoOverride !== null ? Number(aulasFocoOverride) : Number(snap.aulas),
+          },
+        },
+      ];
+    }
+
+    edicoesParaGravar.sort((a, b) => {
+      const deltaA = Number(a.dados.aulas) - (Number(a.original.aulas) || 0);
+      const deltaB = Number(b.dados.aulas) - (Number(b.original.aulas) || 0);
+      return deltaA - deltaB;
+    });
+
+    const vaiCriarNovo =
+      temNovoVinculoCompleto ||
+      (!focoEhEditar && aba === "criar" && Boolean(formCriar.turno && formCriar.disciplina_id));
+
+    const aulasNovoEfetiva =
+      aulasFocoOverride !== null && !focoEhEditar
+        ? Number(aulasFocoOverride)
+        : Number(formCriar.aulas);
+
+    const totalOperacoes = edicoesParaGravar.length + (vaiCriarNovo ? 1 : 0);
+    if (totalOperacoes === 0) return;
 
     setEnviando(true);
-    let resultado = false;
+    setErroApi("");
+    setAvisoSessao("");
 
-    if (aba === "editar" && vinculoEmEdicao) {
-      resultado = await onEditar?.({
-        vinculo_id: vinculoEmEdicao.id != null ? vinculoEmEdicao.id : "legado",
-        turno: form.turno,
-        disciplina_id: Number(form.disciplina_id),
-        aulas: aulasEfetivas,
-        semestre: Number(form.semestre),
-        atualizar_carga_cadastro: atualizarCargaCadastro,
-        nova_carga_cadastro: novaCargaCadastro,
-      });
-    } else {
-      resultado = await onSalvar?.({
-        turno: form.turno,
-        disciplina_id: Number(form.disciplina_id),
-        aulas: aulasEfetivas,
-        semestre: Number(form.semestre),
-        atualizar_carga_cadastro: atualizarCargaCadastro,
-        nova_carga_cadastro: novaCargaCadastro,
-      });
-    }
+    let jaAplicouUpgradeCadastro = false;
+    let operacoesConcluidas = 0;
 
-    setEnviando(false);
+    try {
+      for (let i = 0; i < edicoesParaGravar.length; i++) {
+        const item = edicoesParaGravar[i];
+        const ehUltimaOp = operacoesConcluidas + 1 === totalOperacoes;
+        const enviarUpgradeAqui = atualizarCargaCadastro && !jaAplicouUpgradeCadastro;
 
-    if (resultado === true || resultado?.ok) {
+        const resEd = await onEditar?.({
+          vinculo_id: item.original.id != null ? item.original.id : "legado",
+          turno: item.dados.turno,
+          disciplina_id: Number(item.dados.disciplina_id),
+          aulas: Number(item.dados.aulas),
+          semestre: Number(item.dados.semestre) || 0,
+          atualizar_carga_cadastro: enviarUpgradeAqui,
+          nova_carga_cadastro: enviarUpgradeAqui ? novaCargaCadastro : null,
+          silenciarReload: !ehUltimaOp,
+        });
+
+        if (resEd === true || resEd?.ok) {
+          if (enviarUpgradeAqui) jaAplicouUpgradeCadastro = true;
+          operacoesConcluidas++;
+        } else {
+          if (operacoesConcluidas > 0) await onReloadLista?.();
+          if (resEd?.conflict?.code === "CARGA_VINCULOS_EXCEDE_CADASTRO") {
+            setConflitoCargaModal(resEd.conflict);
+          } else {
+            setConflitoCargaModal(null);
+            setErroApi(typeof resEd === "string" ? resEd : resEd?.error || "Falha ao salvar edição.");
+          }
+          return;
+        }
+      }
+
+      if (vaiCriarNovo) {
+        const enviarUpgradeAqui = atualizarCargaCadastro && !jaAplicouUpgradeCadastro;
+        const resCr = await onSalvar?.({
+          turno: formCriar.turno,
+          disciplina_id: Number(formCriar.disciplina_id),
+          aulas: aulasNovoEfetiva,
+          semestre: Number(formCriar.semestre) || 0,
+          atualizar_carga_cadastro: enviarUpgradeAqui,
+          nova_carga_cadastro: enviarUpgradeAqui ? novaCargaCadastro : null,
+          silenciarReload: false,
+        });
+
+        if (resCr === true || resCr?.ok) {
+          operacoesConcluidas++;
+        } else {
+          if (operacoesConcluidas > 0) await onReloadLista?.();
+          if (resCr?.conflict?.code === "CARGA_VINCULOS_EXCEDE_CADASTRO") {
+            setConflitoCargaModal(resCr.conflict);
+          } else {
+            setConflitoCargaModal(null);
+            setErroApi(typeof resCr === "string" ? resCr : resCr?.error || "Falha ao criar vínculo.");
+          }
+          return;
+        }
+      }
+
+      // Sucesso completo: mantém o modal aberto, limpa rascunhos temporários e atualiza vínculos ao vivo!
       setConflitoCargaModal(null);
-      onClose();
-      return;
-    }
-
-    // Caso o backend retorne conflito estruturado HTTP 409 (CARGA_VINCULOS_EXCEDE_CADASTRO)
-    if (resultado?.conflict?.code === "CARGA_VINCULOS_EXCEDE_CADASTRO") {
-      setConflitoCargaModal(resultado.conflict);
-      return;
-    }
-
-    if (typeof resultado === "string" && resultado) {
-      setConflitoCargaModal(null);
-      setErroApi(resultado);
-    } else if (resultado?.error) {
-      setConflitoCargaModal(null);
-      setErroApi(resultado.error);
+      setEdicoesPorKey({});
+      setAulasCriarManual(false);
+      setFormCriar((prev) => ({
+        turno: prev.turno || norm(professor?.turno) || "",
+        disciplina_id: "",
+        aulas: 2,
+        semestre: 0,
+      }));
+      setSalvouNestaSessao(true);
+      setAvisoSessao(
+        edicoesParaGravar.length > 0 && vaiCriarNovo
+          ? "Edição e novo vínculo salvos simultaneamente!"
+          : vaiCriarNovo
+          ? "Novo vínculo adicionado! Você pode continuar editando/criando ou clicar em Concluir."
+          : "Vínculo atualizado! Você pode adicionar outro vínculo na aba Criar ou clicar em Concluir."
+      );
+    } finally {
+      setEnviando(false);
     }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErroApi("");
+    setAvisoSessao("");
 
-    if (aba === "editar" && !vinculoEmEdicao) {
+    const temEdicoes = listaEdicoesModificadas.length > 0;
+
+    // Se o usuário começou a preencher a aba Criar pela metade, cobra o campo faltante
+    if (aba === "criar" && (!temEdicoes || temNovoVinculoParcial || temNovoVinculoCompleto)) {
+      const eCriar = {};
+      if (!formCriar.turno) eCriar.turno = "Selecione o turno";
+      if (!formCriar.disciplina_id) eCriar.disciplina_id = "Selecione uma disciplina";
+      if (formCriar.aulas < 0 || formCriar.aulas > 45) eCriar.aulas = "Entre 0 e 45";
+      if (Object.keys(eCriar).length > 0) {
+        setErros(eCriar);
+        return;
+      }
+    }
+
+    if (aba === "editar" && !vinculoEmEdicao && !temEdicoes && !temNovoVinculoCompleto) {
       setErroApi("Selecione acima qual vínculo deseja editar.");
       return;
     }
 
-    const novosErros = validar();
-    if (Object.keys(novosErros).length) {
-      setErros(novosErros);
-      return;
+    if (aba === "editar" && vinculoEmEdicao) {
+      const eEdit = {};
+      if (!formAtivo.turno) eEdit.turno = "Selecione o turno";
+      if (!formAtivo.disciplina_id) eEdit.disciplina_id = "Selecione uma disciplina";
+      if (formAtivo.aulas < 0 || formAtivo.aulas > 45) eEdit.aulas = "Entre 0 e 45";
+      if (Object.keys(eEdit).length > 0) {
+        setErros(eEdit);
+        return;
+      }
     }
 
-    // Interceptação proativa: se a carga ou soma dos vínculos ultrapassar a carga cadastrada do professor, abre o Modal Prêmium!
-    const avaliacao = avaliarCoerenciaVinculoLocal({
+    // Valida coerência conjunta (Edições Pendentes + Novo Vínculo) contra a carga de cadastro
+    const validacaoConjunta = avaliarCoerenciaConjuntaVinculosLocal({
       professor,
-      modo: aba === "editar" ? "editar" : "criar",
-      vinculoId:
-        aba === "editar" && vinculoEmEdicao
-          ? vinculoEmEdicao.id != null
-            ? vinculoEmEdicao.id
-            : 0
-          : null,
-      novoVinculo: {
-        turno: form.turno,
-        disciplina_id: Number(form.disciplina_id),
-        semestre: Number(form.semestre),
-        aulas: Number(form.aulas),
-      },
+      edicoesPorKey: edicoesEfetivasMap,
+      novoVinculo: temNovoVinculoCompleto
+        ? {
+            turno: formCriar.turno,
+            disciplina_id: Number(formCriar.disciplina_id),
+            semestre: Number(formCriar.semestre) || 0,
+            aulas: Number(formCriar.aulas) || 0,
+          }
+        : null,
+      focoKey: aba === "editar" && vinculoEmEdicao ? vinculoEmEdicao._uiKey : "__novo__",
     });
 
-    if (!avaliacao.ok) {
-      setConflitoCargaModal(avaliacao);
+    if (!validacaoConjunta.ok) {
+      setConflitoCargaModal(validacaoConjunta);
       return;
     }
 
-    await executarPersistenciaVinculo();
+    await executarPersistenciaConjunta();
+  };
+
+  const handleAjustarCadastroParaSomaAtual = async () => {
+    if (!onAjustarCargaCadastro || infoCargaSalva.cargaVinculadaSalva <= 0) return;
+    setAjustandoCadastro(true);
+    setErroApi("");
+    const res = await onAjustarCargaCadastro(infoCargaSalva.cargaVinculadaSalva);
+    setAjustandoCadastro(false);
+    if (res === true || res?.ok) {
+      setSalvouNestaSessao(true);
+      setAvisoSessao(
+        `Carga de cadastro ajustada para ${infoCargaSalva.cargaVinculadaSalva}h (100% coerente com os vínculos)!`
+      );
+    } else if (typeof res === "string") {
+      setErroApi(res);
+    }
   };
 
   if (!open) return null;
 
   const isModoEditar = aba === "editar";
+  const qtdEdicoesPendentes = listaEdicoesModificadas.length;
+  const operacaoConjuntaPronta = qtdEdicoesPendentes > 0 && temNovoVinculoCompleto;
   const exibirFormularioCampos =
     !isModoEditar || (vinculosExistentes.length > 0 && Boolean(vinculoEmEdicao));
+
+  const textoBotaoSubmit = enviando
+    ? "SALVANDO..."
+    : operacaoConjuntaPronta
+    ? `SALVAR EDIÇÃO + CRIAR VÍNCULO`
+    : !isModoEditar && qtdEdicoesPendentes > 0 && !temNovoVinculoParcial && !temNovoVinculoCompleto
+    ? `SALVAR ${qtdEdicoesPendentes} EDIÇÃO(ÕES)`
+    : isModoEditar && temNovoVinculoCompleto
+    ? "SALVAR E CRIAR VÍNCULO"
+    : isModoEditar
+    ? "SALVAR ALTERAÇÕES"
+    : "ADICIONAR VÍNCULO";
+
+  // Mostra painel de aulas ausentes após salvar na sessão (ou quando já existem vínculos salvos somando menos que o cadastro e sem rascunho pendente cobrindo)
+  const mostrarAlertaAulasAusentes =
+    infoCargaSalva.aulasAusentesSalvas > 0 &&
+    (salvouNestaSessao || vinculosExistentes.length > 0) &&
+    qtdEdicoesPendentes === 0 &&
+    !temNovoVinculoCompleto;
 
   return ReactDOM.createPortal(
     <div
@@ -719,7 +1065,9 @@ export default function VinculoForm({
         {/* Header dinâmico Clean */}
         <div
           className={`p-5 flex justify-between items-center text-white relative overflow-hidden flex-shrink-0 ${
-            isModoEditar
+            operacaoConjuntaPronta
+              ? "bg-gradient-to-r from-indigo-800 via-blue-700 to-emerald-700"
+              : isModoEditar
               ? "bg-gradient-to-r from-blue-800 to-indigo-600"
               : "bg-gradient-to-r from-emerald-800 to-emerald-600"
           }`}
@@ -734,15 +1082,21 @@ export default function VinculoForm({
               )}
             </div>
             <div>
-              <h2 className="text-lg font-bold tracking-tight flex items-center gap-2">
-                <span>{isModoEditar ? "Editar Vínculo" : "Novo Vínculo"}</span>
+              <h2 className="text-lg font-bold tracking-tight flex items-center gap-2 flex-wrap">
+                <span>
+                  {operacaoConjuntaPronta
+                    ? "Editar & Novo Vínculo"
+                    : isModoEditar
+                    ? "Editar Vínculo"
+                    : "Novo Vínculo"}
+                </span>
                 {anoLetivo && (
                   <span className="text-xs px-2 py-0.5 rounded-full bg-white/20 text-white font-extrabold">
                     {anoLetivo}
                   </span>
                 )}
               </h2>
-              <p className="text-white/90 text-xs truncate max-w-[260px]">
+              <p className="text-white/90 text-xs truncate max-w-[280px]">
                 {professor?.nome || "Professor"}
               </p>
             </div>
@@ -750,18 +1104,18 @@ export default function VinculoForm({
           <button
             type="button"
             onClick={onClose}
-            className="bg-white/10 hover:bg-white/20 p-2 rounded-full transition-all z-10"
+            className="bg-white/10 hover:bg-white/20 p-2 rounded-full transition-all z-10 cursor-pointer"
           >
             <XMarkIcon className="w-5 h-5 text-white" />
           </button>
         </div>
 
-        {/* Barra Clean de Duas Abas: Criar (Fallback) | Editar */}
+        {/* Barra Clean de Duas Abas: Criar | Editar (com indicadores de rascunho simultâneo) */}
         <div className="px-6 pt-4 pb-2 bg-white border-b border-gray-100 flex-shrink-0">
           <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200/80">
             <button
               type="button"
-              onClick={ativarAbaCriar}
+              onClick={() => ativarAbaCriar()}
               className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
                 !isModoEditar
                   ? "bg-white text-emerald-700 shadow-sm border border-emerald-200/80"
@@ -770,6 +1124,11 @@ export default function VinculoForm({
             >
               <PlusCircleIcon className="w-4 h-4" />
               <span>Criar</span>
+              {temNovoVinculoCompleto && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-extrabold">
+                  +{Number(formCriar.aulas) || 0}h
+                </span>
+              )}
             </button>
 
             <button
@@ -794,24 +1153,107 @@ export default function VinculoForm({
               >
                 {vinculosExistentes.length}
               </span>
+              {qtdEdicoesPendentes > 0 && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-extrabold">
+                  • {qtdEdicoesPendentes} editado{qtdEdicoesPendentes > 1 ? "s" : ""}
+                </span>
+              )}
             </button>
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-5 bg-gray-50/50 overflow-y-auto flex-1">
-          {/* Contexto da Aba EDITAR */}
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 bg-gray-50/50 overflow-y-auto flex-1">
+          {/* Confirmação de Salvamento na Sessão (Quando Carga Bate 100%) */}
+          {avisoSessao && infoCargaSalva.aulasAusentesSalvas === 0 && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-start gap-2.5 shadow-sm">
+              <CheckCircleIcon className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" />
+              <div className="flex-1 space-y-0.5">
+                <div className="font-extrabold text-emerald-900">
+                  Carga 100% distribuída ({infoCargaSalva.cargaVinculadaSalva}h /{" "}
+                  {infoCargaSalva.cargaCadastro}h)
+                </div>
+                <div className="text-emerald-800 font-medium">{avisoSessao}</div>
+              </div>
+            </div>
+          )}
+
+          {/* Feedback Inteligente de Aulas Ausentes (Soma dos Vínculos < Carga do Cadastro) */}
+          {mostrarAlertaAulasAusentes && (
+            <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-2.5 shadow-sm">
+              <div className="flex items-start gap-2">
+                <ExclamationTriangleIcon className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
+                <div className="flex-1">
+                  <div className="font-extrabold text-amber-900">
+                    {avisoSessao ? "Salvo — Atenção: " : "Atenção: "}
+                    {infoCargaSalva.aulasAusentesSalvas}{" "}
+                    {infoCargaSalva.aulasAusentesSalvas === 1
+                      ? "aula ausente de vínculo"
+                      : "aulas ausentes de vínculo"}
+                  </div>
+                  <p className="text-[11.5px] text-amber-800 mt-0.5 leading-snug">
+                    Os vínculos atuais somam{" "}
+                    <strong>{infoCargaSalva.cargaVinculadaSalva}h</strong> para uma carga cadastrada
+                    de <strong>{infoCargaSalva.cargaCadastro}h</strong> neste professor.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pl-6">
+                <button
+                  type="button"
+                  onClick={() => ativarAbaCriar(infoCargaSalva.aulasAusentesSalvas)}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[11px] shadow-sm transition cursor-pointer"
+                >
+                  + Criar vínculo com as {infoCargaSalva.aulasAusentesSalvas}h restantes
+                </button>
+
+                {onAjustarCargaCadastro && infoCargaSalva.cargaVinculadaSalva > 0 && (
+                  <button
+                    type="button"
+                    disabled={ajustandoCadastro}
+                    onClick={handleAjustarCadastroParaSomaAtual}
+                    className="px-3 py-1.5 rounded-lg bg-white hover:bg-amber-100/70 border border-amber-300 text-amber-900 font-bold text-[11px] transition cursor-pointer disabled:opacity-50"
+                  >
+                    {ajustandoCadastro
+                      ? "Ajustando..."
+                      : `Reduzir cadastro do professor p/ ${infoCargaSalva.cargaVinculadaSalva}h`}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Resumo compacto quando há Edição Pendente + Aba Criar aberta */}
+          {!isModoEditar && qtdEdicoesPendentes > 0 && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-indigo-50/90 border border-indigo-200 flex items-center justify-between gap-2 text-xs">
+              <span className="font-bold text-indigo-950">
+                ✏️ {qtdEdicoesPendentes} edição(ões) pronta(s) na aba Editar (total parcial:{" "}
+                <strong>{avaliacaoConjunta?.carga_apos_edicoes ?? 0}h</strong>)
+              </span>
+              <button
+                type="button"
+                onClick={() => setEdicoesPorKey({})}
+                className="text-[11px] font-extrabold text-indigo-700 hover:text-indigo-900 underline cursor-pointer"
+              >
+                Desfazer edição
+              </button>
+            </div>
+          )}
+
+          {/* Contexto da Aba EDITAR vazia */}
           {isModoEditar && vinculosExistentes.length === 0 && (
             <div className="p-5 rounded-2xl bg-white border border-slate-200 text-center space-y-3">
               <p className="text-sm font-bold text-slate-700">
                 Nenhum vínculo cadastrado para este docente em {anoLetivo || "vigência"}.
               </p>
               <p className="text-xs text-slate-500">
-                Utilize a aba <strong>Criar</strong> para adicionar o primeiro vínculo de turno e disciplina.
+                Utilize a aba <strong>Criar</strong> para adicionar o primeiro vínculo de turno e
+                disciplina.
               </p>
               <button
                 type="button"
-                onClick={ativarAbaCriar}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-all"
+                onClick={() => ativarAbaCriar()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-all cursor-pointer"
               >
                 <PlusCircleIcon className="w-4 h-4" />
                 Ir para Criar Vínculo
@@ -819,7 +1261,7 @@ export default function VinculoForm({
             </div>
           )}
 
-          {/* Caso 1 único vínculo: badge informativo limpo confirmando o vínculo carregado */}
+          {/* Caso 1 único vínculo na Aba Editar */}
           {isModoEditar && vinculosExistentes.length === 1 && vinculoEmEdicao && (
             <div className="px-3.5 py-2.5 rounded-xl bg-blue-50/80 border border-blue-200 flex items-center justify-between gap-2 flex-wrap">
               <span className="text-xs font-bold text-blue-900">Vínculo carregado:</span>
@@ -842,12 +1284,17 @@ export default function VinculoForm({
                 <span className="text-xs font-extrabold text-blue-800">
                   {(vinculoEmEdicao.disciplina_nome || "—").toUpperCase()} ·{" "}
                   {Number(vinculoEmEdicao.aulas) || 0}h
+                  {edicoesEfetivasMap[vinculoEmEdicao._uiKey] && (
+                    <span className="text-amber-700 ml-1">
+                      → {Number(edicoesEfetivasMap[vinculoEmEdicao._uiKey].aulas) || 0}h
+                    </span>
+                  )}
                 </span>
               </div>
             </div>
           )}
 
-          {/* Caso 2+ vínculos: solicitação orientada por badges (1 badge para cada vínculo) */}
+          {/* Caso 2+ vínculos na Aba Editar: 1 badge para cada vínculo */}
           {isModoEditar && vinculosExistentes.length >= 2 && (
             <div className="p-3.5 rounded-2xl bg-white border border-blue-100 shadow-sm space-y-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -861,7 +1308,9 @@ export default function VinculoForm({
               <div className="flex flex-wrap gap-2">
                 {vinculosExistentes.map((v) => {
                   const ativo = v._uiKey === vinculoSelecionadoKey;
-                  const tNorm = norm(v.turno);
+                  const edPend = edicoesEfetivasMap[v._uiKey];
+                  const tNorm = norm(edPend?.turno || v.turno);
+                  const aulasBadge = edPend ? Number(edPend.aulas) || 0 : Number(v.aulas) || 0;
                   return (
                     <button
                       key={v._uiKey}
@@ -870,6 +1319,8 @@ export default function VinculoForm({
                       className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-left transition-all cursor-pointer ${
                         ativo
                           ? "bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-500/20 ring-2 ring-blue-200"
+                          : edPend
+                          ? "bg-amber-50 hover:bg-amber-100/70 text-slate-800 border-amber-300"
                           : "bg-slate-50 hover:bg-blue-50/70 text-slate-700 border-slate-200 hover:border-blue-300"
                       }`}
                     >
@@ -886,10 +1337,10 @@ export default function VinculoForm({
                         className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded border uppercase ${
                           ativo
                             ? "bg-white/20 text-white border-white/30"
-                            : corSemestreCurto(v.semestre)
+                            : corSemestreCurto(edPend ? edPend.semestre : v.semestre)
                         }`}
                       >
-                        {labelSemestreCurto(v.semestre)}
+                        {labelSemestreCurto(edPend ? edPend.semestre : v.semestre)}
                       </span>
                       <span
                         className={`text-xs font-bold truncate max-w-[155px] ${
@@ -900,10 +1351,10 @@ export default function VinculoForm({
                       </span>
                       <span
                         className={`text-[11px] font-extrabold ${
-                          ativo ? "text-blue-100" : "text-blue-600"
+                          ativo ? "text-blue-100" : edPend ? "text-amber-800" : "text-blue-600"
                         }`}
                       >
-                        · {Number(v.aulas) || 0}h
+                        · {aulasBadge}h{edPend ? "*" : ""}
                       </span>
                       {ativo && <CheckIcon className="w-3.5 h-3.5 text-white flex-shrink-0" />}
                     </button>
@@ -924,7 +1375,7 @@ export default function VinculoForm({
             </div>
           )}
 
-          {/* Campos do Formulário (exibidos na aba Criar ou assim que o vínculo alvo estiver selecionado na aba Editar) */}
+          {/* Campos do Formulário */}
           {exibirFormularioCampos && (
             <>
               {/* Turno */}
@@ -936,8 +1387,8 @@ export default function VinculoForm({
                   Turno
                 </label>
                 <select
-                  value={form.turno}
-                  onChange={(e) => setForm((p) => ({ ...p, turno: e.target.value }))}
+                  value={formAtivo.turno}
+                  onChange={(e) => atualizarCampoAtivo({ turno: e.target.value })}
                   className={`w-full h-11 border border-gray-200 rounded-xl bg-white shadow-sm focus:ring-2 focus:outline-none px-3 font-medium text-gray-700 ${
                     isModoEditar ? "focus:ring-blue-500" : "focus:ring-emerald-500"
                   }`}
@@ -960,8 +1411,10 @@ export default function VinculoForm({
                   🗓️ Regime / Semestre do Vínculo
                 </label>
                 <select
-                  value={form.semestre}
-                  onChange={(e) => setForm((p) => ({ ...p, semestre: Number(e.target.value) }))}
+                  value={formAtivo.semestre}
+                  onChange={(e) =>
+                    atualizarCampoAtivo({ semestre: Number(e.target.value) })
+                  }
                   className={`w-full h-11 border border-gray-200 rounded-xl bg-white shadow-sm focus:ring-2 focus:outline-none px-3 font-medium text-gray-700 ${
                     isModoEditar ? "focus:ring-blue-500" : "focus:ring-emerald-500"
                   }`}
@@ -983,7 +1436,7 @@ export default function VinculoForm({
                 <button
                   type="button"
                   onClick={() => setDiscModalOpen(true)}
-                  className={`w-full h-11 border rounded-xl bg-white shadow-sm px-3 flex items-center gap-2 transition-all outline-none focus:ring-2 group ${
+                  className={`w-full h-11 border rounded-xl bg-white shadow-sm px-3 flex items-center gap-2 transition-all outline-none focus:ring-2 group cursor-pointer ${
                     isModoEditar
                       ? "focus:ring-blue-500 hover:border-blue-400"
                       : "focus:ring-emerald-500 hover:border-emerald-400"
@@ -1020,19 +1473,19 @@ export default function VinculoForm({
                     />{" "}
                     Carga horária semanal (aulas)
                   </label>
-                  {infoCargaCadastro.efetiva > 0 && (
+                  {infoCargaSalva.cargaCadastro > 0 && (
                     <span
                       className={`text-[11px] font-extrabold px-2 py-0.5 rounded-full border ${
-                        avaliacaoCargaAtual && !avaliacaoCargaAtual.ok
+                        avaliacaoConjunta && !avaliacaoConjunta.ok
                           ? "bg-amber-50 text-amber-800 border-amber-300"
                           : "bg-slate-100 text-slate-600 border-slate-200"
                       }`}
                     >
-                      Cadastro do professor: {infoCargaCadastro.efetiva}h
-                      {avaliacaoCargaAtual &&
-                      avaliacaoCargaAtual.carga_antes > 0 &&
-                      aba === "criar"
-                        ? ` · Livre: ${avaliacaoCargaAtual.max_aulas_este_vinculo}h`
+                      Cadastro do professor: {infoCargaSalva.cargaCadastro}h
+                      {avaliacaoConjunta && !isModoEditar
+                        ? ` · Livre: ${avaliacaoConjunta.livre_apos_edicoes}h`
+                        : avaliacaoConjunta && isModoEditar
+                        ? ` · Soma projetada: ${avaliacaoConjunta.nova_carga_vinculos}h`
                         : ""}
                     </span>
                   )}
@@ -1041,10 +1494,12 @@ export default function VinculoForm({
                   min={0}
                   max={45}
                   fallback={0}
-                  value={form.aulas}
-                  onChangeValue={(num) => setForm((p) => ({ ...p, aulas: num }))}
+                  value={formAtivo.aulas}
+                  onChangeValue={(num) =>
+                    atualizarCampoAtivo({ aulas: num }, { tocouAulas: true })
+                  }
                   className={`w-full px-3 border outline-none h-11 rounded-xl shadow-sm focus:ring-2 font-bold text-center bg-white ${
-                    avaliacaoCargaAtual && !avaliacaoCargaAtual.ok
+                    avaliacaoConjunta && !avaliacaoConjunta.ok
                       ? "border-amber-400 text-amber-800 focus:ring-amber-500"
                       : isModoEditar
                       ? "border-gray-200 focus:ring-blue-500 text-blue-700"
@@ -1054,6 +1509,27 @@ export default function VinculoForm({
                 {erros.aulas && (
                   <p className="text-red-500 text-xs mt-1 ml-1 italic">{erros.aulas}</p>
                 )}
+
+                {/* Atalho orientado na aba Editar: ao reduzir um vínculo e sobrar saldo livre, convida a criar o próximo na mesma janela */}
+                {isModoEditar &&
+                  avaliacaoConjunta &&
+                  avaliacaoConjunta.ok &&
+                  avaliacaoConjunta.aulas_ausentes > 0 &&
+                  !temNovoVinculoCompleto && (
+                    <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-50/80 border border-emerald-200 text-xs">
+                      <span className="text-emerald-900 font-semibold">
+                        💡 Sobram <strong>{avaliacaoConjunta.aulas_ausentes}h</strong> livres do
+                        cadastro ({infoCargaSalva.cargaCadastro}h).
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => ativarAbaCriar(avaliacaoConjunta.aulas_ausentes)}
+                        className="font-extrabold text-emerald-700 hover:text-emerald-900 underline whitespace-nowrap cursor-pointer"
+                      >
+                        + Preencher novo vínculo ({avaliacaoConjunta.aulas_ausentes}h) →
+                      </button>
+                    </div>
+                  )}
 
                 {agrupamentoExistenteInfo && (
                   <div className="p-3 rounded-xl bg-purple-50 border border-purple-200 text-xs text-purple-950 space-y-1">
@@ -1070,11 +1546,11 @@ export default function VinculoForm({
                       (regulares + {agrupamentoExistenteInfo.horasAgr}h do agrupamento).
                     </p>
                     <div className="text-[11px] font-bold text-indigo-900 bg-white/80 px-2.5 py-1 rounded-lg border border-purple-200">
-                      Divisão com {Number(form.aulas) || 0}h:{" "}
+                      Divisão com {Number(formAtivo.aulas) || 0}h:{" "}
                       <span className="text-emerald-700">
                         {Math.max(
                           0,
-                          (Number(form.aulas) || 0) - agrupamentoExistenteInfo.horasAgr
+                          (Number(formAtivo.aulas) || 0) - agrupamentoExistenteInfo.horasAgr
                         )}
                         h p/ turmas regulares
                       </span>{" "}
@@ -1084,7 +1560,7 @@ export default function VinculoForm({
                       </span>{" "}
                       ={" "}
                       <strong>
-                        {Math.max(Number(form.aulas) || 0, agrupamentoExistenteInfo.horasAgr)}h
+                        {Math.max(Number(formAtivo.aulas) || 0, agrupamentoExistenteInfo.horasAgr)}h
                         totais
                       </strong>
                     </div>
@@ -1095,29 +1571,34 @@ export default function VinculoForm({
           )}
 
           {/* Rodapé */}
-          <div className="pt-4 border-t border-gray-200 flex gap-3 justify-end">
+          <div className="pt-4 border-t border-gray-200 flex gap-3 justify-end flex-wrap">
             <button
               type="button"
               onClick={onClose}
-              className="px-6 py-2.5 rounded-xl border border-gray-200 bg-white text-gray-600 font-bold hover:bg-gray-50 transition-all text-sm"
+              className={`px-6 py-2.5 rounded-xl border font-bold transition-all text-sm cursor-pointer ${
+                salvouNestaSessao
+                  ? "border-slate-300 bg-slate-800 hover:bg-slate-900 text-white"
+                  : "border-gray-200 bg-white text-gray-600 hover:bg-gray-50"
+              }`}
             >
-              CANCELAR
+              {salvouNestaSessao ? "CONCLUIR" : "CANCELAR"}
             </button>
             {(!isModoEditar || vinculosExistentes.length > 0) && (
               <button
                 type="submit"
-                disabled={enviando || (isModoEditar && !vinculoEmEdicao)}
-                className={`px-7 py-2.5 rounded-xl text-white font-bold shadow-lg transition-all hover:-translate-y-0.5 disabled:opacity-45 disabled:hover:translate-y-0 text-sm ${
-                  isModoEditar
+                disabled={
+                  enviando ||
+                  (isModoEditar && !vinculoEmEdicao && qtdEdicoesPendentes === 0 && !temNovoVinculoCompleto)
+                }
+                className={`px-6 py-2.5 rounded-xl text-white font-bold shadow-lg transition-all hover:-translate-y-0.5 disabled:opacity-45 disabled:hover:translate-y-0 text-sm cursor-pointer ${
+                  operacaoConjuntaPronta
+                    ? "bg-gradient-to-r from-indigo-600 to-emerald-600 hover:from-indigo-700 hover:to-emerald-700 shadow-indigo-500/30"
+                    : isModoEditar
                     ? "bg-blue-600 hover:bg-blue-700 shadow-blue-500/30"
                     : "bg-emerald-600 hover:bg-emerald-700 shadow-emerald-500/30"
                 }`}
               >
-                {enviando
-                  ? "SALVANDO..."
-                  : isModoEditar
-                  ? "SALVAR ALTERAÇÕES"
-                  : "ADICIONAR VÍNCULO"}
+                {textoBotaoSubmit}
               </button>
             )}
           </div>
@@ -1127,8 +1608,8 @@ export default function VinculoForm({
       <DisciplinaModal
         open={discModalOpen}
         disciplinas={disciplinas}
-        selectedId={form.disciplina_id}
-        onSelect={(d) => setForm((p) => ({ ...p, disciplina_id: d.id }))}
+        selectedId={formAtivo.disciplina_id}
+        onSelect={(d) => atualizarCampoAtivo({ disciplina_id: d.id })}
         onClose={() => setDiscModalOpen(false)}
       />
 
@@ -1137,15 +1618,16 @@ export default function VinculoForm({
         conflito={conflitoCargaModal}
         professorNome={professor?.nome}
         anoLetivo={anoLetivo}
-        aulasDigitadas={Number(form.aulas) || 0}
+        aulasDigitadas={Number(formAtivo.aulas) || 0}
+        temOperacaoConjunta={operacaoConjuntaPronta || qtdEdicoesPendentes > 0}
         enviando={enviando}
         onVoltarEditarVinculo={() => setConflitoCargaModal(null)}
         onAjustarVinculoAutomatico={async (novoValorVinculo) => {
-          setForm((p) => ({ ...p, aulas: novoValorVinculo }));
-          await executarPersistenciaVinculo({ aulasOverride: novoValorVinculo });
+          atualizarCampoAtivo({ aulas: novoValorVinculo }, { tocouAulas: true });
+          await executarPersistenciaConjunta({ aulasFocoOverride: novoValorVinculo });
         }}
         onAtualizarCadastroESalvar={async (novaCargaCad) => {
-          await executarPersistenciaVinculo({
+          await executarPersistenciaConjunta({
             atualizarCargaCadastro: true,
             novaCargaCadastro: novaCargaCad,
           });

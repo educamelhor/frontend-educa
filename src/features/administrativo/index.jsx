@@ -79,6 +79,9 @@ export default function AdministrativoModule() {
     pontoDiario,
     mensagensEmLote,
     statsPorServidor,
+    resumoConformidadeLegal,
+    perfilInstitucional,
+    ehPublicaSeedf,
     loading,
     biometriaAtiva,
     alternarBiometria,
@@ -210,7 +213,9 @@ export default function AdministrativoModule() {
                 Módulo Administrativo
               </h1>
               <p className="text-xs sm:text-sm text-blue-100/90 mt-0.5 max-w-2xl">
-                Controle unificado de frequência, abonos anuais, atestados médicos, ausências e negociações internas de professores, direção, servidores e terceirizados.
+                {ehPublicaSeedf
+                  ? "Controle unificado de frequência, conformidade legal (Art. 59-A ECA e Lei Lucas), abonos anuais, atestados médicos, ausências e negociações internas."
+                  : "Controle unificado de colaboradores, conformidade legal (Art. 59-A ECA e Lei Lucas), frequência/ponto CLT, atestados médicos, férias e banco de horas."}
               </p>
             </div>
           </div>
@@ -285,7 +290,13 @@ export default function AdministrativoModule() {
                       isAtiva ? "text-slate-500" : "text-blue-200/85"
                     }`}
                   >
-                    {tab.sublabel}
+                    {tab.id === "relatorios"
+                      ? ehPublicaSeedf
+                        ? "Folha de Ponto Oficial SEEDF"
+                        : "Folha Individual de Ponto (CLT)"
+                      : tab.id === "ocorrencias" && !ehPublicaSeedf
+                      ? "Atestados, Férias, Dispensas & Banco de Horas"
+                      : tab.sublabel}
                   </div>
                 </div>
               </button>
@@ -300,6 +311,9 @@ export default function AdministrativoModule() {
           servidores={servidores}
           ocorrencias={ocorrencias}
           statsPorServidor={statsPorServidor}
+          resumoConformidadeLegal={resumoConformidadeLegal}
+          perfilInstitucional={perfilInstitucional}
+          ehPublicaSeedf={ehPublicaSeedf}
           loading={loading}
           onSalvarServidor={salvarServidor}
           onAlternarStatus={alternarStatusServidor}
@@ -332,6 +346,7 @@ export default function AdministrativoModule() {
           ocorrencias={ocorrencias}
           mensagensEmLote={mensagensEmLote}
           statsPorServidor={statsPorServidor}
+          ehPublicaSeedf={ehPublicaSeedf}
           onAbrirModalNovo={abrirModalNovaOcorrencia}
           onAbrirModalEditar={abrirModalEditarOcorrencia}
           onAbrirModalEditarLote={abrirModalEditarLote}
@@ -350,6 +365,8 @@ export default function AdministrativoModule() {
           ocorrencias={ocorrencias}
           pontoDiario={pontoDiario}
           statsPorServidor={statsPorServidor}
+          perfilInstitucional={perfilInstitucional}
+          ehPublicaSeedf={ehPublicaSeedf}
           onAbrirModalOcorrencia={abrirModalNovaOcorrencia}
           onAbrirModalEditarOcorrencia={abrirModalEditarOcorrencia}
           onSalvarServidor={salvarServidor}
@@ -366,6 +383,7 @@ export default function AdministrativoModule() {
         onSave={handleSalvarOcorrencia}
         servidores={servidores}
         statsPorServidor={statsPorServidor}
+        ehPublicaSeedf={ehPublicaSeedf}
         registroEdicao={occEdicao}
         loteEdicao={loteEdicao}
         servidorPreSelecionado={srvPreSel}
@@ -439,7 +457,10 @@ export default function AdministrativoModule() {
                   <span>
                     <strong>Fluxo Atual Ativo:</strong> Utilize normalmente as abas{" "}
                     <strong>CADASTRO</strong>, <strong>LANÇAMENTOS</strong> e{" "}
-                    <strong>IMPRIMIR / PDF</strong> para gerenciar os servidores, registrar ocorrências e emitir as Folhas de Frequência oficiais da SEEDF.
+                    <strong>IMPRIMIR / PDF</strong> para gerenciar os colaboradores, registrar ocorrências e emitir as{" "}
+                    {ehPublicaSeedf
+                      ? "Folhas de Frequência oficiais da SEEDF."
+                      : "Folhas Individuais de Ponto da instituição."}
                   </span>
                 </div>
               </div>

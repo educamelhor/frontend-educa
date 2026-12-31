@@ -43,6 +43,8 @@ import {
   limparCPF,
   formatarRotuloServidorSelect,
   formatarResumoJornadaCurto,
+  resolverEhPublicaSeedfAdmin,
+  getVinculoLabelMultiRede,
 } from "./useAdministrativoData";
 import FolhaPontoOficialSEEDF from "./FolhaPontoOficialSEEDF";
 import api from "../../services/api";
@@ -99,10 +101,19 @@ export default function RelatoriosTab({
   ocorrencias = [],
   pontoDiario = {},
   statsPorServidor = {},
+  perfilInstitucional = null,
+  ehPublicaSeedf = null,
   onAbrirModalOcorrencia,
   onAbrirModalEditarOcorrencia,
   onSalvarServidor,
 }) {
+  const isSeedf = useMemo(
+    () =>
+      typeof ehPublicaSeedf === "boolean"
+        ? ehPublicaSeedf
+        : resolverEhPublicaSeedfAdmin(perfilInstitucional),
+    [ehPublicaSeedf, perfilInstitucional]
+  );
   const [modoRelatorio, setModoRelatorio] = useState("espelho"); // "espelho" | "matriz"
   const [busca, setBusca] = useState("");
   const [filtroCategoria, setFiltroCategoria] = useState("todos");
@@ -367,8 +378,11 @@ export default function RelatoriosTab({
     }
 
     const conteudoHTML = folhaPrintRef.current.innerHTML;
-    const tituloDoc = `Folha_Frequencia_SEEDF_${String(
-      servidorEspelho.nome || "Servidor"
+    const prefixoArq = isSeedf
+      ? "Folha_Frequencia_SEEDF"
+      : "Folha_Ponto_Institucional";
+    const tituloDoc = `${prefixoArq}_${String(
+      servidorEspelho.nome || "Colaborador"
     )
       .replace(/\s+/g, "_")
       .toUpperCase()}_${mesReferencia}`;
@@ -588,7 +602,9 @@ export default function RelatoriosTab({
             }`}
           >
             <DocumentTextIcon className="h-4 w-4" />
-            Espelho Individual / Folha de Ponto SEEDF
+            {isSeedf
+              ? "Espelho Individual / Folha de Ponto SEEDF"
+              : "Espelho Individual / Folha de Ponto (CLT)"}
           </button>
 
           <button
@@ -601,7 +617,9 @@ export default function RelatoriosTab({
             }`}
           >
             <ChartBarIcon className="h-4 w-4" />
-            Matriz Geral de Saldo de Abonos & Assiduidade
+            {isSeedf
+              ? "Matriz Geral de Saldo de Abonos & Assiduidade"
+              : "Matriz Geral de Assiduidade & Conformidade"}
           </button>
         </div>
 
@@ -681,7 +699,7 @@ export default function RelatoriosTab({
                   >
                     {servidoresAtivos.map((s) => (
                       <option key={s.id} value={s.id}>
-                        {formatarRotuloServidorSelect(s)}
+                        {formatarRotuloServidorSelect(s, isSeedf)}
                       </option>
                     ))}
                   </select>
@@ -709,29 +727,37 @@ export default function RelatoriosTab({
                 />
               </div>
 
-              {/* Seletor de Modelo Oficial SEEDF */}
+              {/* Seletor de Modelo (SEEDF SIGEP vs Institucional White-Label CLT) */}
               <div className="lg:col-span-4 p-2 rounded-xl bg-emerald-50/75 border border-emerald-300/90">
                 <label className="block text-xs font-bold uppercase text-emerald-950 mb-1">
-                  Modelo Oficial SEEDF (SIGEP)
+                  {isSeedf
+                    ? "Modelo Oficial SEEDF (SIGEP)"
+                    : "Modelo Documental de Frequência"}
                 </label>
-                <select
-                  value={modeloForcado}
-                  onChange={(e) => setModeloForcado(e.target.value)}
-                  className="w-full rounded-xl border border-emerald-400 px-3 py-2 text-xs sm:text-sm font-bold text-slate-900 bg-emerald-50/90 focus:border-emerald-500 outline-none"
-                >
-                  <option value="auto">
-                    ✨ Automático pelo Vínculo ({isTemporarioAtivo ? "Contrato Temporário" : "Servidor Efetivo"})
-                  </option>
-                  <option value="efetivo">
-                    🏛️ Efetivo — Com Função (EmitirFolha.pdf)
-                  </option>
-                  <option value="efetivo_sem_funcao">
-                    📘 Efetivo — Sem Função (EmitirFolha_sem_função.pdf)
-                  </option>
-                  <option value="temporario">
-                    📄 Contrato Temporário (EmitirFolha_contrato.pdf)
-                  </option>
-                </select>
+                {isSeedf ? (
+                  <select
+                    value={modeloForcado}
+                    onChange={(e) => setModeloForcado(e.target.value)}
+                    className="w-full rounded-xl border border-emerald-400 px-3 py-2 text-xs sm:text-sm font-bold text-slate-900 bg-emerald-50/90 focus:border-emerald-500 outline-none"
+                  >
+                    <option value="auto">
+                      ✨ Automático pelo Vínculo ({isTemporarioAtivo ? "Contrato Temporário" : "Servidor Efetivo"})
+                    </option>
+                    <option value="efetivo">
+                      🏛️ Efetivo — Com Função (EmitirFolha.pdf)
+                    </option>
+                    <option value="efetivo_sem_funcao">
+                      📘 Efetivo — Sem Função (EmitirFolha_sem_função.pdf)
+                    </option>
+                    <option value="temporario">
+                      📄 Contrato Temporário (EmitirFolha_contrato.pdf)
+                    </option>
+                  </select>
+                ) : (
+                  <div className="w-full rounded-xl border border-emerald-400 px-3 py-2 text-xs sm:text-sm font-bold text-emerald-950 bg-emerald-50/90">
+                    🏢 Folha Individual Institucional (CLT — Art. 74, § 2º)
+                  </div>
+                )}
               </div>
             </div>
 
@@ -785,7 +811,9 @@ export default function RelatoriosTab({
                   }`}
                 >
                   <CheckBadgeIcon className="h-4 w-4" />
-                  {isTemporarioAtivo
+                  {!isSeedf
+                    ? "Modelo Ativo: FOLHA INDIVIDUAL INSTITUCIONAL (2 Páginas A4)"
+                    : isTemporarioAtivo
                     ? "Modelo Ativo: CONTRATO TEMPORÁRIO (2 Páginas A4)"
                     : "Modelo Ativo: SERVIDOR EFETIVO SEEDF (2 Páginas A4)"}
                 </span>
@@ -807,9 +835,11 @@ export default function RelatoriosTab({
                       : 31;
                   return (
                     <>
-                      <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold">
-                        Abonos Art. 151 no Ano: {st.abonosUsados}/{LIMITE_ABONOS_ANUAL}
-                      </span>
+                      {isSeedf && (
+                        <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold">
+                          Abonos Art. 151 no Ano: {st.abonosUsados}/{LIMITE_ABONOS_ANUAL}
+                        </span>
+                      )}
                       <span className="text-xs text-slate-500 hidden sm:inline">
                         💡 Dica: Clique em qualquer dia (01 a {ultimoDiaRef}) na folha abaixo para lançar ou editar uma ocorrência diretamente naquele dia.
                       </span>
@@ -850,8 +880,8 @@ export default function RelatoriosTab({
               </div>
             </div>
 
-            {/* ── PASSO 26: BARRA RÁPIDA DE CPIP (COORDENAÇÃO PEDAGÓGICA INDIVIDUAL) PARA PROFESSORES ── */}
-            {isServidorElegivelCPIP(servidorEspelho) && (() => {
+            {/* ── PASSO 26: BARRA RÁPIDA DE CPIP (EXCLUSIVA DE PUBLICA_SEEDF) ── */}
+            {isSeedf && isServidorElegivelCPIP(servidorEspelho) && (() => {
               const diasSelecionados = Array.isArray(servidorEspelho.cpip_dias)
                 ? servidorEspelho.cpip_dias.map(Number).filter((d) => d >= 1 && d <= 5)
                 : [];
@@ -1072,18 +1102,22 @@ export default function RelatoriosTab({
               <div className="p-4 rounded-xl bg-emerald-50/80 border-2 border-emerald-300 space-y-3 animate-fadeIn">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <div className="text-xs font-extrabold uppercase tracking-wider text-emerald-950 flex items-center gap-1.5">
-                    <span>🖨️ Configuração Direta dos Campos Oficiais da Folha de Frequência SEEDF</span>
+                    <span>
+                      {isSeedf
+                        ? "🖨️ Configuração Direta dos Campos Oficiais da Folha de Frequência SEEDF"
+                        : "🖨️ Configuração Institucional do Cabeçalho da Folha de Ponto"}
+                    </span>
                   </div>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-emerald-200/90 text-emerald-950 border border-emerald-400">
                     Todos os campos abaixo refletem em tempo real na Folha de Ponto
                   </span>
                 </div>
 
-                {/* Controle Rápido do Logo / Brasão do Cabeçalho (PASSO 23 — Item 5) */}
+                {/* Controle Rápido do Logo / Brasão do Cabeçalho (Isolamento White-Label p/ escolas particulares) */}
                 <div className="p-2.5 rounded-lg bg-white/75 border border-emerald-300 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[11px] font-extrabold uppercase text-emerald-950">
-                      🖨️ Brasão / Logo do Cabeçalho:
+                      🖨️ Logo do Cabeçalho:
                     </span>
                     <div className="inline-flex rounded-lg border border-emerald-400 bg-white p-0.5">
                       <button
@@ -1091,17 +1125,20 @@ export default function RelatoriosTab({
                         onClick={() =>
                           setDadosUnidade((p) => ({
                             ...p,
-                            modoLogoCabecalho: "brasao_gdf",
+                            modoLogoCabecalho: isSeedf
+                              ? "brasao_gdf"
+                              : "logo_escola",
                           }))
                         }
                         className={`px-2 py-1 rounded-md text-[10px] font-bold transition ${
-                          (dadosUnidade.modoLogoCabecalho || "brasao_gdf") ===
-                          "brasao_gdf"
+                          (dadosUnidade.modoLogoCabecalho ||
+                            (isSeedf ? "brasao_gdf" : "logo_escola")) ===
+                          (isSeedf ? "brasao_gdf" : "logo_escola")
                             ? "bg-emerald-700 text-white shadow-sm"
                             : "text-slate-700 hover:bg-emerald-50"
                         }`}
                       >
-                        🏛️ Brasão GDF
+                        {isSeedf ? "🏛️ Brasão GDF" : "🏫 Logo da Escola"}
                       </button>
                       <button
                         type="button"
@@ -1556,6 +1593,8 @@ export default function RelatoriosTab({
                 pontoDiario={pontoDiario}
                 modeloForcado={modeloForcado}
                 dadosUnidade={dadosUnidade}
+                ehPublicaSeedf={isSeedf}
+                perfilInstitucional={perfilInstitucional}
                 preencherHorariosPonto={preencherHorariosPonto}
                 observacaoManual={observacaoManual}
                 onClicarDia={handleClicarDiaFolha}
@@ -1602,13 +1641,22 @@ export default function RelatoriosTab({
                 <tr className="border-b border-slate-200 text-[11px] font-extrabold uppercase tracking-wider text-slate-500 bg-slate-50">
                   <th className="py-3.5 px-4">Servidor / Cargo</th>
                   <th className="py-3.5 px-4">Vínculo & Acesso</th>
-                  <th className="py-3.5 px-4">Cota Anual de Abonos (5/Ano)</th>
-                  <th className="py-3.5 px-4 text-center">Saldo Disponível</th>
+                  {isSeedf ? (
+                    <>
+                      <th className="py-3.5 px-4">Cota Anual de Abonos (5/Ano)</th>
+                      <th className="py-3.5 px-4 text-center">Saldo Disponível</th>
+                    </>
+                  ) : (
+                    <>
+                      <th className="py-3.5 px-4">Certidão Art. 59-A ECA</th>
+                      <th className="py-3.5 px-4 text-center">Lei Lucas (1ºs Socorros)</th>
+                    </>
+                  )}
                   <th className="py-3.5 px-4 text-center">Dias de Atestado</th>
                   <th className="py-3.5 px-4 text-center">Ausências</th>
                   <th className="py-3.5 px-4 text-center">Acordos Pendentes</th>
                   <th className="py-3.5 px-4 text-right print:hidden">
-                    Folha SEEDF
+                    {isSeedf ? "Folha SEEDF" : "Folha de Ponto"}
                   </th>
                 </tr>
               </thead>
@@ -1633,50 +1681,83 @@ export default function RelatoriosTab({
                       </td>
 
                       <td className="py-3 px-4">
-                        <div className="text-xs font-semibold text-slate-700 capitalize">
-                          {srv.vinculo} ({srv.carga_horaria})
+                        <div className="text-xs font-semibold text-slate-700">
+                          {getVinculoLabelMultiRede(srv.vinculo, isSeedf)} ({srv.carga_horaria})
                         </div>
                         <div className="text-[10px] text-slate-400">
                           {srv.acesso_sistema ? "Com Acesso" : "Registro Interno"}
                         </div>
                       </td>
 
-                      <td className="py-3 px-4">
-                        <div className="flex items-center gap-1.5">
-                          {[1, 2, 3, 4, 5].map((num) => {
-                            const usado = num <= st.abonosUsados;
-                            return (
-                              <span
-                                key={num}
-                                className={`h-6 w-6 rounded-lg text-[11px] font-extrabold flex items-center justify-center border ${
-                                  usado
-                                    ? "bg-amber-500 text-white border-amber-600"
-                                    : "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                }`}
-                                title={
-                                  usado
-                                    ? `${num}º Abono já utilizado`
-                                    : `${num}º Abono disponível`
-                                }
-                              >
-                                {num}
-                              </span>
-                            );
-                          })}
-                        </div>
-                      </td>
+                      {isSeedf ? (
+                        <>
+                          <td className="py-3 px-4">
+                            <div className="flex items-center gap-1.5">
+                              {[1, 2, 3, 4, 5].map((num) => {
+                                const usado = num <= st.abonosUsados;
+                                return (
+                                  <span
+                                    key={num}
+                                    className={`h-6 w-6 rounded-lg text-[11px] font-extrabold flex items-center justify-center border ${
+                                      usado
+                                        ? "bg-amber-500 text-white border-amber-600"
+                                        : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                    }`}
+                                    title={
+                                      usado
+                                        ? `${num}º Abono já utilizado`
+                                        : `${num}º Abono disponível`
+                                    }
+                                  >
+                                    {num}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          </td>
 
-                      <td className="py-3 px-4 text-center">
-                        <span
-                          className={`px-2.5 py-1 rounded-full text-xs font-extrabold ${
-                            st.abonosRestantes === 0
-                              ? "bg-red-100 text-red-700"
-                              : "bg-emerald-100 text-emerald-800"
-                          }`}
-                        >
-                          {st.abonosRestantes} restante(s)
-                        </span>
-                      </td>
+                          <td className="py-3 px-4 text-center">
+                            <span
+                              className={`px-2.5 py-1 rounded-full text-xs font-extrabold ${
+                                st.abonosRestantes === 0
+                                  ? "bg-red-100 text-red-700"
+                                  : "bg-emerald-100 text-emerald-800"
+                              }`}
+                            >
+                              {st.abonosRestantes} restante(s)
+                            </span>
+                          </td>
+                        </>
+                      ) : (
+                        <>
+                          <td className="py-3 px-4">
+                            <span
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold border ${
+                                srv.status_certidao === "REGULAR"
+                                  ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                  : srv.status_certidao === "VENCIDA"
+                                  ? "bg-red-50 text-red-700 border-red-200"
+                                  : "bg-amber-50 text-amber-800 border-amber-200"
+                              }`}
+                            >
+                              {srv.status_certidao || "PENDENTE"}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            <span
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold ${
+                                srv.capacitado_primeiros_socorros
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-slate-100 text-slate-600"
+                              }`}
+                            >
+                              {srv.capacitado_primeiros_socorros
+                                ? "Capacitado"
+                                : "Pendente"}
+                            </span>
+                          </td>
+                        </>
+                      )}
 
                       <td className="py-3 px-4 text-center font-bold text-blue-700 text-xs">
                         {st.diasAtestado > 0 ? `${st.diasAtestado} dia(s)` : "0"}
@@ -1935,7 +2016,11 @@ export default function RelatoriosTab({
                               : "bg-emerald-50 text-emerald-800 border-emerald-200"
                           }`}
                         >
-                          {isTemp ? "TEMPORÁRIO" : "EFETIVO"}
+                          {!isSeedf
+                            ? getVinculoLabelMultiRede(srv.vinculo, false).toUpperCase()
+                            : isTemp
+                            ? "TEMPORÁRIO"
+                            : "EFETIVO"}
                         </span>
                       </div>
                     </label>
@@ -2026,6 +2111,8 @@ export default function RelatoriosTab({
               pontoDiario={pontoDiario}
               modeloForcado={modeloForcado}
               dadosUnidade={dadosUnidade}
+              ehPublicaSeedf={isSeedf}
+              perfilInstitucional={perfilInstitucional}
               preencherHorariosPonto={preencherHorariosPonto}
               observacaoManual={observacaoManual}
               quebrarPaginaNoFinal={

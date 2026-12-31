@@ -33,6 +33,231 @@ export const VINCULOS_SERVIDOR = [
   { value: "estagiario", label: "Estagiário / Menor Aprendiz" },
 ];
 
+export const VINCULOS_SERVIDOR_PRIVADA = [
+  { value: "clt", label: "Celetista (CLT — Quadro Próprio)" },
+  { value: "temporario", label: "Contrato Prazo Determinado / Substituto" },
+  { value: "terceirizado", label: "Terceirizado (Limpeza / Vigilância / Cantina)" },
+  { value: "pj_prestador", label: "Prestador de Serviço / Autônomo (PJ / RPA)" },
+  { value: "comissionado", label: "Direção / Cargo de Gestão (CLT Art. 62)" },
+  { value: "voluntario", label: "Voluntário Institucional (Lei nº 9.608/1998)" },
+  { value: "estagiario", label: "Estagiário (Lei nº 11.788/2008) / Jovem Aprendiz" },
+];
+
+export function getVinculosServidorPorRede(ehPublicaSeedf = true) {
+  return ehPublicaSeedf ? VINCULOS_SERVIDOR : VINCULOS_SERVIDOR_PRIVADA;
+}
+
+export function getVinculoLabelMultiRede(vinculo = "", ehPublicaSeedf = true) {
+  const v = String(vinculo || "").toLowerCase();
+  if (!ehPublicaSeedf) {
+    if (v === "efetivo" || v === "readaptado" || v === "clt") {
+      return "Celetista (CLT)";
+    }
+    if (v === "pj_prestador") return "Prestador / PJ";
+    return (
+      VINCULOS_SERVIDOR_PRIVADA.find((x) => x.value === v)?.label ||
+      vinculo ||
+      "Celetista (CLT)"
+    );
+  }
+  if (v === "readaptado") return "Efetivo (SEEDF)";
+  if (v === "clt") return "Celetista (CLT)";
+  return VINCULOS_SERVIDOR.find((x) => x.value === v)?.label || vinculo || "Efetivo";
+}
+
+// ============================================================================
+// CONFORMIDADE LEGAL INFANTOJUVENIL & SEGURANÇA ESCOLAR (MULTI-REDE)
+// 1) Art. 59-A do ECA (Lei Federal nº 14.811/2024): Certidão de Antecedentes
+//    Criminais atualizada a cada 6 meses (+180 dias) para TODOS os colaboradores
+//    (respeitando a LGPD: zero armazenamento de detalhes de processos em texto aberto).
+// 2) Lei Lucas (Lei Federal nº 13.722/2018): Capacitação periódica em noções
+//    básicas de primeiros socorros em escolas públicas e privadas.
+// ============================================================================
+export const STATUS_CERTIDAO_ECA = [
+  {
+    value: "REGULAR",
+    label: "Regular (Válida — Dentro de 180 dias)",
+    shortLabel: "Regular",
+    cor: "#047857",
+    bg: "#d1fae5",
+    border: "#6ee7b7",
+  },
+  {
+    value: "PENDENTE",
+    label: "Pendente de Apresentação / Conferência",
+    shortLabel: "Pendente",
+    cor: "#b45309",
+    bg: "#fef3c7",
+    border: "#fcd34d",
+  },
+  {
+    value: "VENCIDA",
+    label: "Vencida (> 180 dias — Renovação Obrigatória Art. 59-A ECA)",
+    shortLabel: "Vencida",
+    cor: "#b91c1c",
+    bg: "#fee2e2",
+    border: "#fca5a5",
+  },
+];
+
+export function calcularVencimentoCertidao180Dias(dataEmissaoIso) {
+  const s = String(dataEmissaoIso || "").trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return "";
+  const [y, m, d] = s.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (Number.isNaN(dt.getTime())) return "";
+  dt.setUTCDate(dt.getUTCDate() + 180);
+  return dt.toISOString().slice(0, 10);
+}
+
+export function sanitizarProtocoloCertidaoLGPD(val) {
+  if (!val) return "";
+  return String(val)
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/[^A-Za-z0-9.\-/_:#\s]/g, "")
+    .trim()
+    .slice(0, 120);
+}
+
+export function avaliarConformidadeLegalServidor(srv = {}, hojeRefIso = null) {
+  const hojeIso =
+    hojeRefIso && /^\d{4}-\d{2}-\d{2}$/.test(String(hojeRefIso))
+      ? String(hojeRefIso)
+      : new Date().toISOString().slice(0, 10);
+
+  const rawEmissao = String(
+    srv?.certidao_data_emissao || srv?.data_emissao_certidao || ""
+  )
+    .trim()
+    .slice(0, 10);
+  const dataEmissao = /^\d{4}-\d{2}-\d{2}$/.test(rawEmissao) ? rawEmissao : "";
+  const max180 = dataEmissao ? calcularVencimentoCertidao180Dias(dataEmissao) : "";
+
+  const rawVenc = String(
+    srv?.certidao_data_vencimento || srv?.data_vencimento_certidao || ""
+  )
+    .trim()
+    .slice(0, 10);
+  let dataVencimento = /^\d{4}-\d{2}-\d{2}$/.test(rawVenc) ? rawVenc : "";
+
+  if (dataEmissao) {
+    if (!dataVencimento || dataVencimento < dataEmissao || (max180 && dataVencimento > max180)) {
+      dataVencimento = max180;
+    }
+  }
+
+  const protocolo = sanitizarProtocoloCertidaoLGPD(
+    srv?.certidao_protocolo || srv?.protocolo_certidao || srv?.numero_certidao || ""
+  );
+
+  const rawStatus = String(srv?.status_certidao || "")
+    .trim()
+    .toUpperCase();
+
+  let statusCertidao = "PENDENTE";
+  if (dataVencimento && dataVencimento < hojeIso) {
+    statusCertidao = "VENCIDA";
+  } else if (rawStatus === "VENCIDA") {
+    statusCertidao = "VENCIDA";
+  } else if (rawStatus === "REGULAR" && (!dataVencimento || dataVencimento >= hojeIso)) {
+    statusCertidao = "REGULAR";
+  } else if (dataEmissao && dataVencimento && dataVencimento >= hojeIso && rawStatus !== "PENDENTE") {
+    statusCertidao = "REGULAR";
+  }
+
+  let diasParaVencer = null;
+  if (dataVencimento) {
+    const d1 = new Date(`${hojeIso}T00:00:00Z`);
+    const d2 = new Date(`${dataVencimento}T00:00:00Z`);
+    diasParaVencer = Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24));
+  }
+
+  const capacitado = Boolean(srv?.capacitado_primeiros_socorros);
+  const rawCapData = String(srv?.data_ultima_capacitacao || "").trim().slice(0, 10);
+  const dataCapacitacao = /^\d{4}-\d{2}-\d{2}$/.test(rawCapData) ? rawCapData : "";
+
+  return {
+    status_certidao: statusCertidao,
+    certidao_data_emissao: dataEmissao,
+    certidao_data_vencimento: dataVencimento,
+    certidao_protocolo: protocolo,
+    dias_para_vencer_certidao: diasParaVencer,
+    alerta_renovacao_certidao:
+      statusCertidao === "REGULAR" &&
+      diasParaVencer !== null &&
+      diasParaVencer >= 0 &&
+      diasParaVencer <= 30,
+    capacitado_primeiros_socorros: capacitado,
+    data_ultima_capacitacao: dataCapacitacao,
+  };
+}
+
+/**
+ * Resolve de forma Fail-Closed se a unidade escolar pertence à rede PUBLICA_SEEDF.
+ * Escolas particulares (escola_origem === 'particular' ou tipo_rede === 'PRIVADA')
+ * JAMAIS recebem Brasão do GDF, terminologia SIGEP/SEEDF, cota LC 840 ou Memorando de Devolução SEEDF.
+ */
+export function resolverEhPublicaSeedfAdmin(perfilBackend = null) {
+  if (perfilBackend && typeof perfilBackend === "object") {
+    const origB = String(
+      perfilBackend.escola_origem || perfilBackend.origem || ""
+    )
+      .trim()
+      .toLowerCase();
+    const redeB = String(perfilBackend.tipo_rede || "").trim().toUpperCase();
+    if (perfilBackend.eh_privada || origB === "particular" || redeB === "PRIVADA") {
+      return false;
+    }
+    if (typeof perfilBackend.eh_publica_seedf === "boolean") {
+      return perfilBackend.eh_publica_seedf;
+    }
+    if (redeB === "PUBLICA_SEEDF") return true;
+    if (redeB === "PUBLICA_ESTADUAL" || redeB === "PUBLICA_MUNICIPAL") return false;
+  }
+
+  try {
+    const escId = localStorage.getItem("escola_id") || "default";
+    const cachedRaw = localStorage.getItem(
+      `educa_admin_perfil_institucional_v1_${escId}`
+    );
+    if (cachedRaw) {
+      const cached = JSON.parse(cachedRaw);
+      if (cached && typeof cached === "object") {
+        if (
+          cached.eh_privada ||
+          String(cached.escola_origem || "").toLowerCase() === "particular" ||
+          String(cached.tipo_rede || "").toUpperCase() === "PRIVADA"
+        ) {
+          return false;
+        }
+        if (typeof cached.eh_publica_seedf === "boolean") {
+          return cached.eh_publica_seedf;
+        }
+      }
+    }
+
+    const origemLocal = String(localStorage.getItem("escola_origem") || "")
+      .trim()
+      .toLowerCase();
+    const tipoRedeLocal = String(localStorage.getItem("tipo_rede") || "")
+      .trim()
+      .toUpperCase();
+
+    if (origemLocal === "particular" || tipoRedeLocal === "PRIVADA") {
+      return false;
+    }
+    if (tipoRedeLocal === "PUBLICA_SEEDF") {
+      return true;
+    }
+    if (tipoRedeLocal === "PUBLICA_ESTADUAL" || tipoRedeLocal === "PUBLICA_MUNICIPAL") {
+      return false;
+    }
+    return origemLocal === "publica";
+  } catch {
+    return false;
+  }
+}
+
 export const CARGAS_HORARIAS = [
   { value: "40h", label: "40h Semanais (8h/dia)" },
   { value: "20h", label: "20h Semanais (4h/dia)" },
@@ -565,6 +790,73 @@ export const TIPOS_OCORRENCIA_ADMIN = [
   },
 ];
 
+export const TIPOS_OCORRENCIA_PRIVADA = [
+  {
+    value: "abono",
+    label: "Dispensa Abonada / Folga / TRE",
+    shortLabel: "Dispensa / Folga",
+    cor: "#059669",
+    bg: "#d1fae5",
+    border: "#6ee7b7",
+    icone: "sparkles",
+    descricao: "Dispensa abonada pela direção, folga compensatória e dispensa eleitoral (TRE — Lei 9.504/97)",
+  },
+  {
+    value: "atestado",
+    label: "Atestado & Exame Ocupacional",
+    shortLabel: "Atestado",
+    cor: "#2563eb",
+    bg: "#dbeafe",
+    border: "#93c5fd",
+    icone: "document",
+    descricao: "Atestado médico/odontológico, declaração de comparecimento e exame periódico (PCMSO / NR-7)",
+  },
+  {
+    value: "licenca",
+    label: "Licença Médica / Maternidade (CLT/INSS)",
+    shortLabel: "Licença",
+    cor: "#0284c7",
+    bg: "#e0f2fe",
+    border: "#7dd3fc",
+    icone: "shield",
+    descricao: "Afastamento INSS (> 15 dias), licença-maternidade (CLT Art. 392), paternidade e acidente de trabalho (CAT)",
+  },
+  {
+    value: "afastamento",
+    label: "Férias & Afastamentos Legais (CLT Art. 473)",
+    shortLabel: "Afastamento / Férias",
+    cor: "#d97706",
+    bg: "#fef3c7",
+    border: "#fcd34d",
+    icone: "briefcase",
+    descricao: "Férias regulamentares (CLT Art. 129), casamento, falecimento, doação de sangue e capacitação Lei Lucas",
+  },
+  {
+    value: "ausencia",
+    label: "Falta, Atraso & Horas (CLT)",
+    shortLabel: "Ausência / Falta",
+    cor: "#dc2626",
+    bg: "#fee2e2",
+    border: "#fca5a5",
+    icone: "exclamation",
+    descricao: "Falta não justificada, desconto DSR, atraso ou saída antecipada",
+  },
+  {
+    value: "negociacao",
+    label: "Banco de Horas & Calendário Escolar",
+    shortLabel: "Outros / Lote",
+    cor: "#7c3aed",
+    bg: "#ede9fe",
+    border: "#c4b5fd",
+    icone: "handshake",
+    descricao: "Acordo de compensação/banco de horas, feriado, recesso escolar, emenda de feriado e sábado letivo",
+  },
+];
+
+export function getTiposOcorrenciaPorRede(ehPublicaSeedf = true) {
+  return ehPublicaSeedf ? TIPOS_OCORRENCIA_ADMIN : TIPOS_OCORRENCIA_PRIVADA;
+}
+
 export const LIMITE_ABONOS_ANUAL = 5;
 
 // Verifica se o subtipo corresponde EXCLUSIVAMENTE aos dois lançamentos que, por lei,
@@ -749,19 +1041,29 @@ export function compararServidoresOrdenacao(a, b) {
   return String(a?.matricula || "").localeCompare(String(b?.matricula || ""), "pt-BR");
 }
 
-export function formatarRotuloServidorSelect(srv = {}) {
+export function formatarRotuloServidorSelect(srv = {}, ehPublicaSeedf = null) {
+  const isSeedf =
+    typeof ehPublicaSeedf === "boolean"
+      ? ehPublicaSeedf
+      : resolverEhPublicaSeedfAdmin(null);
   const matReal = obterMatriculaRealExibicao(srv);
-  const vincRaw = String(srv?.vinculo || "efetivo").toLowerCase();
+  const vincRaw = String(srv?.vinculo || (isSeedf ? "efetivo" : "clt")).toLowerCase();
   const vincCurto = vincRaw.includes("tempor")
     ? "Temporário"
     : vincRaw === "terceirizado"
     ? "Terceirizado"
+    : vincRaw === "pj_prestador"
+    ? "PJ/Prestador"
     : vincRaw === "comissionado"
-    ? "Comissionado"
+    ? isSeedf
+      ? "Comissionado"
+      : "Gestão/CLT"
     : vincRaw === "voluntario"
     ? "Voluntário"
     : vincRaw === "estagiario"
     ? "Estagiário"
+    : vincRaw === "clt" || !isSeedf
+    ? "CLT"
     : "Efetivo";
   const jornada = formatarResumoJornadaCurto(srv);
   const prefixoDuplo = srv?.duplo_vinculo_cpf
@@ -771,7 +1073,7 @@ export function formatarRotuloServidorSelect(srv = {}) {
   if (matReal) {
     return `${srv.nome}${prefixoDuplo} — Mat. ${matReal} • ${vincCurto} • ${jornada}`;
   }
-  return `${srv.nome}${prefixoDuplo} — ${srv.cargo || "Servidor(a)"} • ${vincCurto} • ${jornada}`;
+  return `${srv.nome}${prefixoDuplo} — ${srv.cargo || "Colaborador(a)"} • ${vincCurto} • ${jornada}`;
 }
 
 export function normalizarTurno(t = "") {
@@ -1102,12 +1404,28 @@ export function useAdministrativoData() {
       memorandos: `educa_admin_memorandos_v1_${escolaId}`,
       biometria: `educa_admin_biometria_v1_${escolaId}`,
       syncedBackend: `educa_admin_backend_synced_v1_${escolaId}`,
+      perfilInstitucional: `educa_admin_perfil_institucional_v1_${escolaId}`,
     }),
     [escolaId]
   );
 
   const [systemUsers, setSystemUsers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [perfilInstitucional, setPerfilInstitucional] = useState(() => {
+    try {
+      const raw = localStorage.getItem(
+        `educa_admin_perfil_institucional_v1_${escolaId}`
+      );
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const ehPublicaSeedf = useMemo(
+    () => resolverEhPublicaSeedfAdmin(perfilInstitucional),
+    [perfilInstitucional]
+  );
 
   // Estado da Biometria (Ponto Eletrônico): OFF por padrão na SEEDF (usa fallback Presente em dias letivos)
   const [biometriaAtiva, setBiometriaAtiva] = useState(() => {
@@ -1310,8 +1628,35 @@ export function useAdministrativoData() {
       }
 
       // Hidrata os estados com os dados persistidos no MySQL (/api/administrativo/bootstrap)
+      let perfilResolvido = null;
       if (resAdm.status === "fulfilled" && resAdm.value?.data?.ok) {
         const admData = resAdm.value.data;
+
+        if (
+          admData.perfilInstitucional &&
+          typeof admData.perfilInstitucional === "object"
+        ) {
+          perfilResolvido = admData.perfilInstitucional;
+          setPerfilInstitucional(admData.perfilInstitucional);
+          try {
+            localStorage.setItem(
+              STORAGE_KEYS.perfilInstitucional,
+              JSON.stringify(admData.perfilInstitucional)
+            );
+            if (admData.perfilInstitucional.escola_origem) {
+              localStorage.setItem(
+                "escola_origem",
+                admData.perfilInstitucional.escola_origem
+              );
+            }
+            if (admData.perfilInstitucional.tipo_rede) {
+              localStorage.setItem(
+                "tipo_rede",
+                admData.perfilInstitucional.tipo_rede
+              );
+            }
+          } catch {}
+        }
 
         if (Array.isArray(admData.customStaff)) {
           setCustomStaff(filtrarMocksStaff(admData.customStaff));
@@ -1344,6 +1689,14 @@ export function useAdministrativoData() {
           } catch {}
         }
       }
+
+      const ehSeedfCarga = resolverEhPublicaSeedfAdmin(perfilResolvido);
+      const vinculoPadraoRede = ehSeedfCarga ? "efetivo" : "clt";
+      const empresaPadraoRede = ehSeedfCarga
+        ? "SEEDF"
+        : perfilResolvido?.nome_escola ||
+          localStorage.getItem("nome_escola") ||
+          "Instituição de Ensino";
 
       const profsRaw =
         resProf.status === "fulfilled" && Array.isArray(resProf.value?.data)
@@ -1421,8 +1774,8 @@ export function useAdministrativoData() {
               ? `Professor(a) — ${disciplinasArr.slice(0, 2).join(", ")}${disciplinasArr.length > 2 ? "..." : ""}`
               : "Professor(a) Regente",
           categoria: "professor",
-          vinculo: "efetivo",
-          empresa: "SEEDF",
+          vinculo: vinculoPadraoRede,
+          empresa: empresaPadraoRede,
           carga_horaria: chInferida,
           turno: turnoLabel,
           turno_unico: chInferida === "20h",
@@ -1478,8 +1831,8 @@ export function useAdministrativoData() {
           cargo: mapFuncaoLabel(funcaoNorm),
           funcao_sistema: funcaoNorm,
           categoria: mapFuncaoToCategoria(funcaoNorm),
-          vinculo: funcaoNorm === "vigilancia" ? "terceirizado" : "efetivo",
-          empresa: "SEEDF",
+          vinculo: funcaoNorm === "vigilancia" ? "terceirizado" : vinculoPadraoRede,
+          empresa: empresaPadraoRede,
           carga_horaria: "40h",
           turno: "Integral",
           setor: mapFuncaoLabel(funcaoNorm),
@@ -1513,8 +1866,8 @@ export function useAdministrativoData() {
           matricula: `EQ-${eq.id}`,
           cargo: mapFuncaoLabel(eq.funcao || "disciplinar"),
           categoria: "disciplinar",
-          vinculo: "efetivo",
-          empresa: "CCMDF / SEEDF",
+          vinculo: vinculoPadraoRede,
+          empresa: ehSeedfCarga ? "CCMDF / SEEDF" : empresaPadraoRede,
           carga_horaria: "40h",
           turno: "Integral",
           setor: "Gestão Disciplinar",
@@ -1624,9 +1977,11 @@ export function useAdministrativoData() {
     return ordenados.map((s) => {
       const cpfS = limparCPF(s.cpf);
       const grupo = cpfS ? gruposPorCpf.get(cpfS) || [s] : [s];
+      const conformidade = avaliarConformidadeLegalServidor(s);
       if (grupo.length <= 1) {
         return {
           ...s,
+          ...conformidade,
           duplo_vinculo_cpf: false,
           total_vinculos_cpf: 1,
           total_vinculos_ativos_cpf: s.ativo ? 1 : 0,
@@ -1643,6 +1998,7 @@ export function useAdministrativoData() {
       const idx = grupo.findIndex((g) => g.id === s.id);
       return {
         ...s,
+        ...conformidade,
         duplo_vinculo_cpf: true,
         total_vinculos_cpf: grupo.length,
         total_vinculos_ativos_cpf: ativosGrupo.length,
@@ -1651,6 +2007,83 @@ export function useAdministrativoData() {
       };
     });
   }, [systemUsers, overrides, customStaff]);
+
+  // Resumo executivo de Conformidade Legal (Art. 59-A ECA — Lei 14.811/2024 + Lei Lucas — Lei 13.722/2018)
+  const resumoConformidadeLegal = useMemo(() => {
+    const ativos = servidores.filter((s) => Boolean(s.ativo));
+    // Em casos de duplo vínculo no mesmo CPF, consolida por pessoa física (CPF único ou ID) para não distorcer % da equipe capacitada
+    const mapaPessoasAtivas = new Map();
+    ativos.forEach((s) => {
+      const chavePessoa = limparCPF(s.cpf) ? `cpf:${limparCPF(s.cpf)}` : `id:${s.id}`;
+      const existente = mapaPessoasAtivas.get(chavePessoa);
+      if (!existente) {
+        mapaPessoasAtivas.set(chavePessoa, s);
+      } else {
+        // Se um dos vínculos do mesmo CPF já tiver certidão REGULAR ou capacitação Lei Lucas registrada, preserva o melhor estado comprovado da pessoa
+        const melhorCertidao =
+          existente.status_certidao === "REGULAR" || s.status_certidao === "REGULAR"
+            ? existente.status_certidao === "REGULAR"
+              ? existente
+              : s
+            : existente.status_certidao === "VENCIDA" || s.status_certidao === "VENCIDA"
+            ? existente.status_certidao === "VENCIDA"
+              ? existente
+              : s
+            : existente;
+        mapaPessoasAtivas.set(chavePessoa, {
+          ...melhorCertidao,
+          capacitado_primeiros_socorros:
+            Boolean(existente.capacitado_primeiros_socorros) ||
+            Boolean(s.capacitado_primeiros_socorros),
+          data_ultima_capacitacao:
+            existente.data_ultima_capacitacao || s.data_ultima_capacitacao || "",
+        });
+      }
+    });
+
+    const pessoas = Array.from(mapaPessoasAtivas.values());
+    const totalPessoas = pessoas.length;
+    const certidoesRegulares = pessoas.filter(
+      (p) => p.status_certidao === "REGULAR"
+    ).length;
+    const certidoesVencidas = pessoas.filter(
+      (p) => p.status_certidao === "VENCIDA"
+    ).length;
+    const certidoesPendentes = pessoas.filter(
+      (p) => p.status_certidao !== "REGULAR" && p.status_certidao !== "VENCIDA"
+    ).length;
+    const certidoesAlerta30d = pessoas.filter((p) =>
+      Boolean(p.alerta_renovacao_certidao)
+    ).length;
+
+    const capacitadosLeiLucas = pessoas.filter((p) =>
+      Boolean(p.capacitado_primeiros_socorros)
+    ).length;
+    const pendentesLeiLucas = Math.max(0, totalPessoas - capacitadosLeiLucas);
+
+    const pctCapacitadosLeiLucas =
+      totalPessoas > 0
+        ? Math.round((capacitadosLeiLucas / totalPessoas) * 1000) / 10
+        : 0;
+    const pctCertidoesRegulares =
+      totalPessoas > 0
+        ? Math.round((certidoesRegulares / totalPessoas) * 1000) / 10
+        : 0;
+
+    return {
+      totalColaboradoresAtivos: totalPessoas,
+      totalVinculosAtivos: ativos.length,
+      certidoesRegulares,
+      certidoesPendentes,
+      certidoesVencidas,
+      certidoesIrregulares: certidoesPendentes + certidoesVencidas,
+      certidoesAlerta30d,
+      pctCertidoesRegulares,
+      capacitadosLeiLucas,
+      pendentesLeiLucas,
+      pctCapacitadosLeiLucas,
+    };
+  }, [servidores]);
 
   // ── Ações CRUD de Servidores (Persistidas no MySQL via /api/administrativo/servidores) ──
   const salvarServidor = useCallback(
@@ -2719,6 +3152,9 @@ export function useAdministrativoData() {
     memorandos,
     mensagensEmLote,
     statsPorServidor,
+    resumoConformidadeLegal,
+    perfilInstitucional,
+    ehPublicaSeedf,
     loading,
     biometriaAtiva,
     alternarBiometria,

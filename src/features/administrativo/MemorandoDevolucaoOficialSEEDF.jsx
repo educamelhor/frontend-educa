@@ -6,8 +6,10 @@
 // emblema oficial do Palácio do Buriti / GDF e 100% estilos inline para impressão A4.
 // ============================================================================
 
-import React from "react";
+import React, { useMemo } from "react";
 import brasaoDfImg from "./brasao-df.png";
+import { resolverEhPublicaSeedfAdmin } from "./useAdministrativoData";
+import useEscolaLogos from "../../hooks/useEscolaLogos";
 
 const MESES_ABREV_SEEDF = [
   "JAN",
@@ -102,7 +104,51 @@ function EmblemaBuritiSEEDF() {
 export default function MemorandoDevolucaoOficialSEEDF({
   memorando = {},
   dadosUnidade = {},
+  ehPublicaSeedf = null,
+  perfilInstitucional = null,
 }) {
+  const { logos: logosCadastradasHook = [] } = useEscolaLogos();
+  const isSeedf = useMemo(
+    () =>
+      typeof ehPublicaSeedf === "boolean"
+        ? ehPublicaSeedf
+        : resolverEhPublicaSeedfAdmin(perfilInstitucional),
+    [ehPublicaSeedf, perfilInstitucional]
+  );
+
+  // Gate de Segurança White-Label (Handoff #07): Em escolas particulares (escola_origem === 'particular'),
+  // jamais renderiza o Memorando de Devolução SEEDF nem o Brasão do GDF.
+  if (!isSeedf) {
+    const logoEscolaEsq =
+      String(dadosUnidade?.logoEsquerdaDataUrl || "").trim() ||
+      perfilInstitucional?.logo_esquerda_url ||
+      (Array.isArray(logosCadastradasHook)
+        ? logosCadastradasHook.find((l) => l?.posicao === "esquerda")?.url_header
+        : null) ||
+      null;
+    const nomeInstituicao =
+      perfilInstitucional?.nome_escola ||
+      dadosUnidade?.nomeEscola ||
+      "Instituição de Ensino";
+
+    return (
+      <div className="p-8 rounded-2xl bg-white border border-slate-200 text-center space-y-3">
+        {logoEscolaEsq && (
+          <img
+            src={logoEscolaEsq}
+            alt={nomeInstituicao}
+            className="h-14 mx-auto object-contain"
+          />
+        )}
+        <div className="text-sm font-extrabold text-slate-800">
+          {nomeInstituicao}
+        </div>
+        <p className="text-xs text-slate-500 max-w-md mx-auto">
+          Este modelo documental é restrito à rede pública distrital e encontra-se desativado para instituições particulares.
+        </p>
+      </div>
+    );
+  }
   const numeroMemo =
     memorando.numero_memo !== undefined && String(memorando.numero_memo).trim()
       ? String(memorando.numero_memo).trim()

@@ -28,6 +28,8 @@ import {
 } from "@heroicons/react/24/outline";
 import {
   TIPOS_OCORRENCIA_ADMIN,
+  getTiposOcorrenciaPorRede,
+  resolverEhPublicaSeedfAdmin,
   LIMITE_ABONOS_ANUAL,
   CATEGORIAS_SERVIDOR,
   resolverTurnosFolhaSEEDF,
@@ -102,8 +104,54 @@ export const SUBTIPOS_POR_TIPO = {
   ],
 };
 
-function normalizarSubtipoCatalogo(tipoKey, valorRaw) {
-  const lista = SUBTIPOS_POR_TIPO[tipoKey] || [];
+export const SUBTIPOS_POR_TIPO_PRIVADA = {
+  abono: [
+    "DISPENSA ABONADA PELA DIREÇÃO",
+    "FOLGA COMPENSATÓRIA (BANCO DE HORAS)",
+    "ABONO ANIVERSÁRIO",
+    "DISPENSA ELEITORAL (TRE — LEI 9.504/1997)",
+  ],
+  atestado: [
+    "ATESTADO MÉDICO / ODONTOLÓGICO",
+    "DECLARAÇÃO DE COMPARECIMENTO MÉDICO",
+    "ACOMPANHAMENTO MÉDICO DE FILHO (CLT ART. 473, XI)",
+    "EXAME PERIÓDICO OCUPACIONAL (PCMSO / NR-7)",
+  ],
+  licenca: [
+    "LICENÇA MÉDICA / AUXÍLIO-DOENÇA (INSS)",
+    "LICENÇA-MATERNIDADE (CLT ART. 392)",
+    "LICENÇA-PATERNIDADE (CLT ART. 473, III)",
+    "LICENÇA POR ACIDENTE DE TRABALHO (CAT)",
+    "LICENÇA NÃO REMUNERADA (CLT ART. 476-A)",
+  ],
+  afastamento: [
+    "FÉRIAS REGULAMENTARES (CLT ART. 129)",
+    "CAPACITAÇÃO / FORMAÇÃO CONTINUADA (LEI LUCAS)",
+    "FALECIMENTO DE FAMILIAR (CLT ART. 473, I — 2 DIAS)",
+    "CASAMENTO / GALA (CLT ART. 473, II — 3 DIAS)",
+    "DOAÇÃO VOLUNTÁRIA DE SANGUE (CLT ART. 473, IV — 1 DIA)",
+    "ALISTAMENTO / SERVIÇO ELEITORAL (CLT ART. 473, V)",
+    "JÚRI OU COMPARECIMENTO JUDICIAL (CLT ART. 473, VIII)",
+  ],
+  ausencia: [
+    "FALTA INJUSTIFICADA (CLT)",
+    "ATRASO / SAÍDA ANTECIPADA",
+    "HORAS NÃO TRABALHADAS",
+  ],
+  negociacao: [
+    "ACORDO DE COMPENSAÇÃO / BANCO DE HORAS",
+    "NEGOCIAÇÃO INTERNA — TROCA DE TURNO",
+    "CAPACITAÇÃO / FORMAÇÃO CONTINUADA",
+    "EMENDA DE FERIADO / PONTO FACULTATIVO",
+    "DIA LETIVO MÓVEL",
+    "RECESSO ESCOLAR",
+    "FERIADO",
+    "SÁBADO LETIVO",
+  ],
+};
+
+function normalizarSubtipoCatalogo(tipoKey, valorRaw, catalogo = SUBTIPOS_POR_TIPO) {
+  const lista = catalogo[tipoKey] || [];
   if (!valorRaw) return lista[0] || "";
   const alvo = String(valorRaw).trim().toUpperCase();
   const match = lista.find((item) => item.toUpperCase() === alvo);
@@ -219,12 +267,39 @@ export default function ModalOcorrenciaAdmin({
   onSave,
   servidores = [],
   statsPorServidor = {},
+  ehPublicaSeedf = null,
   registroEdicao = null,
   loteEdicao = null,
   servidorPreSelecionado = null,
   tipoInicial = "abono",
   dataInicial = null,
 }) {
+  const isSeedf =
+    typeof ehPublicaSeedf === "boolean"
+      ? ehPublicaSeedf
+      : resolverEhPublicaSeedfAdmin(null);
+  const tiposOcorrenciaAtivos = useMemo(
+    () => getTiposOcorrenciaPorRede(isSeedf),
+    [isSeedf]
+  );
+  const mapaSubtiposAtivo = isSeedf
+    ? SUBTIPOS_POR_TIPO
+    : SUBTIPOS_POR_TIPO_PRIVADA;
+  const catalogoEventosAtivo = useMemo(
+    () =>
+      Object.entries(mapaSubtiposAtivo).flatMap(([categoriaValue, subtipos]) => {
+        const meta = tiposOcorrenciaAtivos.find((t) => t.value === categoriaValue);
+        return subtipos.map((nome) => ({
+          categoria: categoriaValue,
+          categoriaLabel: meta?.shortLabel || categoriaValue,
+          categoriaCor: meta?.cor || "#2563eb",
+          categoriaBg: meta?.bg || "#dbeafe",
+          subtipo: nome,
+        }));
+      }),
+    [mapaSubtiposAtivo, tiposOcorrenciaAtivos]
+  );
+
   const hojeISO = new Date().toISOString().slice(0, 10);
 
   const [servidorId, setServidorId] = useState("");
@@ -303,7 +378,9 @@ export default function ModalOcorrenciaAdmin({
       setGrupoLoteAtivo("custom");
       setTipo(tLote);
       setSubtipo(
-        normalizarSubtipoCatalogo(tLote, loteEdicao.subtipo) || "PONTO FACULTATIVO"
+        normalizarSubtipoCatalogo(tLote, loteEdicao.subtipo, mapaSubtiposAtivo) ||
+          mapaSubtiposAtivo[tLote]?.[0] ||
+          "FERIADO"
       );
       setDataInicio(loteEdicao.data_inicio || hojeISO);
       setDataFim(
@@ -324,7 +401,9 @@ export default function ModalOcorrenciaAdmin({
       const tEd = registroEdicao.tipo || "abono";
       setServidorId(registroEdicao.servidor_id || "");
       setTipo(tEd);
-      setSubtipo(normalizarSubtipoCatalogo(tEd, registroEdicao.subtipo));
+      setSubtipo(
+        normalizarSubtipoCatalogo(tEd, registroEdicao.subtipo, mapaSubtiposAtivo)
+      );
       setDataInicio(registroEdicao.data_inicio || hojeISO);
       setDataFim(
         registroEdicao.data_fim || registroEdicao.data_inicio || hojeISO
@@ -342,8 +421,8 @@ export default function ModalOcorrenciaAdmin({
       setFormaCompensacao(registroEdicao.forma_compensacao || "");
       setTurnoOcorrencia(registroEdicao.turno_ocorrencia || "");
     } else {
-      const t = SUBTIPOS_POR_TIPO[tipoInicial] ? tipoInicial : "abono";
-      const subPadrao = SUBTIPOS_POR_TIPO[t]?.[0] || "";
+      const t = mapaSubtiposAtivo[tipoInicial] ? tipoInicial : "abono";
+      const subPadrao = mapaSubtiposAtivo[t]?.[0] || "";
       setServidorId(servidorPreSelecionado?.id || servidores[0]?.id || "");
       setTipo(t);
       setSubtipo(subPadrao);
@@ -390,7 +469,7 @@ export default function ModalOcorrenciaAdmin({
       setLancamentoEmLote(false);
       setSubModalLoteAberto(false);
     }
-    const novoSub = subtipoForcado || SUBTIPOS_POR_TIPO[novoTipo]?.[0] || "";
+    const novoSub = subtipoForcado || mapaSubtiposAtivo[novoTipo]?.[0] || "";
     setSubtipo(novoSub);
     if (!registroEdicao && !loteEdicao) {
       setStatus(getStatusPadraoPorTipo(novoTipo, novoSub));
@@ -509,16 +588,18 @@ export default function ModalOcorrenciaAdmin({
     };
   }, [servidoresAtivos, servidoresLoteIds]);
 
-  // Resultados da busca rápida no catálogo SIGEP/SEEDF
+  // Resultados da busca rápida no catálogo ativo
   const resultadosBuscaEvento = useMemo(() => {
     const q = buscaRapidaEvento.trim().toLowerCase();
     if (!q) return [];
-    return CATALOGO_EVENTOS_SIGEP.filter(
-      (item) =>
-        item.subtipo.toLowerCase().includes(q) ||
-        item.categoriaLabel.toLowerCase().includes(q)
-    ).slice(0, 8);
-  }, [buscaRapidaEvento]);
+    return catalogoEventosAtivo
+      .filter(
+        (item) =>
+          item.subtipo.toLowerCase().includes(q) ||
+          item.categoriaLabel.toLowerCase().includes(q)
+      )
+      .slice(0, 8);
+  }, [buscaRapidaEvento, catalogoEventosAtivo]);
 
   const servidorAtual = useMemo(
     () => servidores.find((s) => s.id === servidorId),
@@ -737,7 +818,9 @@ export default function ModalOcorrenciaAdmin({
                     : "Novo Registro / Ocorrência de Servidor"}
                 </h3>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-cyan-400/20 text-cyan-200 border border-cyan-300/30">
-                  Catálogo Oficial SEEDF / SIGEP
+                  {isSeedf
+                    ? "Catálogo Oficial SEEDF / SIGEP"
+                    : "Registro Trabalhista & RH (CLT)"}
                 </span>
               </div>
               <p className="text-xs text-blue-200">
@@ -774,7 +857,10 @@ export default function ModalOcorrenciaAdmin({
                   <span className="px-1.5 py-0.5 rounded bg-emerald-200/80 text-emerald-950 font-extrabold border border-emerald-400">
                     verde claro
                   </span>{" "}
-                  são impressos nas linhas diárias (01 a 31), no quadro de Observações e nos códigos SIGEP do Resumo da Frequência (Verso).
+                  são impressos nas linhas diárias, no quadro de Observações e no{" "}
+                  {isSeedf
+                    ? "Resumo da Frequência SIGEP (Verso)."
+                    : "Resumo de Ocorrências da Folha de Ponto."}
                 </div>
               </div>
               <span className="hidden md:inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase bg-white text-emerald-800 border border-emerald-300 flex-shrink-0">
@@ -789,14 +875,14 @@ export default function ModalOcorrenciaAdmin({
                 1. Natureza / Categoria do Registro Administrativo (6 Grupos)
               </label>
               <span className="text-[11px] font-semibold text-slate-400">
-                {CATALOGO_EVENTOS_SIGEP.length} ocorrências oficiais SIGEP/SEEDF organizadas por categoria
+                {catalogoEventosAtivo.length} ocorrências organizadas por categoria
               </span>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-              {TIPOS_OCORRENCIA_ADMIN.map((t) => {
+              {tiposOcorrenciaAtivos.map((t) => {
                 const ativo = tipo === t.value;
-                const qtdOpcoes = (SUBTIPOS_POR_TIPO[t.value] || []).length;
+                const qtdOpcoes = (mapaSubtiposAtivo[t.value] || []).length;
                 return (
                   <button
                     key={t.value}
@@ -1024,7 +1110,7 @@ export default function ModalOcorrenciaAdmin({
                     <option value="">— Selecione o profissional / matrícula —</option>
                     {servidores.map((s) => (
                       <option key={s.id} value={s.id}>
-                        {formatarRotuloServidorSelect(s)}
+                        {formatarRotuloServidorSelect(s, isSeedf)}
                       </option>
                     ))}
                   </select>
@@ -1067,18 +1153,20 @@ export default function ModalOcorrenciaAdmin({
                       </div>
                     </div>
 
-                    {/* Indicadores de Saldo de Abonos e Reposições */}
+                    {/* Indicadores de Saldo de Abonos (exclusivo PUBLICA_SEEDF LC 840) e Reposições */}
                     <div className="flex items-center gap-2">
-                      <div
-                        className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${
-                          statsServidor.abonosUsados >= LIMITE_ABONOS_ANUAL
-                            ? "bg-red-50 text-red-700 border-red-200"
-                            : "bg-emerald-50 text-emerald-700 border-emerald-200"
-                        }`}
-                      >
-                        Abonos Art. 151 no Ano: {statsServidor.abonosUsados}/
-                        {LIMITE_ABONOS_ANUAL}
-                      </div>
+                      {isSeedf && (
+                        <div
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${
+                            statsServidor.abonosUsados >= LIMITE_ABONOS_ANUAL
+                              ? "bg-red-50 text-red-700 border-red-200"
+                              : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          }`}
+                        >
+                          Abonos Art. 151 no Ano: {statsServidor.abonosUsados}/
+                          {LIMITE_ABONOS_ANUAL}
+                        </div>
+                      )}
                       {statsServidor.negociacoesPendentes > 0 && (
                         <div className="px-2.5 py-1 rounded-lg text-xs font-bold bg-purple-50 text-purple-700 border border-purple-200">
                           {statsServidor.negociacoesPendentes} Reposição Pendente
@@ -1088,7 +1176,8 @@ export default function ModalOcorrenciaAdmin({
                   </div>
                 )}
 
-                {tipo === "abono" &&
+                {isSeedf &&
+                  tipo === "abono" &&
                   !String(subtipo).toUpperCase().includes("TRE") &&
                   !String(subtipo).toLowerCase().includes("anivers") &&
                   !isLancamentoPorTurnoUnicoLei(subtipo) &&
@@ -1154,18 +1243,24 @@ export default function ModalOcorrenciaAdmin({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-emerald-950 mb-1.5">
-                  3. Evento / Classificação Oficial (SIGEP / SEEDF)
+                  {isSeedf
+                    ? "3. Evento / Classificação Oficial (SIGEP / SEEDF)"
+                    : "3. Evento / Classificação Trabalhista (CLT / RH)"}
                 </label>
                 <select
                   value={subtipo}
                   onChange={(e) => handleTrocarSubtipo(e.target.value)}
                   className="w-full rounded-xl border border-emerald-400 bg-emerald-100/60 px-3 py-2.5 text-xs sm:text-sm font-bold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
                 >
-                  {(SUBTIPOS_POR_TIPO[tipo] || []).map((st) => (
+                  {(mapaSubtiposAtivo[tipo] || []).map((st) => (
                     <option key={st} value={st}>
                       {st}
                     </option>
                   ))}
+                  {subtipo &&
+                    !(mapaSubtiposAtivo[tipo] || []).includes(subtipo) && (
+                      <option value={subtipo}>{subtipo}</option>
+                    )}
                 </select>
               </div>
 

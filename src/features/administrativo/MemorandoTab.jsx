@@ -36,6 +36,7 @@ import {
   normalizarTurno,
   resolverTurnosFolhaSEEDF,
   formatarResumoJornadaCurto,
+  resolverEhPublicaSeedfAdmin,
 } from "./useAdministrativoData";
 import api from "../../services/api";
 
@@ -162,9 +163,18 @@ export default function MemorandoTab({
   servidores = [],
   ocorrencias = [],
   memorandos = [],
+  perfilInstitucional = null,
+  ehPublicaSeedf = null,
   onSalvarMemorando,
   onExcluirMemorando,
 }) {
+  const isSeedf = useMemo(
+    () =>
+      typeof ehPublicaSeedf === "boolean"
+        ? ehPublicaSeedf
+        : resolverEhPublicaSeedfAdmin(perfilInstitucional),
+    [ehPublicaSeedf, perfilInstitucional]
+  );
   const memoPrintRef = useRef(null);
 
   // Carrega e mantém sincronizada a configuração institucional da unidade escolar (multi-escola por escola_id)
@@ -726,6 +736,10 @@ export default function MemorandoTab({
     `);
     printWin.document.close();
   };
+
+  if (!isSeedf) {
+    return null;
+  }
 
   return (
     <div className="space-y-6">

@@ -15,7 +15,10 @@ import {
   isLancamentoPorTurnoUnicoLei,
   CATALOGO_CARGOS_SEEDF,
   FUNCOES_GRATIFICADAS_SEEDF,
+  resolverEhPublicaSeedfAdmin,
+  getVinculoLabelMultiRede,
 } from "./useAdministrativoData";
+import useEscolaLogos from "../../hooks/useEscolaLogos";
 import brasaoDfImg from "./brasao-df.png";
 
 const MESES_EXTENSO = [
@@ -351,7 +354,18 @@ export default function FolhaPontoOficialSEEDF({
   observacaoManual = "",
   onClicarDia = null,
   quebrarPaginaNoFinal = false,
+  ehPublicaSeedf = null,
+  perfilInstitucional = null,
 }) {
+  const { logos: logosCadastradasHook = [] } = useEscolaLogos();
+  const isSeedf = useMemo(
+    () =>
+      typeof ehPublicaSeedf === "boolean"
+        ? ehPublicaSeedf
+        : resolverEhPublicaSeedfAdmin(perfilInstitucional),
+    [ehPublicaSeedf, perfilInstitucional]
+  );
+
   if (!servidor) return null;
 
   // Extrai Ano e Mês
@@ -362,14 +376,16 @@ export default function FolhaPontoOficialSEEDF({
   const referenciaFormatada = `${nomeMesExtenso} / ${anoNum}`;
   const ultimoDiaMes = new Date(anoNum, mesNum, 0).getDate();
 
-  // Determina o modelo oficial SEEDF a ser renderizado
+  // Determina o modelo a ser renderizado (em escolas particulares / não-SEEDF usa sempre o layout White-Label Institucional CLT)
   const vinculoNorm = String(servidor.vinculo || "").toLowerCase();
   const isTemporario =
-    modeloForcado === "temporario" ||
-    (modeloForcado === "auto" && vinculoNorm.includes("tempor"));
+    isSeedf &&
+    (modeloForcado === "temporario" ||
+      (modeloForcado === "auto" && vinculoNorm.includes("tempor")));
 
-  // Determina se o servidor exerce função gratificada escolar (FGE — Lei nº 5.326/2014)
+  // Determina se o servidor exerce função gratificada escolar (FGE — exclusivo de PUBLICA_SEEDF)
   const funcaoGratificadaServidor = useMemo(() => {
+    if (!isSeedf) return "";
     if (modeloForcado === "efetivo_sem_funcao") return "";
     if (servidor.funcao_gratificada) {
       const fgeItem = FUNCOES_GRATIFICADAS_SEEDF.find(
@@ -404,21 +420,72 @@ export default function FolhaPontoOficialSEEDF({
     return "";
   }, [servidor, modeloForcado]);
 
-  // Dados institucionais da Unidade Escolar (normaliza siglas curtas como CEF04-CCMDF para o nome oficial SEEDF)
-  const orgaoTitulo =
-    dadosUnidade.orgaoTitulo || "SECRETARIA DE ESTADO DE EDUCAÇÃO";
-  const cnpjOrgao = dadosUnidade.cnpjOrgao || "00.394.676/0001-07";
-  const uaCodigo = dadosUnidade.ua || "007";
-  const creNome =
-    dadosUnidade.cre || "COORDENAÇÃO REGIONAL DE ENSINO DE PLANALTINA";
-  const codEstabelecimento = dadosUnidade.codigoExercicio || "990230000043";
-  const nomeEstabelecimento = useMemo(() => {
-    const raw = String(dadosUnidade.nomeEscola || "").trim().toUpperCase();
+  // Dados institucionais da Unidade Escolar (com isolamento White-Label para escolas particulares / não-SEEDF)
+  const nomeEscolaContextual = useMemo(() => {
+    const rawCfg = String(dadosUnidade.nomeEscola || "").trim();
+    const rawPerfil = String(
+      perfilInstitucional?.nome_escola ||
+        localStorage.getItem("nome_escola") ||
+        localStorage.getItem("escola_nome") ||
+        ""
+    ).trim();
+
+    if (!isSeedf) {
+      const upperCfg = rawCfg.toUpperCase();
+      const ehDefaultSeedf =
+        !rawCfg ||
+        upperCfg.includes("CEF04") ||
+        upperCfg === "CEF 04" ||
+        upperCfg.includes("FUNDAMENTAL 04 DE PLANALTINA");
+      return (ehDefaultSeedf ? rawPerfil : rawCfg).toUpperCase() || "INSTITUIÇÃO DE ENSINO";
+    }
+
+    const raw = (rawCfg || rawPerfil).toUpperCase();
     if (!raw || raw === "CEF04-CCMDF" || raw === "CEF 04" || raw.length < 18) {
       return "CENTRO DE ENSINO FUNDAMENTAL 04 DE PLANALTINA - COLEGIO CM";
     }
     return raw;
-  }, [dadosUnidade.nomeEscola]);
+  }, [dadosUnidade.nomeEscola, perfilInstitucional, isSeedf]);
+
+  const orgaoTitulo = useMemo(() => {
+    const rawOrgao = String(dadosUnidade.orgaoTitulo || "").trim();
+    if (!isSeedf) {
+      if (
+        !rawOrgao ||
+        rawOrgao.toUpperCase() === "SECRETARIA DE ESTADO DE EDUCAÇÃO"
+      ) {
+        return nomeEscolaContextual;
+      }
+      return rawOrgao;
+    }
+    return rawOrgao || "SECRETARIA DE ESTADO DE EDUCAÇÃO";
+  }, [dadosUnidade.orgaoTitulo, isSeedf, nomeEscolaContextual]);
+
+  const cnpjOrgao = useMemo(() => {
+    const rawCnpj = String(dadosUnidade.cnpjOrgao || "").trim();
+    if (!isSeedf) {
+      if (!rawCnpj || rawCnpj === "00.394.676/0001-07") {
+        return String(perfilInstitucional?.cnpj_escola || "").trim();
+      }
+      return rawCnpj;
+    }
+    return rawCnpj || "00.394.676/0001-07";
+  }, [dadosUnidade.cnpjOrgao, isSeedf, perfilInstitucional]);
+
+  const uaCodigo = isSeedf ? dadosUnidade.ua || "007" : "";
+  const creNome = isSeedf
+    ? dadosUnidade.cre || "COORDENAÇÃO REGIONAL DE ENSINO DE PLANALTINA"
+    : "";
+  const codEstabelecimento = isSeedf
+    ? dadosUnidade.codigoExercicio || "990230000043"
+    : String(
+        perfilInstitucional?.codigo_inep ||
+          (dadosUnidade.codigoExercicio !== "990230000043"
+            ? dadosUnidade.codigoExercicio
+            : "") ||
+          ""
+      ).trim();
+  const nomeEstabelecimento = nomeEscolaContextual;
 
   // Linha Lotação: personalizada (PASSO 21 — Item 3: quando divergir de Exercício, via Servidor ou Cabeçalho da Escola)
   const lotacaoPersonalizada = useMemo(() => {
@@ -459,19 +526,41 @@ export default function FolhaPontoOficialSEEDF({
     codEstabelecimento,
   ]);
 
-  // Configuração de Logo / Brasão do Cabeçalho (PASSO 23 — Item 5)
-  const modoLogoCabecalho = dadosUnidade.modoLogoCabecalho || "brasao_gdf";
+  // Configuração de Logo / Brasão do Cabeçalho (Isolamento White-Label via logoHelper.js: escolas particulares NUNCA exibem brasaoDfImg)
+  const modoLogoCabecalho =
+    dadosUnidade.modoLogoCabecalho || (isSeedf ? "brasao_gdf" : "logo_escola");
+  const logoEscolaHookEsq = useMemo(() => {
+    const row = Array.isArray(logosCadastradasHook)
+      ? logosCadastradasHook.find((l) => l?.posicao === "esquerda")
+      : null;
+    return row?.url_header || row?.url_thumb || null;
+  }, [logosCadastradasHook]);
+  const logoEscolaHookDir = useMemo(() => {
+    const row = Array.isArray(logosCadastradasHook)
+      ? logosCadastradasHook.find((l) => l?.posicao === "direita")
+      : null;
+    return row?.url_header || row?.url_thumb || null;
+  }, [logosCadastradasHook]);
+
   const srcLogoEsquerda =
     modoLogoCabecalho === "ocultar"
       ? null
       : modoLogoCabecalho === "personalizado" &&
         String(dadosUnidade.logoEsquerdaDataUrl || "").trim()
       ? String(dadosUnidade.logoEsquerdaDataUrl).trim()
-      : brasaoDfImg;
+      : isSeedf
+      ? brasaoDfImg
+      : String(dadosUnidade.logoEsquerdaDataUrl || "").trim() ||
+        perfilInstitucional?.logo_esquerda_url ||
+        logoEscolaHookEsq ||
+        null;
+
   const srcLogoDireita =
     dadosUnidade.exibirLogoDireita &&
     String(dadosUnidade.logoDireitaDataUrl || "").trim()
       ? String(dadosUnidade.logoDireitaDataUrl).trim()
+      : !isSeedf && dadosUnidade.exibirLogoDireita
+      ? perfilInstitucional?.logo_direita_url || logoEscolaHookDir || null
       : null;
 
   // Configuração de Assinaturas (PASSO 20 — Responsável pelas Informações, Chefia Imediata e Superior)
@@ -504,18 +593,23 @@ export default function FolhaPontoOficialSEEDF({
   );
 
   // Dados funcionais do servidor formatados para o cabeçalho oficial
-  const matriculaOficial =
+  const matriculaTemValorReal =
     servidor.matricula &&
     !String(servidor.matricula).startsWith("PROF-") &&
     !String(servidor.matricula).startsWith("DIR-") &&
     !String(servidor.matricula).startsWith("EQP-") &&
+    !String(servidor.matricula).startsWith("EQ-") &&
     !String(servidor.matricula).startsWith("TERC-") &&
     !String(servidor.matricula).startsWith("ADM-") &&
-    !String(servidor.matricula).startsWith("CAD-")
-      ? servidor.matricula
-      : isTemporario
-      ? "7062701-0"
-      : "0027596-4";
+    !String(servidor.matricula).startsWith("CAD-");
+
+  const matriculaOficial = matriculaTemValorReal
+    ? servidor.matricula
+    : !isSeedf
+    ? servidor.matricula || "—"
+    : isTemporario
+    ? "7062701-0"
+    : "0027596-4";
 
   const nomeServidorUpper = String(servidor.nome || "").toUpperCase();
   const chRaw = String(servidor.carga_horaria || "40h").toLowerCase();
@@ -524,8 +618,11 @@ export default function FolhaPontoOficialSEEDF({
     : chRaw.replace(/\D/g, "") || "40";
   const isJornadaDupla = Number(chNumero) > 20;
 
-  // Cargo/Especialidade e Disciplina dinâmicos conforme Catálogo Oficial SEEDF e Padrão SIGEP
+  // Cargo/Especialidade e Disciplina dinâmicos (White-Label em escolas particulares vs Catálogo SIGEP em PUBLICA_SEEDF)
   const cargoBase = useMemo(() => {
+    if (!isSeedf) {
+      return String(servidor.cargo || "COLABORADOR(A)").trim().toUpperCase();
+    }
     if (isTemporario) {
       return "PROFESSOR TEMPORARIO";
     }
@@ -614,7 +711,7 @@ export default function FolhaPontoOficialSEEDF({
   // Constrói o mapa exatamente com os dias reais do mês de referência (28/29 em Fev, 30 em Abr/Jun/Set/Nov, 31 nos demais)
   const linhasDias = useMemo(() => {
     const diasCpipSet = new Set(
-      Array.isArray(servidor.cpip_dias)
+      isSeedf && Array.isArray(servidor.cpip_dias)
         ? servidor.cpip_dias.map(Number).filter((n) => n >= 1 && n <= 5)
         : []
     );
@@ -1072,9 +1169,11 @@ export default function FolhaPontoOficialSEEDF({
                   >
                     {orgaoTitulo}
                   </div>
-                  <div style={{ fontSize: "11px", marginTop: "3px" }}>
-                    CNPJ: {cnpjOrgao}
-                  </div>
+                  {cnpjOrgao && (
+                    <div style={{ fontSize: "11px", marginTop: "3px" }}>
+                      CNPJ: {cnpjOrgao}
+                    </div>
+                  )}
                 </div>
                 {srcLogoDireita && (
                   <img
@@ -1103,7 +1202,9 @@ export default function FolhaPontoOficialSEEDF({
                 }}
               >
                 <div style={{ fontSize: "15.5px", fontWeight: 400 }}>
-                  Folha de Frequência
+                  {isSeedf
+                    ? "Folha de Frequência"
+                    : "Folha Individual de Frequência e Ponto (CLT)"}
                 </div>
                 <div style={{ fontSize: "11.5px", paddingRight: "28px" }}>
                   <span>REFERÊNCIA:</span>
@@ -1114,7 +1215,7 @@ export default function FolhaPontoOficialSEEDF({
               </div>
             </div>
 
-            {/* MICRO-ESPAÇO (4px) + BLOCO 2: Dados da Escola (UA/Exercício) e Dados do Servidor */}
+            {/* MICRO-ESPAÇO (4px) + BLOCO 2: Dados da Escola e Dados do Servidor / Colaborador */}
             <div
               style={{
                 width: "100%",
@@ -1123,7 +1224,7 @@ export default function FolhaPontoOficialSEEDF({
                 boxSizing: "border-box",
               }}
             >
-              {/* Sub-bloco Escola: UA, Lotação (opcional quando divergir) e Exercício */}
+              {/* Sub-bloco Escola */}
               <div
                 style={{
                   padding: "4px 6px",
@@ -1133,35 +1234,70 @@ export default function FolhaPontoOficialSEEDF({
                   boxSizing: "border-box",
                 }}
               >
-                <div>
-                  <span style={{ display: "inline-block", width: "42px" }}>
-                    UA:
-                  </span>
-                  <span style={{ display: "inline-block", width: "46px" }}>
-                    {uaCodigo}
-                  </span>
-                  <span>{creNome}</span>
-                </div>
-                {lotacaoPersonalizada && (
-                  <div>
-                    <span style={{ display: "inline-block", width: "70px" }}>
-                      Lotação:
-                    </span>
-                    <span style={{ display: "inline-block", width: "120px" }}>
-                      {lotacaoPersonalizada.codigo}
-                    </span>
-                    <span>{lotacaoPersonalizada.nome}</span>
-                  </div>
+                {isSeedf ? (
+                  <>
+                    <div>
+                      <span style={{ display: "inline-block", width: "42px" }}>
+                        UA:
+                      </span>
+                      <span style={{ display: "inline-block", width: "46px" }}>
+                        {uaCodigo}
+                      </span>
+                      <span>{creNome}</span>
+                    </div>
+                    {lotacaoPersonalizada && (
+                      <div>
+                        <span style={{ display: "inline-block", width: "70px" }}>
+                          Lotação:
+                        </span>
+                        <span style={{ display: "inline-block", width: "120px" }}>
+                          {lotacaoPersonalizada.codigo}
+                        </span>
+                        <span>{lotacaoPersonalizada.nome}</span>
+                      </div>
+                    )}
+                    <div>
+                      <span style={{ display: "inline-block", width: "70px" }}>
+                        Exercício:
+                      </span>
+                      <span style={{ display: "inline-block", width: "120px" }}>
+                        {codEstabelecimento}
+                      </span>
+                      <span>{nomeEstabelecimento}</span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        gap: "12px",
+                      }}
+                    >
+                      <div>
+                        <span style={{ fontWeight: 700 }}>
+                          Unidade Escolar:
+                        </span>{" "}
+                        <span>{nomeEstabelecimento}</span>
+                      </div>
+                      {codEstabelecimento && (
+                        <div>
+                          <span style={{ fontWeight: 700 }}>Código INEP:</span>{" "}
+                          <span>{codEstabelecimento}</span>
+                        </div>
+                      )}
+                    </div>
+                    {servidor.setor && (
+                      <div>
+                        <span style={{ fontWeight: 700 }}>
+                          Setor / Departamento:
+                        </span>{" "}
+                        <span>{String(servidor.setor).toUpperCase()}</span>
+                      </div>
+                    )}
+                  </>
                 )}
-                <div>
-                  <span style={{ display: "inline-block", width: "70px" }}>
-                    Exercício:
-                  </span>
-                  <span style={{ display: "inline-block", width: "120px" }}>
-                    {codEstabelecimento}
-                  </span>
-                  <span>{nomeEstabelecimento}</span>
-                </div>
               </div>
 
               {/* Sub-bloco Servidor: Matrícula, Nome, Cargo/Especialidade, C.H. e Função */}
@@ -1744,12 +1880,14 @@ export default function FolhaPontoOficialSEEDF({
           overflow: "hidden",
         }}
       >
-        {/* Cabeçalho Compacto da Página 2 (Comum a Efetivo e Temporário) */}
+        {/* Cabeçalho Compacto da Página 2 */}
         <div
           style={{
             width: "100%",
             display: "grid",
-            gridTemplateColumns: "98px 46px 46px 1fr",
+            gridTemplateColumns: isSeedf
+              ? "98px 46px 46px 1fr"
+              : "115px 135px 52px 1fr",
             border: "1px solid #000",
             fontSize: "11px",
             boxSizing: "border-box",
@@ -1773,8 +1911,14 @@ export default function FolhaPontoOficialSEEDF({
               textAlign: "center",
             }}
           >
-            <div style={{ fontSize: "12px" }}>UA</div>
-            <div style={{ marginTop: "4px", fontSize: "11px" }}>{uaCodigo}</div>
+            <div style={{ fontSize: isSeedf ? "12px" : "9.5px" }}>
+              {isSeedf ? "UA" : "REGIME / VÍNCULO"}
+            </div>
+            <div style={{ marginTop: "4px", fontSize: isSeedf ? "11px" : "9.5px", fontWeight: isSeedf ? 400 : 700 }}>
+              {isSeedf
+                ? uaCodigo
+                : getVinculoLabelMultiRede(servidor.vinculo, false).toUpperCase()}
+            </div>
           </div>
           <div
             style={{
@@ -1803,7 +1947,142 @@ export default function FolhaPontoOficialSEEDF({
           </div>
         </div>
 
-        {!isTemporario ? (
+        {!isSeedf ? (
+          /* ── PÁGINA 2 MODELO INSTITUCIONAL WHITE-LABEL (CLT / ESCOLA PARTICULAR): SEM SIGEP E SEM CÓDIGOS SEEDF ── */
+          <div
+            style={{
+              width: "100%",
+              border: "1px solid #000",
+              marginTop: "12px",
+              padding: "8px 10px",
+              fontSize: "10.5px",
+              boxSizing: "border-box",
+            }}
+          >
+            <div style={{ fontWeight: 700, marginBottom: "8px" }}>
+              RESUMO DE OCORRÊNCIAS E AUSÊNCIAS JUSTIFICADAS NO MÊS
+            </div>
+            <table
+              style={{
+                width: "100%",
+                borderCollapse: "collapse",
+                border: "1px solid #000",
+                fontSize: "10px",
+              }}
+            >
+              <thead>
+                <tr style={{ height: "22px", backgroundColor: "#f8fafc" }}>
+                  <th
+                    style={{
+                      border: "1px solid #000",
+                      padding: "2px 6px",
+                      textAlign: "left",
+                      width: "24%",
+                    }}
+                  >
+                    Período
+                  </th>
+                  <th
+                    style={{
+                      border: "1px solid #000",
+                      padding: "2px 6px",
+                      textAlign: "left",
+                      width: "48%",
+                    }}
+                  >
+                    Classificação / Evento Trabalhista
+                  </th>
+                  <th
+                    style={{
+                      border: "1px solid #000",
+                      padding: "2px 6px",
+                      textAlign: "center",
+                      width: "14%",
+                    }}
+                  >
+                    Dias
+                  </th>
+                  <th
+                    style={{
+                      border: "1px solid #000",
+                      padding: "2px 6px",
+                      textAlign: "left",
+                      width: "14%",
+                    }}
+                  >
+                    Comprovante
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {[0, 1, 2, 3, 4, 5].map((idx) => {
+                  const occ = ocorrenciasDoMes[idx];
+                  const dI = occ ? String(occ.data_inicio || "").slice(8, 10) : "";
+                  const dF = occ
+                    ? String(occ.data_fim || occ.data_inicio || "").slice(8, 10)
+                    : "";
+                  const perStr = occ
+                    ? dI === dF
+                      ? `${dI}/${String(mesNum).padStart(2, "0")}/${anoNum}`
+                      : `${dI} a ${dF}/${String(mesNum).padStart(2, "0")}`
+                    : "";
+                  return (
+                    <tr key={idx} style={{ height: "22px" }}>
+                      <td style={{ border: "1px solid #000", padding: "2px 6px" }}>
+                        {perStr}
+                      </td>
+                      <td style={{ border: "1px solid #000", padding: "2px 6px" }}>
+                        {occ ? occ.subtipo : ""}
+                      </td>
+                      <td
+                        style={{
+                          border: "1px solid #000",
+                          padding: "2px 6px",
+                          textAlign: "center",
+                        }}
+                      >
+                        {occ ? `${occ.dias || 1}` : ""}
+                      </td>
+                      <td style={{ border: "1px solid #000", padding: "2px 6px" }}>
+                        {occ?.documento_ref || ""}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+
+            <div
+              style={{
+                border: "1px solid #000",
+                marginTop: "12px",
+                minHeight: "110px",
+                padding: "6px 8px",
+                fontSize: "10px",
+              }}
+            >
+              <div style={{ fontWeight: 700 }}>
+                Observações / Comunicados de Recursos Humanos:
+              </div>
+              {textoObservacoesConsolidado && (
+                <div style={{ marginTop: "6px", lineHeight: 1.4 }}>
+                  {textoObservacoesConsolidado}
+                </div>
+              )}
+              {textoMensagemVerso && (
+                <div
+                  style={{
+                    marginTop: "6px",
+                    lineHeight: 1.35,
+                    whiteSpace: "pre-wrap",
+                  }}
+                >
+                  {textoMensagemVerso}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : !isTemporario ? (
           /* ── PÁGINA 2 MODELO EFETIVO: RESUMO DA FREQUÊNCIA + TABELA DE CÓDIGOS ── */
           <>
             {/* Quadro RESUMO DA FREQUÊNCIA (Quadrículas SIGEP perfeitamente alinhadas na horizontal) */}
@@ -2275,8 +2554,8 @@ export default function FolhaPontoOficialSEEDF({
           </div>
         </div>
 
-        {/* ── QUADRO MENSAGEM (APENAS NO MODELO EFETIVO) ── */}
-        {!isTemporario && (
+        {/* ── QUADRO MENSAGEM (APENAS NO MODELO EFETIVO SEEDF) ── */}
+        {isSeedf && !isTemporario && (
           <div
             style={{
               width: "100%",

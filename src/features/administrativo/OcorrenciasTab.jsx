@@ -27,6 +27,8 @@ import {
 } from "@heroicons/react/24/outline";
 import {
   TIPOS_OCORRENCIA_ADMIN,
+  getTiposOcorrenciaPorRede,
+  resolverEhPublicaSeedfAdmin,
   LIMITE_ABONOS_ANUAL,
   formatarResumoJornadaCurto,
   obterMatriculaRealExibicao,
@@ -130,6 +132,7 @@ export default function OcorrenciasTab({
   ocorrencias = [],
   mensagensEmLote = [],
   statsPorServidor = {},
+  ehPublicaSeedf = null,
   onAbrirModalNovo,
   onAbrirModalEditar,
   onAbrirModalEditarLote,
@@ -140,6 +143,14 @@ export default function OcorrenciasTab({
   onSalvarMensagemLote,
   onExcluirMensagemLote,
 }) {
+  const isSeedf =
+    typeof ehPublicaSeedf === "boolean"
+      ? ehPublicaSeedf
+      : resolverEhPublicaSeedfAdmin(null);
+  const tiposOcorrenciaAtivos = useMemo(
+    () => getTiposOcorrenciaPorRede(isSeedf),
+    [isSeedf]
+  );
   const [abaTipo, setAbaTipo] = useState("todos"); // todos | lotes | abono | atestado | licenca | afastamento | ausencia | negociacao
   const [modoPainelLote, setModoPainelLote] = useState("lancamentos"); // "lancamentos" | "mensagens"
   const [busca, setBusca] = useState("");
@@ -542,7 +553,7 @@ export default function OcorrenciasTab({
             </span>
           </button>
 
-          {TIPOS_OCORRENCIA_ADMIN.map((t) => {
+          {tiposOcorrenciaAtivos.map((t) => {
             const ativo = abaTipo === t.value;
             return (
               <button
@@ -1092,8 +1103,9 @@ export default function OcorrenciasTab({
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {ocorrenciasFiltradas.map((occ) => {
                     const meta =
+                      tiposOcorrenciaAtivos.find((t) => t.value === occ.tipo) ||
                       TIPOS_OCORRENCIA_ADMIN.find((t) => t.value === occ.tipo) ||
-                      TIPOS_OCORRENCIA_ADMIN[0];
+                      tiposOcorrenciaAtivos[0];
                     const stSrv = statsPorServidor[occ.servidor_id] || {
                       abonosUsados: 0,
                     };
@@ -1190,7 +1202,7 @@ export default function OcorrenciasTab({
                               </span>
                             )}
                           </div>
-                          {occ.tipo === "abono" && (
+                          {isSeedf && occ.tipo === "abono" && (
                             <div className="text-[10px] font-bold text-emerald-700 mt-0.5">
                               Cota anual do servidor: {stSrv.abonosUsados}/
                               {LIMITE_ABONOS_ANUAL}

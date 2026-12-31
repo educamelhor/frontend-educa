@@ -607,8 +607,8 @@ export default function FrequenciaPontoTab({
             }}
             title={
               biometriaAtiva
-                ? "Biometria Ativa: servidores aguardam leitura biométrica nos dois turnos. Clique para desativar."
-                : "Biometria Desligada (Fallback SEEDF): presença marcada automaticamente nos dias letivos da Governança. Clique para ativar Biometria."
+                ? "Biometria Ativa: colaboradores aguardam leitura biométrica nos turnos. Clique para desativar."
+                : "Biometria Desligada (Modo Manual): presença marcada automaticamente nos dias letivos da Governança. Clique para ativar Biometria."
             }
             className={`group relative inline-flex items-center gap-2.5 pl-3 pr-2.5 py-1.5 rounded-full border text-xs font-extrabold transition-all select-none ${
               biometriaAtiva

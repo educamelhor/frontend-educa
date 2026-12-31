@@ -31,10 +31,18 @@ import {
   ArrowsRightLeftIcon,
   NoSymbolIcon,
   ArrowPathIcon,
+  HeartIcon,
 } from "@heroicons/react/24/outline";
 import {
   CATEGORIAS_SERVIDOR,
   VINCULOS_SERVIDOR,
+  getVinculosServidorPorRede,
+  getVinculoLabelMultiRede,
+  resolverEhPublicaSeedfAdmin,
+  STATUS_CERTIDAO_ECA,
+  calcularVencimentoCertidao180Dias,
+  sanitizarProtocoloCertidaoLGPD,
+  avaliarConformidadeLegalServidor,
   CARGAS_HORARIAS,
   TURNOS_TRABALHO,
   CARREIRAS_SEEDF,
@@ -49,6 +57,7 @@ import {
   formatarResumoCPIP,
   LIMITE_ABONOS_ANUAL,
   TIPOS_OCORRENCIA_ADMIN,
+  getTiposOcorrenciaPorRede,
   normalizarTurno,
   getHorarioPadraoPorTurno,
   resolverTurnosFolhaSEEDF,
@@ -59,6 +68,7 @@ import {
   formatarResumoJornadaCurto,
   compararServidoresOrdenacao,
 } from "./useAdministrativoData";
+import useEscolaLogos from "../../hooks/useEscolaLogos";
 import brasaoDfImg from "./brasao-df.png";
 
 function converterArquivoImagemParaDataUrl(file, onDone) {
@@ -113,9 +123,8 @@ function getCategoriaMeta(cat) {
   );
 }
 
-function getVinculoLabel(v) {
-  if (v === "readaptado") return "Efetivo (SEEDF)";
-  return VINCULOS_SERVIDOR.find((x) => x.value === v)?.label || v || "Efetivo";
+function getVinculoLabel(v, ehPublicaSeedf = true) {
+  return getVinculoLabelMultiRede(v, ehPublicaSeedf);
 }
 
 function getFuncaoGratificadaMeta(val) {
@@ -205,6 +214,9 @@ export default function ServidoresTab({
   servidores = [],
   ocorrencias = [],
   statsPorServidor = {},
+  resumoConformidadeLegal = null,
+  perfilInstitucional = null,
+  ehPublicaSeedf = null,
   loading = false,
   onSalvarServidor,
   onAlternarStatus,
@@ -213,19 +225,48 @@ export default function ServidoresTab({
   onAtualizarStatusOcorrencia,
   onExcluirOcorrencia,
 }) {
+  const { logos: logosCadastradasHook = [] } = useEscolaLogos();
+  const isSeedf = useMemo(
+    () =>
+      typeof ehPublicaSeedf === "boolean"
+        ? ehPublicaSeedf
+        : resolverEhPublicaSeedfAdmin(perfilInstitucional),
+    [ehPublicaSeedf, perfilInstitucional]
+  );
+  const vinculosOpcoesRede = useMemo(
+    () => getVinculosServidorPorRede(isSeedf),
+    [isSeedf]
+  );
+  const tiposOcorrenciaRede = useMemo(
+    () => getTiposOcorrenciaPorRede(isSeedf),
+    [isSeedf]
+  );
+  const logoEscolaWhiteLabelEsq = useMemo(() => {
+    const row = Array.isArray(logosCadastradasHook)
+      ? logosCadastradasHook.find((l) => l?.posicao === "esquerda")
+      : null;
+    return (
+      perfilInstitucional?.logo_esquerda_url ||
+      row?.url_header ||
+      row?.url_thumb ||
+      null
+    );
+  }, [perfilInstitucional, logosCadastradasHook]);
+
   // Filtros
   const [busca, setBusca] = useState("");
   const [filtroCategoria, setFiltroCategoria] = useState("todos");
   const [filtroAcesso, setFiltroAcesso] = useState("todos"); // todos | com_acesso | sem_acesso
   const [filtroVinculo, setFiltroVinculo] = useState("todos");
   const [filtroStatus, setFiltroStatus] = useState("ativos"); // ativos | inativos | todos
+  const [filtroConformidade, setFiltroConformidade] = useState("todos"); // todos | eca_irregular | eca_vencida | eca_pendente | eca_regular | lucas_pendente | lucas_capacitado
 
   // Modal Cadastro / Edição de Servidor
   const [modalFormAberto, setModalFormAberto] = useState(false);
   const [servidorEditando, setServidorEditando] = useState(null);
   const [salvandoForm, setSalvandoForm] = useState(false);
 
-  // Estado do formulário de Servidor (com suporte ao Catálogo Oficial SEEDF e CPIP)
+  // Estado do formulário de Servidor / Colaborador (com Conformidade Art. 59-A ECA + Lei Lucas)
   const [form, setForm] = useState({
     id: null,
     nome: "",
@@ -248,6 +289,12 @@ export default function ServidoresTab({
     cpip_turno: "Vespertino",
     cpip_dias: [],
     cpip_turnos_por_dia: {},
+    status_certidao: "PENDENTE",
+    certidao_data_emissao: "",
+    certidao_data_vencimento: "",
+    certidao_protocolo: "",
+    capacitado_primeiros_socorros: false,
+    data_ultima_capacitacao: "",
     telefone: "",
     email: "",
     acesso_sistema: false,
@@ -397,6 +444,46 @@ export default function ServidoresTab({
     };
   }, [servidores]);
 
+  // Indicadores de Conformidade Legal Obrigatória (Art. 59-A ECA + Lei Lucas)
+  const metricasConformidade = useMemo(() => {
+    if (resumoConformidadeLegal && typeof resumoConformidadeLegal === "object") {
+      return resumoConformidadeLegal;
+    }
+    const ativos = servidores.filter((s) => Boolean(s.ativo));
+    const total = ativos.length;
+    const avaliados = ativos.map((s) => avaliarConformidadeLegalServidor(s));
+    const certidoesRegulares = avaliados.filter(
+      (a) => a.status_certidao === "REGULAR"
+    ).length;
+    const certidoesVencidas = avaliados.filter(
+      (a) => a.status_certidao === "VENCIDA"
+    ).length;
+    const certidoesPendentes = Math.max(
+      0,
+      total - certidoesRegulares - certidoesVencidas
+    );
+    const certidoesAlerta30d = avaliados.filter((a) =>
+      Boolean(a.alerta_renovacao_certidao)
+    ).length;
+    const capacitadosLeiLucas = avaliados.filter((a) =>
+      Boolean(a.capacitado_primeiros_socorros)
+    ).length;
+    return {
+      totalColaboradoresAtivos: total,
+      certidoesRegulares,
+      certidoesPendentes,
+      certidoesVencidas,
+      certidoesIrregulares: certidoesPendentes + certidoesVencidas,
+      certidoesAlerta30d,
+      pctCertidoesRegulares:
+        total > 0 ? Math.round((certidoesRegulares / total) * 1000) / 10 : 0,
+      capacitadosLeiLucas,
+      pendentesLeiLucas: Math.max(0, total - capacitadosLeiLucas),
+      pctCapacitadosLeiLucas:
+        total > 0 ? Math.round((capacitadosLeiLucas / total) * 1000) / 10 : 0,
+    };
+  }, [resumoConformidadeLegal, servidores]);
+
   // Lista Filtrada (sempre em ordem alfabética estrita por nome, independente do status ou filtro)
   const servidoresFiltrados = useMemo(() => {
     return servidores
@@ -407,6 +494,46 @@ export default function ServidoresTab({
         if (filtroVinculo !== "todos" && s.vinculo !== filtroVinculo) return false;
         if (filtroAcesso === "com_acesso" && !s.acesso_sistema) return false;
         if (filtroAcesso === "sem_acesso" && s.acesso_sistema) return false;
+
+        if (filtroConformidade !== "todos") {
+          const conf = avaliarConformidadeLegalServidor(s);
+          if (
+            filtroConformidade === "eca_irregular" &&
+            conf.status_certidao === "REGULAR"
+          ) {
+            return false;
+          }
+          if (
+            filtroConformidade === "eca_vencida" &&
+            conf.status_certidao !== "VENCIDA"
+          ) {
+            return false;
+          }
+          if (
+            filtroConformidade === "eca_pendente" &&
+            conf.status_certidao !== "PENDENTE"
+          ) {
+            return false;
+          }
+          if (
+            filtroConformidade === "eca_regular" &&
+            conf.status_certidao !== "REGULAR"
+          ) {
+            return false;
+          }
+          if (
+            filtroConformidade === "lucas_pendente" &&
+            conf.capacitado_primeiros_socorros
+          ) {
+            return false;
+          }
+          if (
+            filtroConformidade === "lucas_capacitado" &&
+            !conf.capacitado_primeiros_socorros
+          ) {
+            return false;
+          }
+        }
 
         if (!busca.trim()) return true;
         const q = busca.toLowerCase().trim();
@@ -421,7 +548,15 @@ export default function ServidoresTab({
         );
       })
       .sort(compararServidoresOrdenacao);
-  }, [servidores, filtroStatus, filtroCategoria, filtroVinculo, filtroAcesso, busca]);
+  }, [
+    servidores,
+    filtroStatus,
+    filtroCategoria,
+    filtroVinculo,
+    filtroAcesso,
+    filtroConformidade,
+    busca,
+  ]);
 
   // Detecta em tempo real se o CPF digitado no modal já pertence a outro(s) vínculo(s) na escola (Duplo Vínculo / 60h)
   const vinculosExistentesMesmoCpf = useMemo(() => {
@@ -512,6 +647,14 @@ export default function ServidoresTab({
       cpip_turno: turnoUnicoSugerido ? turnoSugerido : "Vespertino",
       cpip_dias: [],
       cpip_turnos_por_dia: {},
+      status_certidao: srvBase.status_certidao || "PENDENTE",
+      certidao_data_emissao: srvBase.certidao_data_emissao || "",
+      certidao_data_vencimento: srvBase.certidao_data_vencimento || "",
+      certidao_protocolo: srvBase.certidao_protocolo || "",
+      capacitado_primeiros_socorros: Boolean(
+        srvBase.capacitado_primeiros_socorros
+      ),
+      data_ultima_capacitacao: srvBase.data_ultima_capacitacao || "",
       telefone: srvBase.telefone || "",
       email: srvBase.email || "",
       acesso_sistema: Boolean(srvBase.acesso_sistema),
@@ -529,7 +672,7 @@ export default function ServidoresTab({
     setModalFormAberto(true);
   };
 
-  // Abrir modal de Novo Servidor
+  // Abrir modal de Novo Servidor / Colaborador
   const abrirNovoServidor = () => {
     setServidorEditando(null);
     setForm({
@@ -538,23 +681,33 @@ export default function ServidoresTab({
       cpf: "",
       matricula: "",
       cargo: "",
-      cargo_catalogo_id: "terceirizado_operacional",
+      cargo_catalogo_id: isSeedf ? "terceirizado_operacional" : "custom",
       subcargo: "",
       funcao_gratificada: "",
       padrao_carreira: "25",
       etapa_titulacao: "PQ5",
-      categoria: "terceirizado",
-      vinculo: "terceirizado",
-      empresa: "",
-      carga_horaria: "44h",
+      categoria: isSeedf ? "terceirizado" : "professor",
+      vinculo: isSeedf ? "terceirizado" : "clt",
+      empresa: isSeedf
+        ? ""
+        : perfilInstitucional?.nome_escola ||
+          localStorage.getItem("nome_escola") ||
+          "",
+      carga_horaria: isSeedf ? "44h" : "40h",
       turno: "Integral",
       turno_unico: false,
       setor: "",
       exibir_lotacao_folha: false,
-      horario_trabalho: "07:00 às 17:00",
+      horario_trabalho: isSeedf ? "07:00 às 17:00" : "07:30 às 17:30",
       cpip_turno: "Vespertino",
       cpip_dias: [],
       cpip_turnos_por_dia: {},
+      status_certidao: "PENDENTE",
+      certidao_data_emissao: "",
+      certidao_data_vencimento: "",
+      certidao_protocolo: "",
+      capacitado_primeiros_socorros: false,
+      data_ultima_capacitacao: "",
       telefone: "",
       email: "",
       acesso_sistema: false,
@@ -599,6 +752,8 @@ export default function ServidoresTab({
         : turnosFolha.esq
       : srv.cpip_turno || turnosFolha.dir || "Vespertino";
 
+    const confAtual = avaliarConformidadeLegalServidor(srv);
+
     setForm({
       id: srv.id,
       nome: srv.nome || "",
@@ -613,8 +768,16 @@ export default function ServidoresTab({
         srv.etapa_titulacao ||
         (String(srv.carga_horaria || "").startsWith("20") ? "PV5" : "PQ5"),
       categoria: srv.categoria || "administrativo",
-      vinculo: srv.vinculo || "efetivo",
-      empresa: srv.empresa || "SEEDF",
+      vinculo:
+        !isSeedf && srv.vinculo === "efetivo"
+          ? "clt"
+          : srv.vinculo || (isSeedf ? "efetivo" : "clt"),
+      empresa:
+        srv.empresa && (!(!isSeedf && srv.empresa.includes("SEEDF")))
+          ? srv.empresa
+          : isSeedf
+          ? "SEEDF"
+          : perfilInstitucional?.nome_escola || "Instituição de Ensino",
       carga_horaria: srv.carga_horaria || "40h",
       turno: turnoForm,
       turno_unico: Boolean(turnosFolha.unicoTurno),
@@ -630,6 +793,14 @@ export default function ServidoresTab({
         srv.cpip_turnos_por_dia && typeof srv.cpip_turnos_por_dia === "object"
           ? { ...srv.cpip_turnos_por_dia }
           : {},
+      status_certidao: confAtual.status_certidao || "PENDENTE",
+      certidao_data_emissao: confAtual.certidao_data_emissao || "",
+      certidao_data_vencimento: confAtual.certidao_data_vencimento || "",
+      certidao_protocolo: confAtual.certidao_protocolo || "",
+      capacitado_primeiros_socorros: Boolean(
+        confAtual.capacitado_primeiros_socorros
+      ),
+      data_ultima_capacitacao: confAtual.data_ultima_capacitacao || "",
       telefone: srv.telefone || "",
       email: srv.email || "",
       acesso_sistema: Boolean(srv.acesso_sistema),
@@ -679,15 +850,31 @@ export default function ServidoresTab({
       }
     }
 
+    const conformidadeSanitizada = avaliarConformidadeLegalServidor({
+      status_certidao: form.status_certidao,
+      certidao_data_emissao: form.certidao_data_emissao,
+      certidao_data_vencimento: form.certidao_data_vencimento,
+      certidao_protocolo: sanitizarProtocoloCertidaoLGPD(form.certidao_protocolo),
+      capacitado_primeiros_socorros: Boolean(form.capacitado_primeiros_socorros),
+      data_ultima_capacitacao: form.data_ultima_capacitacao,
+    });
+
     setSalvandoForm(true);
     try {
+      const empresaDefault =
+        form.vinculo === "terceirizado"
+          ? "Empresa Terceirizada"
+          : isSeedf
+          ? "SEEDF"
+          : perfilInstitucional?.nome_escola || "Instituição de Ensino";
       const resp = await onSalvarServidor({
         ...form,
+        ...conformidadeSanitizada,
         nome: form.nome.trim(),
         cpf: limparCPF(form.cpf),
         cargo: form.cargo.trim(),
         matricula: form.matricula.trim() || `ADM-${Date.now().toString().slice(-4)}`,
-        empresa: form.empresa.trim() || (form.vinculo === "terceirizado" ? "Empresa Terceirizada" : "SEEDF"),
+        empresa: form.empresa.trim() || empresaDefault,
         setor: form.setor.trim() || form.cargo.trim(),
         duplo_vinculo: Boolean(form.duplo_vinculo) || isCriandoDuploVinculo,
       });
@@ -816,6 +1003,203 @@ export default function ServidoresTab({
         </div>
       </div>
 
+      {/* ── PAINEL SUPERIOR DE CONFORMIDADE LEGAL OBRIGATÓRIA: ART. 59-A ECA (LEI 14.811/2024) & LEI LUCAS (LEI 13.722/2018) ── */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* Card 1: Certidão Semestral de Antecedentes Criminais — Art. 59-A do ECA */}
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex items-center gap-3">
+              <div
+                className={`h-11 w-11 rounded-xl flex items-center justify-center flex-shrink-0 ${
+                  metricasConformidade.certidoesVencidas > 0
+                    ? "bg-red-50 text-red-600 border border-red-200"
+                    : metricasConformidade.certidoesPendentes > 0
+                    ? "bg-amber-50 text-amber-600 border border-amber-200"
+                    : "bg-emerald-50 text-emerald-600 border border-emerald-200"
+                }`}
+              >
+                <ShieldCheckIcon className="h-6 w-6" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+                    Proteção Infantojuvenil • Art. 59-A do ECA
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-100 text-slate-700 border border-slate-200">
+                    Lei nº 14.811/2024 • Renovação 180 dias
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Certidões de antecedentes criminais de docentes, equipe, terceirizados e voluntários (LGPD: apenas status e protocolo).
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                setFiltroConformidade((prev) =>
+                  prev === "eca_irregular" ? "todos" : "eca_irregular"
+                )
+              }
+              className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition ${
+                filtroConformidade === "eca_irregular"
+                  ? "bg-amber-600 text-white border-amber-700 shadow-sm"
+                  : "bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-200"
+              }`}
+            >
+              {filtroConformidade === "eca_irregular"
+                ? "✕ Limpar Filtro ECA"
+                : `Filtrar Pendentes/Vencidas (${metricasConformidade.certidoesIrregulares})`}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5">
+            <button
+              type="button"
+              onClick={() =>
+                setFiltroConformidade((prev) =>
+                  prev === "eca_regular" ? "todos" : "eca_regular"
+                )
+              }
+              className={`p-2.5 rounded-xl border text-left transition ${
+                filtroConformidade === "eca_regular"
+                  ? "bg-emerald-100 border-emerald-500 ring-1 ring-emerald-400"
+                  : "bg-emerald-50/70 hover:bg-emerald-50 border-emerald-200"
+              }`}
+            >
+              <div className="text-[10px] font-extrabold uppercase text-emerald-800">
+                🟢 Regulares
+              </div>
+              <div className="text-lg font-black text-emerald-700 leading-tight mt-0.5">
+                {metricasConformidade.certidoesRegulares}
+                <span className="text-[11px] font-bold ml-1">
+                  ({metricasConformidade.pctCertidoesRegulares}%)
+                </span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setFiltroConformidade((prev) =>
+                  prev === "eca_pendente" ? "todos" : "eca_pendente"
+                )
+              }
+              className={`p-2.5 rounded-xl border text-left transition ${
+                filtroConformidade === "eca_pendente"
+                  ? "bg-amber-100 border-amber-500 ring-1 ring-amber-400"
+                  : "bg-amber-50/70 hover:bg-amber-50 border-amber-200"
+              }`}
+            >
+              <div className="text-[10px] font-extrabold uppercase text-amber-800">
+                🟡 Pendentes
+              </div>
+              <div className="text-lg font-black text-amber-700 leading-tight mt-0.5">
+                {metricasConformidade.certidoesPendentes}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setFiltroConformidade((prev) =>
+                  prev === "eca_vencida" ? "todos" : "eca_vencida"
+                )
+              }
+              className={`p-2.5 rounded-xl border text-left transition ${
+                filtroConformidade === "eca_vencida"
+                  ? "bg-red-100 border-red-500 ring-1 ring-red-400"
+                  : "bg-red-50/70 hover:bg-red-50 border-red-200"
+              }`}
+            >
+              <div className="text-[10px] font-extrabold uppercase text-red-800">
+                🔴 Vencidas (&gt;180d)
+              </div>
+              <div className="text-lg font-black text-red-700 leading-tight mt-0.5">
+                {metricasConformidade.certidoesVencidas}
+              </div>
+            </button>
+          </div>
+        </div>
+
+        {/* Card 2: Indicador Percentual da Equipe Capacitada — Lei Lucas (Lei nº 13.722/2018) */}
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm flex flex-col justify-between space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex items-center gap-3">
+              <div className="h-11 w-11 rounded-xl bg-rose-50 text-rose-600 border border-rose-200 flex items-center justify-center flex-shrink-0">
+                <HeartIcon className="h-6 w-6" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+                    Capacitação em Primeiros Socorros • Lei Lucas
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-50 text-rose-700 border border-rose-200">
+                    Lei Federal nº 13.722/2018
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Indicador obrigatório de professores e colaboradores ativos capacitados em noções básicas de primeiros socorros.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                setFiltroConformidade((prev) =>
+                  prev === "lucas_pendente" ? "todos" : "lucas_pendente"
+                )
+              }
+              className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition ${
+                filtroConformidade === "lucas_pendente"
+                  ? "bg-rose-600 text-white border-rose-700 shadow-sm"
+                  : "bg-rose-50 hover:bg-rose-100 text-rose-800 border-rose-200"
+              }`}
+            >
+              {filtroConformidade === "lucas_pendente"
+                ? "✕ Limpar Filtro Lei Lucas"
+                : `Sem Capacitação (${metricasConformidade.pendentesLeiLucas})`}
+            </button>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-baseline justify-between gap-2">
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl font-black text-slate-900">
+                  {metricasConformidade.pctCapacitadosLeiLucas}%
+                </span>
+                <span className="text-xs font-bold text-slate-600">
+                  da equipe ativa capacitada
+                </span>
+              </div>
+              <span className="text-xs font-extrabold text-emerald-700">
+                {metricasConformidade.capacitadosLeiLucas} de{" "}
+                {metricasConformidade.totalColaboradoresAtivos} colaboradores
+              </span>
+            </div>
+            <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden border border-slate-200/70">
+              <div
+                className="h-full rounded-full transition-all duration-300"
+                style={{
+                  width: `${Math.min(
+                    100,
+                    metricasConformidade.pctCapacitadosLeiLucas
+                  )}%`,
+                  background:
+                    metricasConformidade.pctCapacitadosLeiLucas >= 70
+                      ? "linear-gradient(90deg, #059669, #10b981)"
+                      : metricasConformidade.pctCapacitadosLeiLucas >= 35
+                      ? "linear-gradient(90deg, #d97706, #f59e0b)"
+                      : "linear-gradient(90deg, #e11d48, #f43f5e)",
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* ── Barra de Busca, Filtros e Botões de Ação ── */}
       <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -925,7 +1309,7 @@ export default function ServidoresTab({
         </div>
 
         {/* Filtros Secundários */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-1">
           <select
             value={filtroCategoria}
             onChange={(e) => setFiltroCategoria(e.target.value)}
@@ -944,9 +1328,9 @@ export default function ServidoresTab({
             onChange={(e) => setFiltroAcesso(e.target.value)}
             className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 outline-none focus:border-blue-500"
           >
-            <option value="todos">🔐 Todos (Com e Sem Acesso ao Sistema)</option>
-            <option value="com_acesso">✅ Com Acesso ao Sistema (Professores / Direção)</option>
-            <option value="sem_acesso">📋 Sem Acesso ao Sistema (Terceirizados / Registro Interno)</option>
+            <option value="todos">🔐 Todos (Com e Sem Acesso)</option>
+            <option value="com_acesso">✅ Com Acesso ao Sistema</option>
+            <option value="sem_acesso">📋 Sem Acesso (Terceirizados / Internos)</option>
           </select>
 
           <select
@@ -954,8 +1338,8 @@ export default function ServidoresTab({
             onChange={(e) => setFiltroVinculo(e.target.value)}
             className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 outline-none focus:border-blue-500"
           >
-            <option value="todos">🏛️ Todos os Vínculos Funcionais</option>
-            {VINCULOS_SERVIDOR.map((v) => (
+            <option value="todos">🏛️ Todos os Vínculos</option>
+            {vinculosOpcoesRede.map((v) => (
               <option key={v.value} value={v.value}>
                 {v.label}
               </option>
@@ -963,11 +1347,25 @@ export default function ServidoresTab({
           </select>
 
           <select
+            value={filtroConformidade}
+            onChange={(e) => setFiltroConformidade(e.target.value)}
+            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 outline-none focus:border-blue-500"
+          >
+            <option value="todos">🛡️ Conformidade ECA & Lei Lucas (Todos)</option>
+            <option value="eca_irregular">⚠️ Certidão Art. 59-A Pendente ou Vencida</option>
+            <option value="eca_vencida">🔴 Certidão Art. 59-A Vencida (&gt;180 dias)</option>
+            <option value="eca_pendente">🟡 Certidão Art. 59-A Pendente</option>
+            <option value="eca_regular">🟢 Certidão Art. 59-A Regular</option>
+            <option value="lucas_pendente">🩺 Lei Lucas: Pendente de Capacitação</option>
+            <option value="lucas_capacitado">✅ Lei Lucas: Capacitado em 1ºs Socorros</option>
+          </select>
+
+          <select
             value={filtroStatus}
             onChange={(e) => setFiltroStatus(e.target.value)}
             className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 outline-none focus:border-blue-500"
           >
-            <option value="ativos">🟢 Somente Servidores Ativos</option>
+            <option value="ativos">🟢 Somente Ativos</option>
             <option value="inativos">🔴 Somente Inativos / Desligados</option>
             <option value="todos">📋 Todos os Status</option>
           </select>
@@ -1012,11 +1410,13 @@ export default function ServidoresTab({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 text-[11px] font-extrabold uppercase tracking-wider text-slate-500 bg-slate-50/50">
-                  <th className="py-3.5 px-4">Servidor / Identificação</th>
+                  <th className="py-3.5 px-4">Colaborador / Identificação</th>
                   <th className="py-3.5 px-4">Cargo / Lotação / Empresa</th>
-                  <th className="py-3.5 px-4">Origem & Acesso</th>
+                  <th className="py-3.5 px-4">Conformidade (ECA & Lei Lucas)</th>
                   <th className="py-3.5 px-4">Vínculo & Jornada</th>
-                  <th className="py-3.5 px-4">Abonos / Ocorrências (Ano)</th>
+                  <th className="py-3.5 px-4">
+                    {isSeedf ? "Abonos / Ocorrências (Ano)" : "Ocorrências (Ano)"}
+                  </th>
                   <th className="py-3.5 px-4 text-center">Situação</th>
                   <th className="py-3.5 px-4 text-right">Ações</th>
                 </tr>
@@ -1102,7 +1502,7 @@ export default function ServidoresTab({
                       <td className="py-3.5 px-4">
                         <div className="font-semibold text-slate-800 text-xs flex flex-wrap items-center gap-1.5">
                           <span>{srv.cargo}</span>
-                          {(() => {
+                          {isSeedf && (() => {
                             const fgeMeta = getFuncaoGratificadaMeta(srv.funcao_gratificada);
                             if (!fgeMeta) return null;
                             return (
@@ -1117,50 +1517,112 @@ export default function ServidoresTab({
                         </div>
                         <div className="text-[11px] text-slate-500 mt-0.5">
                           {srv.setor || catMeta.label}
-                          {srv.empresa ? ` • ${srv.empresa}` : ""}
+                          {srv.empresa && (!(!isSeedf && srv.empresa.includes("SEEDF")))
+                            ? ` • ${srv.empresa}`
+                            : ""}
                         </div>
-                        <span
-                          className="inline-block mt-1 px-2 py-0.5 rounded-md text-[10px] font-bold"
-                          style={{
-                            backgroundColor: catMeta.bg,
-                            color: catMeta.cor,
-                          }}
-                        >
-                          {catMeta.label}
-                        </span>
-                      </td>
-
-                      {/* Origem & Acesso ao Sistema */}
-                      <td className="py-3.5 px-4">
-                        <div className="flex flex-col items-start gap-1">
-                          {srv.acesso_sistema ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              <ShieldCheckIcon className="h-3.5 w-3.5" />
-                              Com Acesso ao Sistema
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                              <IdentificationIcon className="h-3.5 w-3.5" />
-                              Sem Acesso (Interno)
-                            </span>
-                          )}
-
-                          <span className="text-[10px] text-slate-400 font-medium pl-1">
-                            {srv.origem === "professores"
-                              ? "Sincronizado de Professores"
-                              : srv.origem === "direcao"
-                              ? "Sincronizado da Direção"
-                              : srv.origem === "disciplinar"
-                              ? "Sincronizado Equipe Militar"
-                              : "Cadastro Administrativo"}
+                        <div className="flex flex-wrap items-center gap-1 mt-1">
+                          <span
+                            className="inline-block px-2 py-0.5 rounded-md text-[10px] font-bold"
+                            style={{
+                              backgroundColor: catMeta.bg,
+                              color: catMeta.cor,
+                            }}
+                          >
+                            {catMeta.label}
+                          </span>
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                              srv.acesso_sistema
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : "bg-slate-50 text-slate-600 border-slate-200"
+                            }`}
+                          >
+                            {srv.acesso_sistema ? "Com Login" : "Interno"}
                           </span>
                         </div>
+                      </td>
+
+                      {/* Conformidade Legal Obrigatória: Art. 59-A ECA (180 dias) & Lei Lucas */}
+                      <td className="py-3.5 px-4">
+                        {(() => {
+                          const conf = avaliarConformidadeLegalServidor(srv);
+                          return (
+                            <div className="flex flex-col items-start gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => abrirEditarServidor(srv)}
+                                title={
+                                  conf.certidao_data_vencimento
+                                    ? `Certidão Art. 59-A ECA: ${conf.status_certidao} • Vencimento: ${fmtDataBR(
+                                        conf.certidao_data_vencimento
+                                      )}${
+                                        conf.certidao_protocolo
+                                          ? ` • Prot: ${conf.certidao_protocolo}`
+                                          : ""
+                                      } (Clique para atualizar)`
+                                    : "Clique para registrar a Certidão Negativa de Antecedentes Criminais (Art. 59-A ECA — renovação semestral)"
+                                }
+                                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border transition ${
+                                  conf.status_certidao === "REGULAR"
+                                    ? conf.alerta_renovacao_certidao
+                                      ? "bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300"
+                                      : "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200"
+                                    : conf.status_certidao === "VENCIDA"
+                                    ? "bg-red-50 hover:bg-red-100 text-red-700 border-red-300"
+                                    : "bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200"
+                                }`}
+                              >
+                                <ShieldCheckIcon className="h-3.5 w-3.5" />
+                                <span>
+                                  ECA:{" "}
+                                  {conf.status_certidao === "REGULAR"
+                                    ? conf.alerta_renovacao_certidao
+                                      ? `Vence em ${conf.dias_para_vencer_certidao}d`
+                                      : "Regular"
+                                    : conf.status_certidao === "VENCIDA"
+                                    ? "Vencida"
+                                    : "Pendente"}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => abrirEditarServidor(srv)}
+                                title={
+                                  conf.capacitado_primeiros_socorros
+                                    ? `Capacitado em Primeiros Socorros (Lei Lucas)${
+                                        conf.data_ultima_capacitacao
+                                          ? ` em ${fmtDataBR(
+                                              conf.data_ultima_capacitacao
+                                            )}`
+                                          : ""
+                                      }`
+                                    : "Clique para registrar capacitação em Primeiros Socorros (Lei Lucas — Lei nº 13.722/2018)"
+                                }
+                                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border transition ${
+                                  conf.capacitado_primeiros_socorros
+                                    ? "bg-teal-50 hover:bg-teal-100 text-teal-800 border-teal-200"
+                                    : "bg-slate-100 hover:bg-slate-200 text-slate-600 border-slate-200"
+                                }`}
+                              >
+                                <HeartIcon className="h-3 w-3" />
+                                <span>
+                                  Lei Lucas:{" "}
+                                  {conf.capacitado_primeiros_socorros
+                                    ? "Capacitado"
+                                    : "Pendente"}
+                                </span>
+                              </button>
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       {/* Vínculo & Jornada */}
                       <td className="py-3.5 px-4">
                         <div className="text-xs font-bold text-slate-700">
-                          {getVinculoLabel(srv.vinculo)}
+                          {getVinculoLabel(srv.vinculo, isSeedf)}
                         </div>
                         <div className="text-[11px] text-slate-500 mt-0.5">
                           <span className="font-semibold text-slate-700">{srv.carga_horaria || "40h"}</span> • {srv.turno || "Integral"}
@@ -1170,7 +1632,7 @@ export default function ServidoresTab({
                             🕒 {srv.horario_trabalho}
                           </div>
                         )}
-                        {(() => {
+                        {isSeedf && (() => {
                           const resumoCpip = formatarResumoCPIP(srv);
                           if (!resumoCpip) return null;
                           return (
@@ -1186,38 +1648,42 @@ export default function ServidoresTab({
                         })()}
                       </td>
 
-                      {/* Abonos / Ocorrências no Ano */}
+                      {/* Abonos (exclusivo SEEDF LC 840) / Ocorrências no Ano */}
                       <td className="py-3.5 px-4">
                         <div className="space-y-1.5 max-w-[185px]">
-                          <div className="flex items-center justify-between text-[11px]">
-                            <span className="font-semibold text-slate-600">Abonos:</span>
-                            <span
-                              className={`font-extrabold ${
-                                st.abonosUsados >= LIMITE_ABONOS_ANUAL
-                                  ? "text-red-600"
-                                  : "text-emerald-700"
-                              }`}
-                            >
-                              {st.abonosUsados}/{LIMITE_ABONOS_ANUAL} usados
-                            </span>
-                          </div>
-                          <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                            <div
-                              className="h-full rounded-full transition-all"
-                              style={{
-                                width: `${Math.min(
-                                  100,
-                                  (st.abonosUsados / LIMITE_ABONOS_ANUAL) * 100
-                                )}%`,
-                                backgroundColor:
-                                  st.abonosUsados >= LIMITE_ABONOS_ANUAL
-                                    ? "#dc2626"
-                                    : st.abonosUsados >= 3
-                                    ? "#f59e0b"
-                                    : "#10b981",
-                              }}
-                            />
-                          </div>
+                          {isSeedf && (
+                            <>
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="font-semibold text-slate-600">Abonos:</span>
+                                <span
+                                  className={`font-extrabold ${
+                                    st.abonosUsados >= LIMITE_ABONOS_ANUAL
+                                      ? "text-red-600"
+                                      : "text-emerald-700"
+                                  }`}
+                                >
+                                  {st.abonosUsados}/{LIMITE_ABONOS_ANUAL} usados
+                                </span>
+                              </div>
+                              <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                                <div
+                                  className="h-full rounded-full transition-all"
+                                  style={{
+                                    width: `${Math.min(
+                                      100,
+                                      (st.abonosUsados / LIMITE_ABONOS_ANUAL) * 100
+                                    )}%`,
+                                    backgroundColor:
+                                      st.abonosUsados >= LIMITE_ABONOS_ANUAL
+                                        ? "#dc2626"
+                                        : st.abonosUsados >= 3
+                                        ? "#f59e0b"
+                                        : "#10b981",
+                                  }}
+                                />
+                              </div>
+                            </>
+                          )}
 
                           <div className="flex flex-wrap gap-1 pt-0.5">
                             {st.diasAtestado > 0 && (
@@ -1399,7 +1865,11 @@ export default function ServidoresTab({
                     <span className="px-1.5 py-0.5 rounded bg-emerald-200/80 text-emerald-950 font-extrabold border border-emerald-400">
                       verde claro
                     </span>{" "}
-                    são renderizados diretamente na Folha de Frequência Oficial SEEDF impressa para assinatura do servidor.
+                    são renderizados diretamente na{" "}
+                    {isSeedf
+                      ? "Folha de Frequência Oficial SEEDF"
+                      : "Folha Individual de Frequência e Ponto (CLT)"}{" "}
+                    impressa para assinatura.
                   </div>
                 </div>
                 <span className="hidden md:inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase bg-white text-emerald-800 border border-emerald-300 flex-shrink-0">
@@ -1442,7 +1912,7 @@ export default function ServidoresTab({
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-indigo-700 text-white text-[10px] font-extrabold uppercase tracking-wider">
-                        Duplo Vínculo SEEDF (60h)
+                        {isSeedf ? "Duplo Vínculo SEEDF (60h)" : "Duplo Vínculo Funcional"}
                       </span>
                       <span className="text-xs font-extrabold text-indigo-950">
                         {servidorEditando
@@ -1542,10 +2012,18 @@ export default function ServidoresTab({
 
                 <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-300/90">
                   <label className="block text-xs font-bold uppercase text-emerald-950 mb-1">
-                    Vínculo Funcional *
+                    {isSeedf ? "Vínculo Funcional *" : "Regime / Vínculo Trabalhista *"}
                   </label>
                   <select
-                    value={form.vinculo === "readaptado" ? "efetivo" : form.vinculo}
+                    value={
+                      form.vinculo === "readaptado"
+                        ? isSeedf
+                          ? "efetivo"
+                          : "clt"
+                        : !isSeedf && form.vinculo === "efetivo"
+                        ? "clt"
+                        : form.vinculo
+                    }
                     onChange={(e) => {
                       const novoVinc = e.target.value;
                       const sugerido =
@@ -1562,13 +2040,17 @@ export default function ServidoresTab({
                         vinculo: novoVinc,
                         cargo_catalogo_id: sugerido ? sugerido.id : form.cargo_catalogo_id,
                         ...(novoVinc === "voluntario" && !form.cargo.trim()
-                          ? { cargo: "Educador Social Voluntário (ESV)" }
+                          ? {
+                              cargo: isSeedf
+                                ? "Educador Social Voluntário (ESV)"
+                                : "Voluntário Institucional",
+                            }
                           : {}),
                       });
                     }}
                     className="w-full rounded-xl border border-emerald-400 bg-emerald-50/90 px-3 py-2.5 text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
                   >
-                    {VINCULOS_SERVIDOR.map((v) => (
+                    {vinculosOpcoesRede.map((v) => (
                       <option key={v.value} value={v.value}>
                         {v.label}
                       </option>
@@ -1585,8 +2067,12 @@ export default function ServidoresTab({
                 >
                   <label className="block text-xs font-bold uppercase text-emerald-950 mb-1">
                     {!servidorEditando && vinculosExistentesMesmoCpf.length > 0
-                      ? "2ª Matrícula / Contrato SIGEP *"
-                      : "Matrícula / Contrato SIGEP"}
+                      ? isSeedf
+                        ? "2ª Matrícula / Contrato SIGEP *"
+                        : "2ª Matrícula / Registro Funcional *"
+                      : isSeedf
+                      ? "Matrícula / Contrato SIGEP"
+                      : "Matrícula / Registro (eSocial / RH)"}
                   </label>
                   <input
                     type="text"
@@ -1596,15 +2082,54 @@ export default function ServidoresTab({
                     placeholder={
                       !servidorEditando && vinculosExistentesMesmoCpf.length > 0
                         ? "Ex: 70606579 (Obrigatório p/ 2º vínculo)"
-                        : "Ex: 0027596-4 ou TERC-04"
+                        : isSeedf
+                        ? "Ex: 0027596-4 ou TERC-04"
+                        : "Ex: CLT-0104 ou Matrícula eSocial"
                     }
                     className="w-full rounded-xl border border-emerald-400 bg-emerald-50/90 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
                   />
                 </div>
               </div>
 
-              {/* ── PAINEL NORMATIVO SEEDF: CARGO, SUB-CARGO (ESPECIALIDADE), FUNÇÃO (FGE) E PADRÃO SIGEP ── */}
-              {(() => {
+              {/* ── CARGO & FUNÇÃO: PAINEL NORMATIVO SEEDF vs WHITE-LABEL CLT (ESCOLAS PARTICULARES) ── */}
+              {!isSeedf ? (
+                <div className="bg-emerald-50/75 p-4 rounded-xl border-2 border-emerald-300 space-y-3 shadow-sm">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-950">
+                    🏢 Dados do Cargo, Função e Especialidade (Quadro Institucional / CLT)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="block text-xs font-bold uppercase text-emerald-950 mb-1">
+                        Cargo / Função Desempenhada *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={form.cargo}
+                        onChange={(e) =>
+                          setForm({ ...form, cargo: e.target.value })
+                        }
+                        placeholder="Ex: Professor(a) — Matemática / Auxiliar de Limpeza / Vigilante"
+                        className="w-full rounded-xl border border-emerald-400 bg-white px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold uppercase text-emerald-950 mb-1">
+                        Componente / Área de Atuação (Opcional)
+                      </label>
+                      <input
+                        type="text"
+                        value={form.subcargo}
+                        onChange={(e) =>
+                          setForm({ ...form, subcargo: e.target.value })
+                        }
+                        placeholder="Ex: Educação Infantil / Portaria / Cantina Escolar"
+                        className="w-full rounded-xl border border-emerald-400 bg-white px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : (() => {
                 const cargosRecomendados = CATALOGO_CARGOS_SEEDF.filter(
                   (c) =>
                     c.categorias.includes(form.categoria) ||
@@ -2022,8 +2547,8 @@ export default function ServidoresTab({
                 </div>
               </div>
 
-              {/* ── PASSO 26: CPIP — COORDENAÇÃO PEDAGÓGICA INDIVIDUAL (NÃO PRESENCIAL) NA FOLHA DE PONTO ── */}
-              {isServidorElegivelCPIP(form) && (() => {
+              {/* ── PASSO 26: CPIP — EXCLUSIVA DE PUBLICA_SEEDF ── */}
+              {isSeedf && isServidorElegivelCPIP(form) && (() => {
                 const diasSelecionados = Array.isArray(form.cpip_dias)
                   ? form.cpip_dias.map(Number).filter((d) => d >= 1 && d <= 5)
                   : [];
@@ -2259,6 +2784,196 @@ export default function ServidoresTab({
                 );
               })()}
 
+              {/* ── PAINEL DE CONFORMIDADE LEGAL OBRIGATÓRIA: ART. 59-A ECA (LEI 14.811/2024) & LEI LUCAS (LEI 13.722/2018) ── */}
+              <div className="p-4 rounded-xl bg-slate-50 border-2 border-blue-200/90 space-y-4 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
+                  <div>
+                    <div className="text-xs font-extrabold uppercase tracking-wider text-slate-900 flex items-center gap-1.5">
+                      <ShieldCheckIcon className="h-4 w-4 text-blue-700" />
+                      <span>
+                        Conformidade Legal Obrigatória — Proteção Infantojuvenil & Segurança Escolar
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 mt-0.5">
+                      Exigível para todos os colaboradores que atuam no ambiente escolar (docentes, gestão, celetistas, terceirizados de limpeza/vigilância/cantina e voluntários).
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-blue-100 text-blue-900 border border-blue-200">
+                    Art. 59-A ECA + Lei Lucas
+                  </span>
+                </div>
+
+                {/* Bloco 1: Certidão Negativa de Antecedentes Criminais (Art. 59-A ECA — Lei nº 14.811/2024) */}
+                <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-slate-800">
+                      1. Certidão de Antecedentes Criminais — Art. 59-A do ECA (Lei nº 14.811/2024)
+                    </span>
+                    <span className="text-[10px] font-bold text-slate-500">
+                      Atualização obrigatória a cada 6 meses (+180 dias)
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                        Status da Certidão
+                      </label>
+                      <select
+                        value={form.status_certidao || "PENDENTE"}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            status_certidao: e.target.value,
+                          })
+                        }
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-extrabold text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none"
+                      >
+                        {STATUS_CERTIDAO_ECA.map((st) => (
+                          <option key={st.value} value={st.value}>
+                            {st.shortLabel}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                        Data de Emissão
+                      </label>
+                      <input
+                        type="date"
+                        value={form.certidao_data_emissao || ""}
+                        onChange={(e) => {
+                          const novaEmissao = e.target.value;
+                          const vencAuto = calcularVencimentoCertidao180Dias(
+                            novaEmissao
+                          );
+                          const hojeIso = new Date().toISOString().slice(0, 10);
+                          setForm({
+                            ...form,
+                            certidao_data_emissao: novaEmissao,
+                            certidao_data_vencimento: vencAuto,
+                            status_certidao: !novaEmissao
+                              ? "PENDENTE"
+                              : vencAuto && vencAuto < hojeIso
+                              ? "VENCIDA"
+                              : "REGULAR",
+                          });
+                        }}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-blue-500 outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                        Vencimento (+180 dias)
+                      </label>
+                      <input
+                        type="date"
+                        value={form.certidao_data_vencimento || ""}
+                        onChange={(e) => {
+                          const novoVenc = e.target.value;
+                          const max180 = form.certidao_data_emissao
+                            ? calcularVencimentoCertidao180Dias(
+                                form.certidao_data_emissao
+                              )
+                            : "";
+                          const vencFinal =
+                            max180 && novoVenc > max180 ? max180 : novoVenc;
+                          const hojeIso = new Date().toISOString().slice(0, 10);
+                          setForm({
+                            ...form,
+                            certidao_data_vencimento: vencFinal,
+                            ...(vencFinal && vencFinal < hojeIso
+                              ? { status_certidao: "VENCIDA" }
+                              : {}),
+                          });
+                        }}
+                        className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-blue-500 outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                        Nº / Protocolo de Verificação
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={120}
+                        value={form.certidao_protocolo || ""}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            certidao_protocolo: sanitizarProtocoloCertidaoLGPD(
+                              e.target.value
+                            ),
+                          })
+                        }
+                        placeholder="Ex: TJDFT/PF 2026.009182-4"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-mono font-semibold text-slate-800 focus:ring-2 focus:ring-blue-500 outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="p-2.5 rounded-lg bg-blue-50/80 border border-blue-200 text-[11px] text-blue-950 leading-snug">
+                    <strong>Salvaguarda LGPD (Lei nº 13.709/2018):</strong> Registre exclusivamente o status administrativo, as datas de emissão/validade semestral e o código/protocolo de verificação da certidão. <strong>Jamais insira detalhes ou narrativas de processos criminais em texto aberto.</strong>
+                  </div>
+                </div>
+
+                {/* Bloco 2: Capacitação em Primeiros Socorros — Lei Lucas (Lei nº 13.722/2018) */}
+                <div className="p-3.5 rounded-xl bg-white border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <label className="flex items-start gap-3 cursor-pointer select-none flex-1">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(form.capacitado_primeiros_socorros)}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          capacitado_primeiros_socorros: e.target.checked,
+                          data_ultima_capacitacao:
+                            e.target.checked && !form.data_ultima_capacitacao
+                              ? new Date().toISOString().slice(0, 10)
+                              : form.data_ultima_capacitacao,
+                        })
+                      }
+                      className="mt-0.5 h-5 w-5 rounded border-rose-400 text-rose-600 focus:ring-rose-500 cursor-pointer"
+                    />
+                    <div>
+                      <div className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                        <HeartIcon className="h-4 w-4 text-rose-600" />
+                        <span>
+                          2. Capacitado(a) em Noções Básicas de Primeiros Socorros — Lei Lucas (Lei nº 13.722/2018)
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Contabiliza este profissional no indicador percentual de equipe capacitada da unidade escolar.
+                      </p>
+                    </div>
+                  </label>
+
+                  <div className="sm:w-52 flex-shrink-0">
+                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                      Data da Última Capacitação
+                    </label>
+                    <input
+                      type="date"
+                      value={form.data_ultima_capacitacao || ""}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          data_ultima_capacitacao: e.target.value,
+                          ...(e.target.value
+                            ? { capacitado_primeiros_socorros: true }
+                            : {}),
+                        })
+                      }
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-rose-500 outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
               {/* Contato */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -2489,19 +3204,105 @@ export default function ServidoresTab({
                   negociacoesPendentes: 0,
                   negociacoesConcluidas: 0,
                 };
+                const confDossie = avaliarConformidadeLegalServidor(dossieServidor);
                 return (
-                  <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                    <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200">
-                      <div className="text-xs font-bold uppercase text-emerald-800">
-                        Cota de Abonos Anuais
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div
+                        className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${
+                          confDossie.status_certidao === "REGULAR"
+                            ? "bg-emerald-50/80 border-emerald-200"
+                            : confDossie.status_certidao === "VENCIDA"
+                            ? "bg-red-50/80 border-red-200"
+                            : "bg-amber-50/80 border-amber-200"
+                        }`}
+                      >
+                        <div>
+                          <div className="text-[11px] font-extrabold uppercase text-slate-800">
+                            🛡️ Certidão Art. 59-A ECA (Lei 14.811/2024)
+                          </div>
+                          <div className="text-xs font-bold text-slate-700 mt-0.5">
+                            Status: <strong>{confDossie.status_certidao}</strong>
+                            {confDossie.certidao_data_vencimento
+                              ? ` • Vence em ${fmtDataBR(
+                                  confDossie.certidao_data_vencimento
+                                )}`
+                              : " • Sem data registrada"}
+                          </div>
+                          {confDossie.certidao_protocolo && (
+                            <div className="text-[11px] font-mono text-slate-600 mt-0.5">
+                              Protocolo: {confDossie.certidao_protocolo}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const alvo = dossieServidor;
+                            setDossieServidorId(null);
+                            abrirEditarServidor(alvo);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-extrabold text-slate-800 hover:bg-slate-50 flex-shrink-0"
+                        >
+                          Atualizar
+                        </button>
                       </div>
-                      <div className="text-2xl font-extrabold text-emerald-700 mt-1">
-                        {st.abonosUsados} / {LIMITE_ABONOS_ANUAL}
-                      </div>
-                      <div className="text-xs text-emerald-700 mt-0.5">
-                        Restam <strong>{st.abonosRestantes}</strong> abono(s) no ano
+
+                      <div
+                        className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${
+                          confDossie.capacitado_primeiros_socorros
+                            ? "bg-teal-50/80 border-teal-200"
+                            : "bg-slate-50 border-slate-200"
+                        }`}
+                      >
+                        <div>
+                          <div className="text-[11px] font-extrabold uppercase text-slate-800">
+                            🩺 Capacitação Lei Lucas (Lei 13.722/2018)
+                          </div>
+                          <div className="text-xs font-bold text-slate-700 mt-0.5">
+                            {confDossie.capacitado_primeiros_socorros
+                              ? `Capacitado(a) em Primeiros Socorros${
+                                  confDossie.data_ultima_capacitacao
+                                    ? ` (${fmtDataBR(
+                                        confDossie.data_ultima_capacitacao
+                                      )})`
+                                    : ""
+                                }`
+                              : "Capacitação pendente de registro"}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const alvo = dossieServidor;
+                            setDossieServidorId(null);
+                            abrirEditarServidor(alvo);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-extrabold text-slate-800 hover:bg-slate-50 flex-shrink-0"
+                        >
+                          Registrar
+                        </button>
                       </div>
                     </div>
+
+                    <div
+                      className={`grid grid-cols-1 ${
+                        isSeedf ? "md:grid-cols-4" : "md:grid-cols-3"
+                      } gap-4`}
+                    >
+                      {isSeedf && (
+                        <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                          <div className="text-xs font-bold uppercase text-emerald-800">
+                            Cota de Abonos Anuais
+                          </div>
+                          <div className="text-2xl font-extrabold text-emerald-700 mt-1">
+                            {st.abonosUsados} / {LIMITE_ABONOS_ANUAL}
+                          </div>
+                          <div className="text-xs text-emerald-700 mt-0.5">
+                            Restam <strong>{st.abonosRestantes}</strong> abono(s) no ano
+                          </div>
+                        </div>
+                      )}
 
                     <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200">
                       <div className="text-xs font-bold uppercase text-blue-800">
@@ -2539,6 +3340,7 @@ export default function ServidoresTab({
                       </div>
                     </div>
                   </div>
+                  </div>
                 );
               })()}
 
@@ -2546,10 +3348,10 @@ export default function ServidoresTab({
               <div>
                 <div className="flex items-center justify-between mb-3">
                   <h4 className="text-sm font-extrabold uppercase tracking-wider text-slate-700">
-                    Histórico de Frequência, Abonos, Atestados e Acordos ({ocorrenciasDoDossie.length})
+                    Histórico de Frequência, Atestados e Ocorrências ({ocorrenciasDoDossie.length})
                   </h4>
-                  <div className="flex gap-1.5">
-                    {TIPOS_OCORRENCIA_ADMIN.map((t) => (
+                  <div className="flex gap-1.5 flex-wrap">
+                    {tiposOcorrenciaRede.map((t) => (
                       <button
                         key={t.value}
                         type="button"
@@ -3156,7 +3958,10 @@ export default function ServidoresTab({
                     <span className="px-1.5 py-0.5 rounded bg-emerald-200/80 text-emerald-950 font-extrabold border border-emerald-400">
                       verde claro
                     </span>{" "}
-                    são renderizados diretamente no cabeçalho, nos quadros de Assinatura (Responsável, Chefia e Superior) e no quadro de Observações da Folha de Frequência Oficial SEEDF.
+                    são renderizados diretamente no cabeçalho, nos quadros de Assinatura (Responsável, Chefia e Superior) e no quadro de Observações{" "}
+                    {isSeedf
+                      ? "da Folha de Frequência Oficial SEEDF."
+                      : "da Folha Individual de Frequência e Ponto da Escola."}
                   </div>
                 </div>
                 <span className="hidden md:inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase bg-white text-emerald-800 border border-emerald-300 flex-shrink-0">
@@ -3186,17 +3991,22 @@ export default function ServidoresTab({
                         onClick={() =>
                           setCfgHorarioCabecalho({
                             ...cfgHorarioCabecalho,
-                            modoLogoCabecalho: "brasao_gdf",
+                            modoLogoCabecalho: isSeedf
+                              ? "brasao_gdf"
+                              : "logo_escola",
                           })
                         }
                         className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition ${
-                          (cfgHorarioCabecalho.modoLogoCabecalho || "brasao_gdf") ===
-                          "brasao_gdf"
+                          (cfgHorarioCabecalho.modoLogoCabecalho ||
+                            (isSeedf ? "brasao_gdf" : "logo_escola")) ===
+                          (isSeedf ? "brasao_gdf" : "logo_escola")
                             ? "bg-emerald-700 text-white shadow-sm"
                             : "text-slate-700 hover:bg-emerald-50"
                         }`}
                       >
-                        🏛️ Brasão Oficial GDF (Padrão)
+                        {isSeedf
+                          ? "🏛️ Brasão Oficial GDF (Padrão)"
+                          : "🏫 Logo da Escola (Padrão)"}
                       </button>
                       <button
                         type="button"
@@ -3239,20 +4049,32 @@ export default function ServidoresTab({
                       <div className="h-14 w-14 rounded-lg border border-emerald-300 bg-white flex items-center justify-center p-1 flex-shrink-0">
                         {cfgHorarioCabecalho.modoLogoCabecalho === "ocultar" ? (
                           <span className="text-[10px] font-bold text-slate-400 text-center leading-tight">
-                            Sem Brasão
+                            Sem Logo
                           </span>
-                        ) : (
+                        ) : cfgHorarioCabecalho.modoLogoCabecalho ===
+                            "personalizado" &&
+                          cfgHorarioCabecalho.logoEsquerdaDataUrl ? (
                           <img
-                            src={
-                              cfgHorarioCabecalho.modoLogoCabecalho ===
-                                "personalizado" &&
-                              cfgHorarioCabecalho.logoEsquerdaDataUrl
-                                ? cfgHorarioCabecalho.logoEsquerdaDataUrl
-                                : brasaoDfImg
-                            }
-                            alt="Preview Brasão Esquerdo"
+                            src={cfgHorarioCabecalho.logoEsquerdaDataUrl}
+                            alt="Preview Logo Esquerdo"
                             className="max-h-12 max-w-12 object-contain"
                           />
+                        ) : isSeedf ? (
+                          <img
+                            src={brasaoDfImg}
+                            alt="Preview Brasão Oficial GDF"
+                            className="max-h-12 max-w-12 object-contain"
+                          />
+                        ) : logoEscolaWhiteLabelEsq ? (
+                          <img
+                            src={logoEscolaWhiteLabelEsq}
+                            alt="Preview Logo da Escola"
+                            className="max-h-12 max-w-12 object-contain"
+                          />
+                        ) : (
+                          <span className="text-[10px] font-bold text-slate-400 text-center leading-tight">
+                            Logo Escola
+                          </span>
                         )}
                       </div>
                       <div className="flex-1 min-w-0 space-y-1.5">
@@ -3321,8 +4143,10 @@ export default function ServidoresTab({
                         ) : (
                           <p className="text-[11px] text-emerald-900 leading-snug">
                             {cfgHorarioCabecalho.modoLogoCabecalho === "ocultar"
-                              ? "O cabeçalho será impresso sem imagem de brasão à esquerda."
-                              : "Utilizando o Brasão Oficial do Distrito Federal (GDF / SEEDF)."}
+                              ? "O cabeçalho será impresso sem imagem à esquerda."
+                              : isSeedf
+                              ? "Utilizando o Brasão Oficial do Distrito Federal (GDF / SEEDF)."
+                              : "Utilizando a logomarca institucional cadastrada para esta unidade escolar."}
                           </p>
                         )}
                       </div>
@@ -3417,7 +4241,11 @@ export default function ServidoresTab({
                               logoDireitaDataUrl: e.target.value,
                             })
                           }
-                          placeholder="Ex: Logo CCMDF / Brasão da Escola (URL ou Upload)"
+                          placeholder={
+                            isSeedf
+                              ? "Ex: Logo CCMDF / Brasão da Escola (URL ou Upload)"
+                              : "Ex: Selo / 2ª Logomarca da Escola (URL ou Upload)"
+                          }
                           className="w-full rounded-lg border border-emerald-400 bg-emerald-50/70 px-2.5 py-1 text-[11px] font-semibold text-slate-800 outline-none"
                         />
                       </div>
@@ -3440,7 +4268,11 @@ export default function ServidoresTab({
                           orgaoTitulo: e.target.value,
                         })
                       }
-                      placeholder="Ex: SECRETARIA DE ESTADO DE EDUCAÇÃO"
+                      placeholder={
+                        isSeedf
+                          ? "Ex: SECRETARIA DE ESTADO DE EDUCAÇÃO"
+                          : "Ex: MANTENEDORA / INSTITUIÇÃO DE ENSINO LTDA"
+                      }
                       className="w-full rounded-xl border border-emerald-400 bg-emerald-50/90 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
                     />
                   </div>
@@ -3458,49 +4290,55 @@ export default function ServidoresTab({
                           cnpjOrgao: e.target.value,
                         })
                       }
-                      placeholder="Ex: 00.394.676/0001-07"
+                      placeholder={
+                        isSeedf
+                          ? "Ex: 00.394.676/0001-07"
+                          : "Ex: 12.345.678/0001-90"
+                      }
                       className="w-full rounded-xl border border-emerald-400 bg-emerald-50/90 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
                     />
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                  <div className="p-2.5 rounded-xl bg-emerald-50/75 border border-emerald-300/90">
-                    <label className="block text-xs font-bold uppercase text-emerald-950 mb-1">
-                      Código UA (Regional)
-                    </label>
-                    <input
-                      type="text"
-                      value={cfgHorarioCabecalho.ua}
-                      onChange={(e) =>
-                        setCfgHorarioCabecalho({
-                          ...cfgHorarioCabecalho,
-                          ua: e.target.value,
-                        })
-                      }
-                      placeholder="Ex: 007"
-                      className="w-full rounded-xl border border-emerald-400 bg-emerald-50/90 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
-                    />
-                  </div>
+                {isSeedf && (
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                    <div className="p-2.5 rounded-xl bg-emerald-50/75 border border-emerald-300/90">
+                      <label className="block text-xs font-bold uppercase text-emerald-950 mb-1">
+                        Código UA (Regional)
+                      </label>
+                      <input
+                        type="text"
+                        value={cfgHorarioCabecalho.ua}
+                        onChange={(e) =>
+                          setCfgHorarioCabecalho({
+                            ...cfgHorarioCabecalho,
+                            ua: e.target.value,
+                          })
+                        }
+                        placeholder="Ex: 007"
+                        className="w-full rounded-xl border border-emerald-400 bg-emerald-50/90 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
+                      />
+                    </div>
 
-                  <div className="sm:col-span-3 p-2.5 rounded-xl bg-emerald-50/75 border border-emerald-300/90">
-                    <label className="block text-xs font-bold uppercase text-emerald-950 mb-1">
-                      Coordenação Regional de Ensino (CRE) / Diretoria Regional
-                    </label>
-                    <input
-                      type="text"
-                      value={cfgHorarioCabecalho.cre}
-                      onChange={(e) =>
-                        setCfgHorarioCabecalho({
-                          ...cfgHorarioCabecalho,
-                          cre: e.target.value,
-                        })
-                      }
-                      placeholder="Ex: COORDENAÇÃO REGIONAL DE ENSINO DE PLANALTINA"
-                      className="w-full rounded-xl border border-emerald-400 bg-emerald-50/90 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
-                    />
+                    <div className="sm:col-span-3 p-2.5 rounded-xl bg-emerald-50/75 border border-emerald-300/90">
+                      <label className="block text-xs font-bold uppercase text-emerald-950 mb-1">
+                        Coordenação Regional de Ensino (CRE) / Diretoria Regional
+                      </label>
+                      <input
+                        type="text"
+                        value={cfgHorarioCabecalho.cre}
+                        onChange={(e) =>
+                          setCfgHorarioCabecalho({
+                            ...cfgHorarioCabecalho,
+                            cre: e.target.value,
+                          })
+                        }
+                        placeholder="Ex: COORDENAÇÃO REGIONAL DE ENSINO DE PLANALTINA"
+                        className="w-full rounded-xl border border-emerald-400 bg-emerald-50/90 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
+                      />
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
 
               {/* 2. IDENTIFICAÇÃO DA UNIDADE ESCOLAR (LOCAL DE EXERCÍCIO E LOTAÇÃO) */}
@@ -3515,7 +4353,9 @@ export default function ServidoresTab({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="p-2.5 rounded-xl bg-emerald-50/75 border border-emerald-300/90">
                     <label className="block text-xs font-bold uppercase text-emerald-950 mb-1">
-                      Código do Estabelecimento (Exercício)
+                      {isSeedf
+                        ? "Código do Estabelecimento (Exercício)"
+                        : "Código INEP / Identificação da Unidade"}
                     </label>
                     <input
                       type="text"
@@ -3526,7 +4366,11 @@ export default function ServidoresTab({
                           codigoExercicio: e.target.value,
                         })
                       }
-                      placeholder="Ex: 990230000043"
+                      placeholder={
+                        isSeedf
+                          ? "Ex: 990230000043"
+                          : "Ex: 53000000 (Código INEP)"
+                      }
                       className="w-full rounded-xl border border-emerald-400 bg-emerald-50/90 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
                     />
                   </div>
@@ -3545,7 +4389,11 @@ export default function ServidoresTab({
                           nomeEscola: e.target.value,
                         })
                       }
-                      placeholder="Ex: CENTRO DE ENSINO FUNDAMENTAL 04 DE PLANALTINA - COLEGIO CM"
+                      placeholder={
+                        isSeedf
+                          ? "Ex: CENTRO DE ENSINO FUNDAMENTAL 04 DE PLANALTINA - COLEGIO CM"
+                          : "Ex: COLÉGIO MODELO — UNIDADE MATRIZ"
+                      }
                       className="w-full rounded-xl border border-emerald-400 bg-emerald-50/90 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
                     />
                   </div>
@@ -3566,7 +4414,11 @@ export default function ServidoresTab({
                           codigoLotacaoPadrao: e.target.value,
                         })
                       }
-                      placeholder="Ex: 990230000000 (se divergir)"
+                      placeholder={
+                        isSeedf
+                          ? "Ex: 990230000000 (se divergir)"
+                          : "Ex: UNID-02 (se divergir)"
+                      }
                       className="w-full rounded-xl border border-emerald-400 bg-emerald-50/90 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
                     />
                   </div>
@@ -3584,7 +4436,11 @@ export default function ServidoresTab({
                           nomeLotacaoPadrao: e.target.value,
                         })
                       }
-                      placeholder="Deixe vazio se Lotação = Exercício (ou informe ex: CRE PLANALTINA / UNIDADE CEDENTE)"
+                      placeholder={
+                        isSeedf
+                          ? "Deixe vazio se Lotação = Exercício (ou informe ex: CRE PLANALTINA / UNIDADE CEDENTE)"
+                          : "Deixe vazio se Lotação = Unidade Principal (ou informe Filial / Setor)"
+                      }
                       className="w-full rounded-xl border border-emerald-400 bg-emerald-50/90 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
                     />
                   </div>
@@ -3604,7 +4460,7 @@ export default function ServidoresTab({
                           siglaEscola: e.target.value,
                         })
                       }
-                      placeholder="Ex: CEF04-CCMDF"
+                      placeholder={isSeedf ? "Ex: CEF04-CCMDF" : "Ex: COL-MATRIZ"}
                       className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-800"
                     />
                   </div>
@@ -3952,7 +4808,11 @@ export default function ServidoresTab({
                             responsavelFrequenciaCargo: e.target.value,
                           })
                         }
-                        placeholder="Ex: CHEFE DE SECRETARIA — FGE-02"
+                        placeholder={
+                          isSeedf
+                            ? "Ex: CHEFE DE SECRETARIA — FGE-02"
+                            : "Ex: SECRETÁRIA ESCOLAR / DP"
+                        }
                         className="w-full rounded-xl border border-emerald-400 bg-emerald-50/90 px-3 py-2 text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
                       />
                     </div>
@@ -3997,7 +4857,11 @@ export default function ServidoresTab({
                             cargoChefiaImediata: e.target.value,
                           })
                         }
-                        placeholder="Ex: DIRETOR — FGE-06"
+                        placeholder={
+                          isSeedf
+                            ? "Ex: DIRETOR — FGE-06"
+                            : "Ex: DIRETOR(A) GERAL / PEDAGÓGICO(A)"
+                        }
                         className="w-full rounded-xl border border-emerald-400 bg-emerald-50/90 px-3 py-2 text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
                       />
                     </div>
@@ -4042,7 +4906,11 @@ export default function ServidoresTab({
                             cargoSuperiorAssinatura: e.target.value,
                           })
                         }
-                        placeholder="Ex: VICE-DIRETOR — FGE-05"
+                        placeholder={
+                          isSeedf
+                            ? "Ex: VICE-DIRETOR — FGE-05"
+                            : "Ex: MANTENEDOR(A) / DIRETORIA ADMINISTRATIVA"
+                        }
                         className="w-full rounded-xl border border-emerald-400 bg-emerald-50/90 px-3 py-2 text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
                       />
                     </div>

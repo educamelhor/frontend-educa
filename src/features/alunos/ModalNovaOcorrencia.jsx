@@ -22,6 +22,22 @@ const MEDIDAS_DROPDOWN = [
     { label: "Transferência",      medida: "Transferência" },
 ];
 
+function normalizarTextoLei15100(valor) {
+    return String(valor || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .trim();
+}
+
+function detectarMotivoDispositivoEletronico(motivoTexto, tipoTexto = "") {
+    const texto = `${normalizarTextoLei15100(motivoTexto)} ${normalizarTextoLei15100(tipoTexto)}`.trim();
+    if (!texto) return false;
+    return /\b(celular|celulares|telefone|telefones|smartphone|smartphones|aparelho\s+eletronico|aparelhos\s+eletronicos|eletronico|eletronicos|dispositivo\s+eletronico|dispositivos\s+eletronicos|dispositivo\s+digital|dispositivos\s+digitais|dispositivo\s+portatil|dispositivos\s+portateis|tablet|tablets|smartwatch|relogio\s+inteligente|fone\s+de\s+ouvido|fones\s+de\s+ouvido|headphone|earphone|airpod|airpods)\b/.test(
+        texto
+    );
+}
+
 export default function ModalNovaOcorrencia({ open, onClose, aluno, onOcorrenciaCriada, ocorrenciaInicial = null, readonly = false, editMode = false }) {
     // Injeta animações premium uma única vez
     useEffect(() => {
@@ -50,6 +66,13 @@ export default function ModalNovaOcorrencia({ open, onClose, aluno, onOcorrencia
     const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
     const [cancelando, setCancelando] = useState(false);
 
+    // Governança Multi-Rede CCMDF & Proteção Legal Lei Federal nº 15.100/2025 + LBI Art. 88
+    const [bloqueioNaoCCMDF, setBloqueioNaoCCMDF] = useState("");
+    const [verificandoLei15100, setVerificandoLei15100] = useState(false);
+    const [protecaoLei15100, setProtecaoLei15100] = useState(null);
+    const [confirmouDesvioLei15100, setConfirmouDesvioLei15100] = useState(false);
+    const [justificativaDesvioLei15100, setJustificativaDesvioLei15100] = useState("");
+
     // Obter a definição do dropdown a partir da label selecionada
     const getDefinicao = (label) => MEDIDAS_DROPDOWN.find(m => m.label === label);
 
@@ -74,9 +97,11 @@ export default function ModalNovaOcorrencia({ open, onClose, aluno, onOcorrencia
 
     React.useEffect(() => {
         if (open) {
-            // Buscar os registros de ocorrência cadastrados no sistema
+            // Buscar os registros de ocorrência cadastrados no sistema (restrito a CCMDF)
+            setBloqueioNaoCCMDF("");
             api.get('/api/registros-ocorrencias').then(res => {
-               const ativos = res.data.filter(t => t.ativo);
+               const lista = Array.isArray(res.data) ? res.data : [];
+               const ativos = lista.filter(t => t.ativo);
                setRegistrosOcorrencias(ativos);
 
                if (ocorrenciaInicial && ocorrenciaInicial.motivo) {
@@ -92,7 +117,17 @@ export default function ModalNovaOcorrencia({ open, onClose, aluno, onOcorrencia
                        setTipoSelecionado(found.tipo_ocorrencia);
                    }
                }
-            }).catch(err => console.error("Erro ao buscar registros:", err));
+            }).catch(err => {
+               if (err?.response?.status === 403 && err?.response?.data?.code === "CCMDF_ONLY") {
+                   setRegistrosOcorrencias([]);
+                   setBloqueioNaoCCMDF(
+                       err.response.data.error ||
+                       "O sistema de pontuação comportamental (FO/TACE) é exclusivo das unidades escolares Cívico-Militares (CCMDF)."
+                   );
+               } else {
+                   console.error("Erro ao buscar registros:", err);
+               }
+            });
 
             if (ocorrenciaInicial) {
                 let dt = ocorrenciaInicial.data_ocorrencia || "";
@@ -146,6 +181,68 @@ export default function ModalNovaOcorrencia({ open, onClose, aluno, onOcorrencia
             setConvocarResponsavel(true);
         }
     }, [medidaSelecionada]);
+
+    const registroAtualObj = React.useMemo(
+        () => registrosOcorrencias.find(r => r.descricao_ocorrencia === motivo) || null,
+        [registrosOcorrencias, motivo]
+    );
+
+    const isElogioSelecionado = String(medidaSelecionada || "").toLowerCase().startsWith("elogio");
+    const exigeChecagemLei15100 = Boolean(
+        !readonly &&
+        !isElogioSelecionado &&
+        motivo &&
+        (Boolean(registroAtualObj?.requer_verificacao_lei_15100) ||
+            detectarMotivoDispositivoEletronico(motivo, tipoSelecionado))
+    );
+
+    React.useEffect(() => {
+        setConfirmouDesvioLei15100(false);
+        setJustificativaDesvioLei15100("");
+
+        if (!open || !exigeChecagemLei15100 || !aluno?.id) {
+            setProtecaoLei15100(null);
+            setVerificandoLei15100(false);
+            return;
+        }
+
+        let cancelado = false;
+        setVerificandoLei15100(true);
+        api.get(`/api/registros-ocorrencias/verificar-lei-15100/${aluno.id}`, {
+            params: { motivo },
+        })
+            .then(res => {
+                if (!cancelado) {
+                    setProtecaoLei15100(res.data || null);
+                }
+            })
+            .catch(err => {
+                console.error("Erro ao verificar exceção Lei 15.100/2025:", err);
+                if (!cancelado) {
+                    setProtecaoLei15100(null);
+                }
+            })
+            .finally(() => {
+                if (!cancelado) {
+                    setVerificandoLei15100(false);
+                }
+            });
+
+        return () => {
+            cancelado = true;
+        };
+    }, [open, exigeChecagemLei15100, aluno?.id, motivo]);
+
+    const temExcecaoAtivaLei15100 = Boolean(
+        exigeChecagemLei15100 && protecaoLei15100?.autoriza_dispositivo_assistivo_lei_15100
+    );
+    const justificativaDesvioValida = justificativaDesvioLei15100.trim().length >= 20;
+    const bloqueadoPorLei15100 = Boolean(
+        exigeChecagemLei15100 &&
+        (verificandoLei15100 ||
+            (temExcecaoAtivaLei15100 && (!confirmouDesvioLei15100 || !justificativaDesvioValida)))
+    );
+    const submitDesabilitado = Boolean(salvando || bloqueioNaoCCMDF || bloqueadoPorLei15100);
 
     if (!open) return null;
 
@@ -204,12 +301,33 @@ export default function ModalNovaOcorrencia({ open, onClose, aluno, onOcorrencia
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (bloqueioNaoCCMDF) {
+            alert(bloqueioNaoCCMDF);
+            return;
+        }
+        if (bloqueadoPorLei15100) {
+            alert(
+                "Registro bloqueado pela Lei Federal nº 15.100/2025 (Art. 3º) e LBI (Art. 88): confirme formalmente o desvio de finalidade e descreva os fatos (mínimo de 20 caracteres)."
+            );
+            return;
+        }
+
+        let registroInternoFinal = registroInterno || "";
+        if (temExcecaoAtivaLei15100 && confirmouDesvioLei15100) {
+            const carimboDesvio = `[ATESTE FORMAL — LEI Nº 15.100/2025, ART. 3º] Estudante possui autorização assistiva/saúde no AEE, porém autuado por comprovado DESVIO DE FINALIDADE. Justificativa: ${justificativaDesvioLei15100.trim()}`;
+            if (!registroInternoFinal.includes("[ATESTE FORMAL — LEI Nº 15.100/2025")) {
+                registroInternoFinal = registroInternoFinal.trim()
+                    ? `${carimboDesvio}\n${registroInternoFinal.trim()}`
+                    : carimboDesvio;
+            }
+        }
+
         setSalvando(true);
         try {
             if (editMode && ocorrenciaInicial) {
                 await api.put(`/api/alunos/${aluno.id}/ocorrencias/${ocorrenciaInicial.id}`, {
                     descricao,
-                    registroInterno,
+                    registroInterno: registroInternoFinal,
                     convocarResponsavel,
                     atenuantes,
                     agravantes
@@ -220,11 +338,13 @@ export default function ModalNovaOcorrencia({ open, onClose, aluno, onOcorrencia
                     data,
                     motivo,
                     tipoOcorrencia: tipoSelecionado,
-                    registroInterno,
+                    registroInterno: registroInternoFinal,
                     descricao,
                     convocarResponsavel,
                     atenuantes,
-                    agravantes
+                    agravantes,
+                    confirmacaoDesvioFinalidadeLei15100: temExcecaoAtivaLei15100 ? Boolean(confirmouDesvioLei15100) : undefined,
+                    justificativaDesvioLei15100: temExcecaoAtivaLei15100 ? justificativaDesvioLei15100.trim() : undefined,
                 };
                 // Incluir dias de suspensão se a medida for Suspensão
                 if (medidaSelecionada === "Suspensão" && diasSuspensao) {
@@ -236,7 +356,7 @@ export default function ModalNovaOcorrencia({ open, onClose, aluno, onOcorrencia
             onClose();
         } catch (err) {
             console.error(err);
-            alert(`Erro ao ${editMode ? 'atualizar' : 'registrar'} a medida disciplinar.`);
+            alert(err?.response?.data?.message || err?.response?.data?.error || `Erro ao ${editMode ? 'atualizar' : 'registrar'} a medida disciplinar.`);
         } finally {
             setSalvando(false);
         }
@@ -357,7 +477,7 @@ export default function ModalNovaOcorrencia({ open, onClose, aluno, onOcorrencia
                                 required
                                 value={motivo}
                                 onChange={(e) => setMotivo(e.target.value)}
-                                disabled={!medidaSelecionada}
+                                disabled={!medidaSelecionada || Boolean(bloqueioNaoCCMDF)}
                                 className="w-full border rounded p-2 focus:ring focus:border-blue-300 outline-none disabled:bg-gray-100 disabled:cursor-not-allowed"
                             >
                                 <option value="">-- Selecione uma opção --</option>
@@ -367,6 +487,86 @@ export default function ModalNovaOcorrencia({ open, onClose, aluno, onOcorrencia
                             </select>
                         )}
                     </div>
+
+                    {/* Bloqueio Multi-Rede: Unidade não CCMDF */}
+                    {bloqueioNaoCCMDF && (
+                        <div className="rounded-xl border-2 border-red-300 bg-red-50 p-3.5 text-xs text-red-900 space-y-1">
+                            <p className="font-bold uppercase tracking-wide text-red-800">
+                                🚫 Catálogo Restrito a Escolas Cívico-Militares (CCMDF)
+                            </p>
+                            <p>{bloqueioNaoCCMDF}</p>
+                        </div>
+                    )}
+
+                    {/* Verificação Legal: Lei Federal nº 15.100/2025 + Resolução CEDF nº 1/2026 + LBI Art. 88 */}
+                    {exigeChecagemLei15100 && verificandoLei15100 && (
+                        <div className="rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs text-blue-800 flex items-center gap-2">
+                            <span className="inline-block w-3.5 h-3.5 border-2 border-blue-300 border-t-blue-700 rounded-full animate-spin flex-shrink-0" />
+                            <span>Consultando cadastro de acessibilidade/saúde na Sala de Recursos (Lei nº 15.100/2025)...</span>
+                        </div>
+                    )}
+
+                    {exigeChecagemLei15100 && !verificandoLei15100 && temExcecaoAtivaLei15100 && (
+                        <div className="rounded-xl border-2 border-red-300 bg-red-50 p-4 space-y-3">
+                            <div className="space-y-1">
+                                <p className="text-xs font-extrabold uppercase tracking-wide text-red-800">
+                                    🛡️ Proteção Legal Ativa — Lei Federal nº 15.100/2025 (Art. 3º) e LBI (Art. 88)
+                                </p>
+                                <p className="text-xs text-red-900 leading-relaxed">
+                                    Este(a) estudante possui <strong>autorização médica/assistiva cadastrada na Sala de Recursos (AEE)</strong> para porte e uso de dispositivo eletrônico portátil. A aplicação de medida punitiva pelo uso autorizado configura violação ao <strong>Art. 3º, II e III da Lei nº 15.100/2025</strong>, à <strong>Resolução CEDF nº 1/2026</strong> e ao <strong>Art. 88 da Lei nº 13.146/2015 (LBI)</strong>.
+                                </p>
+                                {protecaoLei15100?.finalidade_autorizada && (
+                                    <p className="text-[11px] text-red-800 bg-white/80 border border-red-200 rounded-lg px-2.5 py-1.5 mt-1">
+                                        <strong>Enquadramento institucional:</strong> {protecaoLei15100.finalidade_autorizada}
+                                    </p>
+                                )}
+                            </div>
+
+                            <div className="pt-2 border-t border-red-200 space-y-2.5">
+                                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                                    <input
+                                        type="checkbox"
+                                        checked={confirmouDesvioLei15100}
+                                        onChange={(e) => setConfirmouDesvioLei15100(e.target.checked)}
+                                        className="mt-0.5 w-4 h-4 accent-red-600 rounded flex-shrink-0"
+                                    />
+                                    <span className="text-xs font-semibold text-red-900 leading-snug">
+                                        Declaro formalmente que o uso do aparelho ocorreu em comprovado <u>DESVIO DE FINALIDADE</u> (uso recreativo ou alheio à finalidade pedagógica, assistiva ou de saúde autorizada).
+                                    </span>
+                                </label>
+
+                                {confirmouDesvioLei15100 && (
+                                    <div>
+                                        <label className="block text-[11px] font-bold text-red-900 mb-1">
+                                            Fundamentação obrigatória do desvio de finalidade (mín. 20 caracteres) *
+                                        </label>
+                                        <textarea
+                                            rows="2"
+                                            required
+                                            value={justificativaDesvioLei15100}
+                                            onChange={(e) => setJustificativaDesvioLei15100(e.target.value)}
+                                            placeholder="Descreva objetivamente a conduta em desvio de finalidade constatada..."
+                                            className="w-full border border-red-300 rounded-lg p-2 text-xs text-gray-800 bg-white focus:ring-2 focus:ring-red-300 outline-none resize-none"
+                                        />
+                                        <p className="text-[10px] text-red-700 mt-0.5">
+                                            {justificativaDesvioLei15100.trim().length}/20 caracteres mínimos para auditoria institucional.
+                                        </p>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    )}
+
+                    {exigeChecagemLei15100 && !verificandoLei15100 && !temExcecaoAtivaLei15100 && protecaoLei15100?.possui_acompanhamento_aee && (
+                        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
+                            <p className="font-bold text-amber-800">
+                                ⚠️ Atenção — Estudante acompanhado pelo AEE / Atendimento Diferencial
+                            </p>
+                            <p className="leading-relaxed">
+                                Antes de registrar medida disciplinar sobre aparelho eletrônico, certifique-se de que o uso não decorre de atividade pedagógica orientada, acessibilidade/inclusão ou monitoramento de saúde (<strong>Art. 3º da Lei Federal nº 15.100/2025</strong> e <strong>Resolução CEDF nº 1/2026</strong>).
+                            </p>
+                        </div>
+                    )}
 
                     {/* Descrição */}
                     <div>
@@ -600,9 +800,9 @@ export default function ModalNovaOcorrencia({ open, onClose, aluno, onOcorrencia
                                 <button
                                     type="submit"
                                     form="formOcorrencia"
-                                    disabled={salvando}
-                                    style={{ flex: 2, padding: "12px", borderRadius: 12, border: "none", fontSize: 14, fontWeight: 600, color: "#fff", cursor: salvando ? "not-allowed" : "pointer", background: salvando ? "#9ca3af" : "linear-gradient(135deg, #1e3a5f, #0f2847)", boxShadow: salvando ? "none" : "0 4px 14px rgba(15,40,71,0.3)", transition: "all 0.2s", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, opacity: salvando ? 0.7 : 1 }}
-                                    onMouseEnter={e => { if (!salvando) { e.currentTarget.style.boxShadow = "0 6px 20px rgba(15,40,71,0.4)"; e.currentTarget.style.transform = "translateY(-1px)"; } }}
+                                    disabled={submitDesabilitado}
+                                    style={{ flex: 2, padding: "12px", borderRadius: 12, border: "none", fontSize: 14, fontWeight: 600, color: "#fff", cursor: submitDesabilitado ? "not-allowed" : "pointer", background: submitDesabilitado ? "#9ca3af" : "linear-gradient(135deg, #1e3a5f, #0f2847)", boxShadow: submitDesabilitado ? "none" : "0 4px 14px rgba(15,40,71,0.3)", transition: "all 0.2s", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, opacity: submitDesabilitado ? 0.7 : 1 }}
+                                    onMouseEnter={e => { if (!submitDesabilitado) { e.currentTarget.style.boxShadow = "0 6px 20px rgba(15,40,71,0.4)"; e.currentTarget.style.transform = "translateY(-1px)"; } }}
                                     onMouseLeave={e => { e.currentTarget.style.boxShadow = "0 4px 14px rgba(15,40,71,0.3)"; e.currentTarget.style.transform = "translateY(0)"; }}
                                 >
                                     {salvando ? (

@@ -62,6 +62,22 @@ const TURNOS = [
 // Medidas que OBRIGAM convocação
 const MEDIDAS_OBRIGATORIAS = ['Suspensão', 'Ações Educativas', 'Transferência'];
 
+function normalizarTextoLei15100(valor) {
+  return String(valor || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function detectarMotivoDispositivoEletronico(motivoTexto, tipoTexto = '') {
+  const texto = `${normalizarTextoLei15100(motivoTexto)} ${normalizarTextoLei15100(tipoTexto)}`.trim();
+  if (!texto) return false;
+  return /\b(celular|celulares|telefone|telefones|smartphone|smartphones|aparelho\s+eletronico|aparelhos\s+eletronicos|eletronico|eletronicos|dispositivo\s+eletronico|dispositivos\s+eletronicos|dispositivo\s+digital|dispositivos\s+digitais|dispositivo\s+portatil|dispositivos\s+portateis|tablet|tablets|smartwatch|relogio\s+inteligente|fone\s+de\s+ouvido|fones\s+de\s+ouvido|headphone|earphone|airpod|airpods)\b/.test(
+    texto
+  );
+}
+
 // ── Cor do badge de medida ───────────────────────────────────────────────────
 function corMedida(medida) {
   const m = (medida || '').toLowerCase();
@@ -115,6 +131,13 @@ export default function FOColetivo() {
   const [modalConfirmOpen, setModalConfirmOpen]   = useState(false);
   const [registrandoLote, setRegistrandoLote]     = useState(false);
   const [feedbackLote, setFeedbackLote]           = useState(null); // {type, msg}
+
+  // ── Governança CCMDF + Proteção Legal Lei Federal nº 15.100/2025 ─────────
+  const [bloqueioNaoCCMDF, setBloqueioNaoCCMDF]             = useState('');
+  const [verificandoLei15100Lote, setVerificandoLei15100Lote] = useState(false);
+  const [mapaLei15100, setMapaLei15100]                     = useState({});
+  const [confirmouDesvioLote, setConfirmouDesvioLote]       = useState(false);
+  const [justificativaDesvioLote, setJustificativaDesvioLote] = useState('');
 
   // ── Consulta ocorrências no modal medida ────────────────────────────────
   const [consultaOpen, setConsultaOpen]   = useState(false);
@@ -183,11 +206,20 @@ export default function FOColetivo() {
   }
 
   async function carregarRegistrosOcorrencias() {
+    setBloqueioNaoCCMDF('');
     try {
       const resp = await api.get('/api/registros-ocorrencias');
       setRegistrosOcorrencias((resp.data || []).filter(r => r.ativo));
     } catch (err) {
-      console.error('[FOColetivo] Erro ao carregar ocorrências:', err);
+      if (err?.response?.status === 403 && err?.response?.data?.code === 'CCMDF_ONLY') {
+        setRegistrosOcorrencias([]);
+        setBloqueioNaoCCMDF(
+          err.response.data.error ||
+          'O catálogo de medidas comportamentais é exclusivo das unidades escolares Cívico-Militares (CCMDF).'
+        );
+      } else {
+        console.error('[FOColetivo] Erro ao carregar ocorrências:', err);
+      }
     }
   }
 
@@ -274,9 +306,97 @@ export default function FOColetivo() {
     ));
   }
 
+  const registroConfirmadoObj = medidaConfirmada
+    ? registrosOcorrencias.find(r => r.descricao_ocorrencia === medidaConfirmada.motivo) || null
+    : null;
+  const isElogioConfirmado = String(medidaConfirmada?.medidaSelecionada || '')
+    .toLowerCase()
+    .startsWith('elogio');
+  const exigeChecagemLoteLei15100 = Boolean(
+    medidaConfirmada &&
+    !isElogioConfirmado &&
+    (Boolean(registroConfirmadoObj?.requer_verificacao_lei_15100) ||
+      detectarMotivoDispositivoEletronico(medidaConfirmada.motivo, medidaConfirmada.tipoSelecionado))
+  );
+
+  useEffect(() => {
+    setConfirmouDesvioLote(false);
+    setJustificativaDesvioLote('');
+
+    if (!exigeChecagemLoteLei15100 || lote.length === 0) {
+      setMapaLei15100({});
+      setVerificandoLei15100Lote(false);
+      return;
+    }
+
+    let cancelado = false;
+    setVerificandoLei15100Lote(true);
+    api
+      .post('/api/registros-ocorrencias/verificar-lei-15100', {
+        aluno_ids: lote.map(l => l.aluno.id),
+        motivo: medidaConfirmada?.motivo || '',
+      })
+      .then(resp => {
+        if (cancelado) return;
+        const arr = Array.isArray(resp.data?.alunos) ? resp.data.alunos : [];
+        const novoMapa = {};
+        for (const item of arr) {
+          novoMapa[item.aluno_id] = item;
+        }
+        setMapaLei15100(novoMapa);
+      })
+      .catch(err => {
+        console.error('[FOColetivo] Erro ao verificar Lei 15.100/2025 no lote:', err);
+        if (!cancelado) setMapaLei15100({});
+      })
+      .finally(() => {
+        if (!cancelado) setVerificandoLei15100Lote(false);
+      });
+
+    return () => {
+      cancelado = true;
+    };
+  }, [exigeChecagemLoteLei15100, medidaConfirmada?.motivo, lote]);
+
+  const alunosProtegidosNoLote = exigeChecagemLoteLei15100
+    ? lote.filter(l => Boolean(mapaLei15100[l.aluno.id]?.autoriza_dispositivo_assistivo_lei_15100))
+    : [];
+  const bloqueadoLotePorLei15100 = Boolean(
+    exigeChecagemLoteLei15100 &&
+    (verificandoLei15100Lote ||
+      (alunosProtegidosNoLote.length > 0 &&
+        (!confirmouDesvioLote || justificativaDesvioLote.trim().length < 20)))
+  );
+
+  function removerProtegidosDoLote() {
+    const idsProtegidos = new Set(alunosProtegidosNoLote.map(l => l.aluno.id));
+    setLote(prev => prev.filter(l => !idsProtegidos.has(l.aluno.id)));
+  }
+
   // ── Registrar em lote ─────────────────────────────────────────────────────
   async function handleRegistrarLote() {
     if (!medidaConfirmada || lote.length === 0) return;
+    if (bloqueioNaoCCMDF) {
+      setFeedbackLote({ type: 'error', msg: `❌ ${bloqueioNaoCCMDF}` });
+      return;
+    }
+    if (bloqueadoLotePorLei15100) {
+      setFeedbackLote({
+        type: 'error',
+        msg: '❌ Há estudante(s) protegido(s) pela Lei nº 15.100/2025 no lote. Remova-os ou formalize o desvio de finalidade (mín. 20 caracteres).',
+      });
+      return;
+    }
+
+    let registroInternoFinal = medidaConfirmada.registroInterno || '';
+    if (alunosProtegidosNoLote.length > 0 && confirmouDesvioLote) {
+      const nomesProt = alunosProtegidosNoLote.map(l => l.aluno.nome).join(', ');
+      const carimbo = `[ATESTE FORMAL — LEI Nº 15.100/2025, ART. 3º] Desvio de finalidade atestado para estudante(s) com autorização AEE/Saúde (${nomesProt}). Justificativa: ${justificativaDesvioLote.trim()}`;
+      registroInternoFinal = registroInternoFinal.trim()
+        ? `${carimbo}\n${registroInternoFinal.trim()}`
+        : carimbo;
+    }
+
     setRegistrandoLote(true);
     setFeedbackLote(null);
 
@@ -286,7 +406,7 @@ export default function FOColetivo() {
         motivo: medidaConfirmada.motivo,
         tipoOcorrencia: medidaConfirmada.tipoSelecionado,
         descricao: medidaConfirmada.descricao,
-        registroInterno: medidaConfirmada.registroInterno,
+        registroInterno: registroInternoFinal,
         diasSuspensao: medidaConfirmada.diasSuspensao ? Number(medidaConfirmada.diasSuspensao) : null,
         alunos: lote.map(l => ({
           alunoId: l.aluno.id,
@@ -409,6 +529,12 @@ export default function FOColetivo() {
       </div>
 
       <div className="space-y-6">
+
+        {bloqueioNaoCCMDF && (
+          <div style={{ padding:'16px 20px', borderRadius:16, background:'#fef2f2', border:'2px solid #fca5a5', color:'#991b1b', fontSize:13, fontWeight:600 }}>
+            🚫 {bloqueioNaoCCMDF}
+          </div>
+        )}
 
         {/* ══ STEP 1: MEDIDA DISCIPLINAR ═══════════════════════════════════ */}
         <div className="bg-white rounded-3xl shadow-sm border border-slate-100 overflow-hidden">
@@ -636,6 +762,33 @@ export default function FOColetivo() {
                 </div>
               </div>
 
+              {/* Alerta Lei Federal nº 15.100/2025 no Passo 3 */}
+              {exigeChecagemLoteLei15100 && verificandoLei15100Lote && (
+                <div style={{ padding:'12px 16px', borderRadius:14, background:'#eff6ff', border:'1px solid #bfdbfe', color:'#1e40af', fontSize:12, fontWeight:600, marginBottom:16 }}>
+                  Consultando cadastro de acessibilidade/saúde na Sala de Recursos (Lei nº 15.100/2025)…
+                </div>
+              )}
+
+              {exigeChecagemLoteLei15100 && !verificandoLei15100Lote && alunosProtegidosNoLote.length > 0 && (
+                <div style={{ padding:'14px 18px', borderRadius:14, background:'#fef2f2', border:'2px solid #fca5a5', color:'#991b1b', marginBottom:16, display:'flex', flexWrap:'wrap', alignItems:'center', justifyContent:'space-between', gap:12 }}>
+                  <div style={{ flex:1, minWidth:240 }}>
+                    <p style={{ margin:'0 0 4px', fontSize:12, fontWeight:800, textTransform:'uppercase', letterSpacing:'0.04em' }}>
+                      🛡️ Proteção Legal Ativa — Lei Federal nº 15.100/2025 (Art. 3º) e LBI (Art. 88)
+                    </p>
+                    <p style={{ margin:0, fontSize:12, lineHeight:1.5 }}>
+                      Há <strong>{alunosProtegidosNoLote.length} estudante(s)</strong> no lote com autorização médica/assistiva cadastrada na Sala de Recursos (AEE). Remova-o(s) do lote ou formalize o desvio de finalidade na confirmação.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={removerProtegidosDoLote}
+                    style={{ padding:'8px 14px', borderRadius:10, border:'1.5px solid #dc2626', background:'#fff', color:'#dc2626', fontSize:12, fontWeight:700, cursor:'pointer', flexShrink:0 }}
+                  >
+                    Remover protegido(s) do lote
+                  </button>
+                </div>
+              )}
+
               {/* Tabela do lote */}
               <div style={{ border:'1px solid #f1f5f9', borderRadius:16, overflow:'hidden' }}>
                 {/* Cabeçalho */}
@@ -649,6 +802,9 @@ export default function FOColetivo() {
                 {/* Linhas */}
                 {lote.map((item, idx) => {
                   const obrigatoria = medidaConfirmada?.convocarObrigatorio || false;
+                  const infoLei = exigeChecagemLoteLei15100 ? mapaLei15100[item.aluno.id] : null;
+                  const isProtegidoLei = Boolean(infoLei?.autoriza_dispositivo_assistivo_lei_15100);
+                  const isAeeAcomp = Boolean(!isProtegidoLei && infoLei?.possui_acompanhamento_aee);
                   return (
                     <div
                       key={item.aluno.id}
@@ -656,7 +812,7 @@ export default function FOColetivo() {
                       style={{
                         display:'grid', gridTemplateColumns:'80px 1fr 160px 60px',
                         padding:'12px 16px', alignItems:'center',
-                        background: idx % 2 === 0 ? '#fff' : '#fafbfc',
+                        background: isProtegidoLei ? '#fef2f2' : idx % 2 === 0 ? '#fff' : '#fafbfc',
                         borderBottom: idx < lote.length - 1 ? '1px solid #f1f5f9' : 'none',
                         animationDelay: `${idx * 0.04}s`,
                       }}
@@ -664,9 +820,21 @@ export default function FOColetivo() {
                       <span style={{ fontSize:12, color:'#94a3b8', fontWeight:600 }}>
                         {item.aluno.re || item.aluno.matricula || '—'}
                       </span>
-                      <span style={{ fontSize:13, fontWeight:600, color:'#0f172a', paddingRight:8 }}>
-                        {item.aluno.nome}
-                      </span>
+                      <div style={{ paddingRight:8 }}>
+                        <span style={{ fontSize:13, fontWeight:600, color:'#0f172a' }}>
+                          {item.aluno.nome}
+                        </span>
+                        {isProtegidoLei && (
+                          <span style={{ marginLeft:8, display:'inline-block', padding:'2px 8px', borderRadius:999, background:'#fee2e2', color:'#991b1b', border:'1px solid #fca5a5', fontSize:10, fontWeight:800 }}>
+                            🛡️ Protegido Lei 15.100/2025 (AEE/Saúde)
+                          </span>
+                        )}
+                        {isAeeAcomp && (
+                          <span style={{ marginLeft:8, display:'inline-block', padding:'2px 8px', borderRadius:999, background:'#fef3c7', color:'#92400e', border:'1px solid #fcd34d', fontSize:10, fontWeight:700 }}>
+                            ⚠️ Acompanhamento AEE
+                          </span>
+                        )}
+                      </div>
 
                       {/* Toggle Convocar */}
                       <div style={{ display:'flex', justifyContent:'center' }}>
@@ -1064,6 +1232,41 @@ export default function FOColetivo() {
                 )}
               </div>
 
+              {/* Trava Legal Lei nº 15.100/2025 no Modal de Confirmação */}
+              {exigeChecagemLoteLei15100 && alunosProtegidosNoLote.length > 0 && (
+                <div style={{ padding:'14px', borderRadius:14, background:'#fef2f2', border:'2px solid #fca5a5', marginTop:12, color:'#991b1b' }}>
+                  <p style={{ margin:'0 0 6px', fontSize:12, fontWeight:800, textTransform:'uppercase' }}>
+                    🛡️ Exceção Legal Lei nº 15.100/2025 ({alunosProtegidosNoLote.length} estudante(s))
+                  </p>
+                  <p style={{ margin:'0 0 10px', fontSize:11, lineHeight:1.45 }}>
+                    Estudante(s) com autorização AEE/Saúde: <strong>{alunosProtegidosNoLote.map(l => l.aluno.nome).join(', ')}</strong>. Para manter no lote punitivo, é obrigatório atestar formalmente o desvio de finalidade:
+                  </p>
+                  <label style={{ display:'flex', alignItems:'flex-start', gap:8, cursor:'pointer', fontSize:11, fontWeight:700, marginBottom:8 }}>
+                    <input
+                      type="checkbox"
+                      checked={confirmouDesvioLote}
+                      onChange={e => setConfirmouDesvioLote(e.target.checked)}
+                      style={{ marginTop:2, accentColor:'#dc2626' }}
+                    />
+                    <span>Declaro formalmente que o uso ocorreu em comprovado DESVIO DE FINALIDADE (Art. 3º, Lei nº 15.100/2025).</span>
+                  </label>
+                  {confirmouDesvioLote && (
+                    <div>
+                      <textarea
+                        rows={2}
+                        value={justificativaDesvioLote}
+                        onChange={e => setJustificativaDesvioLote(e.target.value)}
+                        placeholder="Descreva objetivamente o desvio de finalidade constatado (mín. 20 caracteres)…"
+                        style={{ width:'100%', padding:'8px 10px', borderRadius:8, border:'1px solid #fca5a5', fontSize:11, outline:'none', resize:'none', boxSizing:'border-box', background:'#fff', color:'#1f2937' }}
+                      />
+                      <div style={{ fontSize:10, color:'#b91c1c', marginTop:2 }}>
+                        {justificativaDesvioLote.trim().length}/20 caracteres mínimos
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Feedback */}
               {feedbackLote && (
                 <div className="fo-fade-in" style={{ padding:'10px 14px', borderRadius:10, marginTop:12, background: feedbackLote.type==='success'?'#f0fdf4':'#fef2f2', border:`1px solid ${feedbackLote.type==='success'?'#a7f3d0':'#fecaca'}`, color: feedbackLote.type==='success'?'#065f46':'#991b1b', fontSize:13, fontWeight:600 }}>
@@ -1085,12 +1288,13 @@ export default function FOColetivo() {
               </button>
               <button
                 onClick={handleRegistrarLote}
-                disabled={registrandoLote}
+                disabled={registrandoLote || Boolean(bloqueioNaoCCMDF) || bloqueadoLotePorLei15100}
                 style={{
-                  flex:2, padding:'12px', borderRadius:12, border:'none', cursor: registrandoLote ? 'not-allowed' : 'pointer',
-                  background: registrandoLote ? '#9ca3af' : 'linear-gradient(135deg,#7c3aed,#5b21b6)',
+                  flex:2, padding:'12px', borderRadius:12, border:'none',
+                  cursor: (registrandoLote || Boolean(bloqueioNaoCCMDF) || bloqueadoLotePorLei15100) ? 'not-allowed' : 'pointer',
+                  background: (registrandoLote || Boolean(bloqueioNaoCCMDF) || bloqueadoLotePorLei15100) ? '#9ca3af' : 'linear-gradient(135deg,#7c3aed,#5b21b6)',
                   color:'#fff', fontSize:14, fontWeight:700,
-                  boxShadow: registrandoLote ? 'none' : '0 4px 14px rgba(109,40,217,0.35)',
+                  boxShadow: (registrandoLote || Boolean(bloqueioNaoCCMDF) || bloqueadoLotePorLei15100) ? 'none' : '0 4px 14px rgba(109,40,217,0.35)',
                   transition:'all 0.2s', display:'flex', alignItems:'center', justifyContent:'center', gap:8,
                 }}
               >
